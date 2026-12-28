@@ -26,6 +26,7 @@ export class ChartStore {
     this.lastUsed = new Map(); // name -> viewSeq, for eviction
     this.compose = 0;
     this.composeKey = null;
+    this.stale = []; // handles of charts that another one replaced
     this.viewSeq = 0;
     this.storedBytes = 0;
   }
@@ -71,19 +72,32 @@ export class ChartStore {
     return [];
   }
 
-  has(name) {
-    return this.catalog.some((c) => c.name === name);
+  /** True when the chart is here. One that is here for this visit only does not
+   * count for a chart to `keep`: the kept one takes its place. */
+  has(name, keep = false) {
+    return this.catalog.some((c) => c.name === name && !(keep && c.visit));
+  }
+
+  /** Take a chart of this visit away. Its engine handle closes with the next
+   * view, after the compositor that may still read it. */
+  forget(name) {
+    this.catalog = this.catalog.filter((c) => c.name !== name);
+    this.sessionStore.delete(name);
+    if (this.openMap.has(name)) this.stale.push(this.openMap.get(name));
+    this.openMap.delete(name);
+    this.composeKey = null;
   }
 
   /** Catalog a freshly baked chart, and save it when `keep` is true. A chart
    * that is not kept is here for this visit only. Consumes `archive`'s buffer. */
   async register(name, archive, info, keep = true) {
-    if (this.has(name)) return null;
+    if (this.has(name, keep)) return null;
+    this.forget(name);
     if (this.library && keep) {
       await this.library.put(name, archive, info).catch((e) => console.warn(`library save ${name}:`, e));
     } else this.sessionStore.set(name, archive);
     this.storedBytes += archive.length;
-    const entry = { name, info };
+    const entry = { name, info, visit: !keep };
     this.catalog.push(entry);
     return entry;
   }
@@ -162,6 +176,7 @@ export class ChartStore {
         await this.rpc("composeClose", { handle: this.compose });
         this.compose = 0;
       }
+      for (const handle of this.stale.splice(0)) this.rpc("closeChart", { handle }).catch(() => {});
       for (const c of sel) {
         if (this.openMap.has(c.name)) continue;
         const bytes = await this.archiveBytes(c.name);

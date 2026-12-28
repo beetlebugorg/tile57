@@ -51,7 +51,7 @@ export class ChartImporter {
           failed.push(`${stem}: update files without the .000 base`);
           continue;
         }
-        if (this.store.has(stem)) { skipped++; continue; }
+        if (this.store.has(stem, keep)) { skipped++; continue; }
         work.push({
           stem,
           run: async (pool) => {
@@ -87,7 +87,7 @@ export class ChartImporter {
         for (const en of entries) {
           if (!/\.000$/.test(en.name)) continue;
           const stem = en.name.replace(/^.*\//, "").replace(/\.000$/, "");
-          if (this.store.has(stem)) { skipped++; continue; }
+          if (this.store.has(stem, keep)) { skipped++; continue; }
           const dir = en.name.replace(/[^/]*$/, "");
           // The cell and everything beside it (updates, referenced text).
           const names = byDir.get(dir).filter((n) => !n.endsWith("/"));

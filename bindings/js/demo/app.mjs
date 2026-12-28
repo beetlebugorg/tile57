@@ -238,11 +238,12 @@ async function importFiles(files, { view = null, keep = true } = {}) {
   if (failed.length) toast(shortList(failed), true);
   if (warned.length) toast(shortList(warned), true);
   if (skipped) sub(`${skipped} chart${skipped > 1 ? "s" : ""} already in the library`);
-  if (!added.length) { hud(); return; }
+  if (!added.length) { hud(); return { added, skipped }; }
   if (view) Object.assign(cam, view, { rot: 0 });
   else fitTo(added);
   sub(`${store.catalog.length} chart${store.catalog.length > 1 ? "s" : ""} in the library`);
   await rebuild();
+  return { added, skipped };
 }
 window.tile57Drops.handler = (files) => importFiles(files);
 // The charts of the page with what their files report, for a check of the page.
@@ -270,9 +271,10 @@ fetch("./sample.zip", { method: "HEAD" }).then((r) => {
     const blob = await (await fetch("./sample.zip")).blob();
     // The page offers the sample of the day on each visit, so none is saved: a
     // saved chart would stay after its producer withdrew it.
-    await importFiles([new File([blob], "sample.zip")], { view: start, keep: false });
+    const { added, skipped } = await importFiles([new File([blob], "sample.zip")], { view: start, keep: false });
     const day = await fetch("./charts.json").then((r) => r.json()).then((j) => j.fetched).catch(() => null);
-    if (day) sub(`${store.catalog.length} charts, as NOAA had them on ${day}`);
+    // Only the charts of the sample are of that day. One that a person had before stays.
+    if (day) sub(`${added.length} charts, as NOAA had them on ${day}` + (skipped ? `, and ${skipped} of your own that you had before` : ""));
   });
   root.querySelector("#welcome .card .cta").after(document.createElement("br"), btn);
 }).catch(() => {});
