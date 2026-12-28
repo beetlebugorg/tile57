@@ -62,6 +62,8 @@ pub const RasterCanvas = struct {
 
     pub const Recorder = struct {
         ptr: *anyopaque,
+        // True when the receiver has kept the whole stroke.
+        direct: ?*const fn (*anyopaque, *RasterCanvas, []const cv.Point, f32, Paint) cv.Error!bool = null,
         fast: ?*const fn (*anyopaque, []const Edge, Paint, cv.FillRule, f32, f32) cv.Error!bool = null,
         add: *const fn (*anyopaque, []const Edge, Paint, cv.FillRule, f32, f32) cv.Error!void,
     };
@@ -142,6 +144,9 @@ pub const RasterCanvas = struct {
     fn strokePathImpl(ctx: *anyopaque, lines: []const []const cv.Point, width_px: f32, dash: ?[2]f32, color: cv.Color) cv.Error!void {
         const self = sp(ctx);
         if (!(width_px > 0)) return;
+        if (color.a != 0 and lines.len == 1 and dash == null) {
+            if (self.record) |sink| if (sink.direct) |direct| if (try direct(sink.ptr, self, lines[0], width_px / 2, .{ .solid = color })) return;
+        }
         self.edges.clearRetainingCapacity();
         for (lines) |line| {
             if (dash) |d| {
@@ -224,8 +229,7 @@ pub const RasterCanvas = struct {
 
     // Clockwise (y-down) disc approximation; segment count scales with radius
     // (deterministic formula) so joins stay round at chart line widths.
-    fn addDisc(self: *RasterCanvas, c: cv.Point, r: f32) !void {
-        const n: usize = @intFromFloat(@max(8, @min(64, @ceil(r * 4))));
+    fn ensureOffsets(self: *RasterCanvas, n: usize, r: f32) void {
         if (self.disc_radius == null or self.disc_radius.? != r) {
             for (1..n) |i| {
                 const t = -2.0 * std.math.pi * @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(n));
@@ -233,6 +237,11 @@ pub const RasterCanvas = struct {
             }
             self.disc_radius = r;
         }
+    }
+
+    fn addDisc(self: *RasterCanvas, c: cv.Point, r: f32) !void {
+        const n: usize = @intFromFloat(@max(8, @min(64, @ceil(r * 4))));
+        self.ensureOffsets(n, r);
         const first = cv.Point{ .x = c.x + r, .y = c.y };
         var prev = first;
         for (self.disc_offsets[0 .. n - 1]) |offset| {
@@ -302,8 +311,11 @@ pub const RasterCanvas = struct {
             }
             if (b.dir != -dir) return false;
             b.dir = 0;
-            var lo = if (dir < 0) b.open else x;
-            var hi = if (dir < 0) x else b.open;
+            return b.put(if (dir < 0) b.open else x, if (dir < 0) x else b.open);
+        }
+        inline fn put(b: *Band, a: f32, z: f32) bool {
+            var lo = a;
+            var hi = z;
             if (lo > hi or !std.math.isFinite(lo) or !std.math.isFinite(hi)) return false;
             if (lo == hi) return true;
             var k: usize = 0;
@@ -325,6 +337,134 @@ pub const RasterCanvas = struct {
             return true;
         }
     };
+
+    // Find the same half-open sample rows as the edge sweep.
+    inline fn atRow(y: f32) u32 {
+        return @intFromFloat(@ceil(y * SUBSAMPLES - 0.5));
+    }
+    inline fn atMid(i: u32) f32 {
+        return (@as(f32, @floatFromInt(i)) + 0.5) * SUB_WEIGHT;
+    }
+    inline fn plusXY(c: cv.Point, d: cv.Point) cv.Point {
+        return .{ .x = c.x + d.x, .y = c.y + d.y };
+    }
+    inline fn axisCross(p: cv.Point, q: cv.Point, sy: f32) f32 {
+        return p.x + (sy - p.y) * (q.x - p.x) / (q.y - p.y);
+    }
+    // One side of an eight-sided disc, from top to bottom. Visit each
+    // piece in the same direction as addEdge, even if it winds upward.
+    inline fn arcCross(v0: cv.Point, v1: cv.Point, v2: cv.Point, v3: cv.Point, v4: cv.Point, sy: f32) f32 {
+        return if (sy < v2.y)
+            if (sy < v1.y) axisCross(v0, v1, sy) else axisCross(v1, v2, sy)
+        else if (sy < v3.y) axisCross(v2, v3, sy) else axisCross(v3, v4, sy);
+    }
+    inline fn join8(self: *RasterCanvas, c: cv.Point, r: f32, start: u32, rows: []Band) bool {
+        const d = &self.disc_offsets;
+        const v0 = cv.Point{ .x = c.x + r, .y = c.y };
+        const v1 = plusXY(c, d[0]);
+        const v2 = plusXY(c, d[1]);
+        const v3 = plusXY(c, d[2]);
+        const v4 = plusXY(c, d[3]);
+        const v5 = plusXY(c, d[4]);
+        const v6 = plusXY(c, d[5]);
+        const v7 = plusXY(c, d[6]);
+        const low = atRow(v2.y);
+        const end = atRow(v6.y);
+        if (low < start or end > start + rows.len) return false;
+        var i = low;
+        while (i < end) : (i += 1) {
+            const y = atMid(i);
+            const lo = arcCross(v2, v3, v4, v5, v6, y);
+            const hi = arcCross(v2, v1, v0, v7, v6, y);
+            if (!rows[i - start].put(lo, hi)) return false;
+        }
+        return true;
+    }
+    // Begin at a top corner. A row cuts the two chains to the opposite
+    // corner once each. Reject a fold caused by rounding.
+    inline fn quad(v0: cv.Point, v1: cv.Point, v2: cv.Point, v3: cv.Point, start: u32, rows: []Band) bool {
+        const ps = [4]cv.Point{ v0, v1, v2, v3 };
+        var m: u2 = 0;
+        inline for (1..4) |t| if (ps[t].y < ps[m].y) {
+            m = t;
+        };
+        const top = ps[m];
+        const left = ps[m +% 1];
+        const bottom = ps[m +% 2];
+        const right = ps[m +% 3];
+        if (left.y > bottom.y or right.y > bottom.y) return false;
+        const low = atRow(top.y);
+        const end = atRow(bottom.y);
+        if (low < start or end > start + rows.len) return false;
+        var i = low;
+        while (i < end) : (i += 1) {
+            const y = atMid(i);
+            const lo = if (y < left.y) axisCross(top, left, y) else axisCross(left, bottom, y);
+            const hi = if (y < right.y) axisCross(top, right, y) else axisCross(right, bottom, y);
+            if (!rows[i - start].put(lo, hi)) return false;
+        }
+        return true;
+    }
+
+    /// Short solid line, radius up to two pixels. Use the original octagons
+    /// and rectangles. Take their spans in pairs without writing an edge list.
+    /// Returning null leaves the recorder free to use the ordinary stroke.
+    pub noinline fn lineMask(self: *RasterCanvas, a: Allocator, line: []const cv.Point, r: f32, bounds: *[4]f32) !?Mask {
+        if (line.len < 3 or line.len > 512 or r < 0.125 or !(r <= 2) or SUBSAMPLES != 4) return null;
+        var left = line[0].x;
+        var right = left;
+        var top = line[0].y;
+        var bottom = top;
+        for (line) |pt| {
+            if (!std.math.isFinite(pt.x) or !std.math.isFinite(pt.y)) return null;
+            left = @min(left, pt.x);
+            right = @max(right, pt.x);
+            top = @min(top, pt.y);
+            bottom = @max(bottom, pt.y);
+        }
+        if (left - r < 4 or right + r >= @as(f32, @floatFromInt(self.w)) - 1 or top - r < 2 or bottom + r >= @as(f32, @floatFromInt(self.h)) - 1 or @max(right, bottom) > 262144) return null;
+        // Match the rectangle in Frame.horizontal, including its rounding
+        // margin. A small repaint must select the same draws as a full one.
+        const margin = 1 + 8 * std.math.floatEps(f32) * (right + r);
+        bounds.* = .{ left - r - margin, top - r, right + r + margin, bottom + r };
+        const x: u32 = @intFromFloat(@floor(bounds[0]));
+        const y: u32 = @intFromFloat(@floor(top - r));
+        const w = @min(self.w, @as(u32, @intFromFloat(@ceil(bounds[2])))) - x;
+        const h = @as(u32, @intFromFloat(@ceil(bottom + r))) - y;
+        if (w == 0 or w > 256 or h == 0 or h > 64 or w * h > line.len * 16) return null;
+        var storage: [256]Band align(64) = undefined;
+        const rows = storage[0 .. h * SUBSAMPLES];
+        const start = y * SUBSAMPLES;
+        for (rows) |*row| {
+            row.dir = 0;
+            row.len = 0;
+        }
+        self.ensureOffsets(8, r);
+        var i = line.len;
+        while (i != 0) {
+            i -= 1;
+            const c = line[i];
+            if (!self.join8(c, r, start, rows)) return null;
+        }
+        i = line.len - 1;
+        var any = false;
+        while (i != 0) {
+            i -= 1;
+            const p = line[i];
+            const q = line[i + 1];
+            const dx = q.x - p.x;
+            const dy = q.y - p.y;
+            const len = @sqrt(dx * dx + dy * dy);
+            if (len < 1e-6) continue;
+            any = true;
+            const nx = -dy / len * r;
+            const ny = dx / len * r;
+            if (@abs(nx) > r or @abs(ny) > r) return null;
+            if (!quad(.{ .x = p.x + nx, .y = p.y + ny }, .{ .x = q.x + nx, .y = q.y + ny }, .{ .x = q.x - nx, .y = q.y - ny }, .{ .x = p.x - nx, .y = p.y - ny }, start, rows)) return null;
+        }
+        if (!any) return null;
+        return finishBands(a, rows, x, y, w, h, self.w);
+    }
 
     // Keep the ordinary path when pixels to the left of x=2 are touched.
     // For x>=2 every f32 endpoint is on a 2^-22 or coarser grid. With a
@@ -357,6 +497,11 @@ pub const RasterCanvas = struct {
                 if (!rows[q - first].cross(at, e.dir)) return null;
             }
         }
+        return finishBands(a, rows, x, y, w, h, width);
+    }
+
+    fn finishBands(a: Allocator, rows: []Band, x: u32, y: u32, w: u32, h: u32, width: u32) !?Mask {
+        const n: usize = @as(usize, w) * h;
         for (rows) |*row| if (row.dir != 0) return null;
         const values = try a.alloc(f32, n);
         @memset(values, 0);
@@ -557,6 +702,21 @@ pub const RasterCanvas = struct {
             const ca = @min(c, 1) * sa;
             if (ca <= 0) continue;
             const p = row[at..][0..4];
+            // Opaque destination. Alpha stays one. Colour channels are
+            // nonnegative. Compare the fraction before adding one to keep
+            // numbers immediately below a half from rounding up.
+            if (p[3] == 255) {
+                const Float = @Vector(4, f32);
+                const a0: Float = @splat(ca);
+                const a1: Float = @splat(1 - ca);
+                const sc: Float = @floatFromInt(@as(@Vector(4, u8), .{ src[0], src[1], src[2], 255 }));
+                const dc: Float = @floatFromInt(@as(@Vector(4, u8), p.*));
+                const sum = sc * a0 + dc * a1;
+                const whole = @trunc(sum);
+                const plus = @select(f32, sum - whole >= @as(Float, @splat(0.5)), @as(Float, @splat(1)), @as(Float, @splat(0)));
+                p.* = @as(@Vector(4, u8), @intFromFloat(whole + plus));
+                continue;
+            }
             const da: f32 = @as(f32, @floatFromInt(p[3])) / 255.0;
             const oa = ca + da * (1 - ca);
             if (oa <= 0) continue;
@@ -743,4 +903,27 @@ test "the round caps close on a subsample row" {
     rc.clear(.{ .r = 0, .g = 0, .b = 0 });
     try rc.asCanvas().strokePath(&.{&line}, 2, null, .{ .r = 255, .g = 255, .b = 255 });
     try std.testing.expectEqual([4]u8{ 255, 255, 255, 255 }, pxAt(&rc, 10, 2));
+}
+
+test "the four channels over an opaque pixel round half up" {
+    var rc = try RasterCanvas.init(std.testing.allocator, 1, 1);
+    defer rc.deinit();
+    for ([_]f32{ 0.0, 0.001953125, 0.0625, 0.49999997, 0.5, 0.50000006, 0.75, 0.99999994, 1, 1.05 }) |coverage| {
+        for ([_]u8{ 1, 63, 127, 128, 200, 255 }) |alpha| {
+            const bg = cv.Color{ .r = 17, .g = 128, .b = 255 };
+            const fg = cv.Color{ .r = 240, .g = 149, .b = 0, .a = alpha };
+            rc.clear(bg);
+            rc.compositeRow(0, .{ .solid = fg }, &.{coverage}, 0);
+            const ca = @min(coverage, 1) * (@as(f32, @floatFromInt(alpha)) / 255.0);
+            const src = [3]u8{ fg.r, fg.g, fg.b };
+            const old = [3]u8{ bg.r, bg.g, bg.b };
+            for (0..3) |i| {
+                const s: f32 = @floatFromInt(src[i]);
+                const d: f32 = @floatFromInt(old[i]);
+                const v: u8 = @intFromFloat(@round(s * ca + d * (1 - ca)));
+                try std.testing.expectEqual(v, rc.px[i]);
+            }
+            try std.testing.expectEqual(@as(u8, 255), rc.px[3]);
+        }
+    }
 }

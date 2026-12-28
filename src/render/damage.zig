@@ -71,7 +71,7 @@ pub const Frame = struct {
     /// by paint, even if the chart or its symbols have since been freed.
     pub fn recorder(f: *Frame, scratch: Allocator) Raster {
         std.debug.assert(f.index == null);
-        return Raster.recording(scratch, f.w, f.h, .{ .ptr = f, .add = add, .fast = fastMask });
+        return Raster.recording(scratch, f.w, f.h, .{ .ptr = f, .add = add, .fast = fastMask, .direct = directLine });
     }
 
     fn copyPattern(f: *Frame, src: *const cv.Pattern) !*const cv.Pattern {
@@ -105,6 +105,21 @@ pub const Frame = struct {
         left -= margin;
         right += margin;
         return .{ left, right };
+    }
+
+    fn directLine(ctx: *anyopaque, rc: *Raster, line: []const cv.Point, radius: f32, paint: Raster.Paint) cv.Error!bool {
+        const f: *Frame = @ptrCast(@alignCast(ctx));
+        std.debug.assert(f.index == null);
+        var bounds: [4]f32 = undefined;
+        const mask = (try rc.lineMask(f.arena.allocator(), line, radius, &bounds)) orelse return false;
+        try f.draws.append(f.arena.allocator(), .{
+            .mask = mask,
+            .edges = &.{},
+            .paint = paint,
+            .rule = .nonzero,
+            .bounds = bounds,
+        });
+        return true;
     }
 
     // Dense nonzero outlines can cost more in edges than in exact per-pixel coverage.
@@ -306,4 +321,36 @@ test "a dense stroke keeps its coverage for clipped and translucent paint" {
     try t.expect(frame.draws.items[1].mask == null);
     try expectPatch(&rc, &frame, frame.fullRect());
     for (0..15) |y| try expectPatch(&rc, &frame, .{ .x = 9, .y = @intCast(y), .w = 6, .h = 1 });
+}
+
+test "the outline and the short path agree at the ends, at a repeated point and on sample rows" {
+    const a = t.allocator;
+    const ink = cv.Color{ .r = 128, .g = 199, .b = 3, .a = 147 };
+    const line = [_]cv.Point{
+        .{ .x = 8.0, .y = 8.125 },
+        .{ .x = 8.0, .y = 8.125 },
+        .{ .x = 9.5, .y = 8.125 },
+        .{ .x = 10.0, .y = 7.875 },
+        .{ .x = 10.0, .y = 11.875 },
+        .{ .x = 10.000001, .y = 8.125001 },
+        .{ .x = 8.0, .y = 8.125 },
+    };
+    for ([_]f32{ 0.25, 1.209375, 3.628, 4 }) |width| {
+        const bg = cv.Color{ .r = 84, .g = 110, .b = 229 };
+        var frame = try Frame.init(a, 24, 17, bg);
+        defer frame.deinit();
+        var rc = try Raster.init(a, 24, 17);
+        defer rc.deinit();
+        rc.clear(bg);
+        var recorder = frame.recorder(a);
+        defer recorder.deinit();
+        try rc.asCanvas().strokePath(&.{&line}, width, null, ink);
+        try recorder.asCanvas().strokePath(&.{&line}, width, null, ink);
+        try t.expectEqual(@as(usize, 0), recorder.edges.items.len);
+        try frame.finish();
+        try t.expectEqual(@as(usize, 1), frame.count());
+        try t.expect(frame.draws.items[0].mask != null);
+        try expectPatch(&rc, &frame, frame.fullRect());
+        for (0..17) |y| try expectPatch(&rc, &frame, .{ .x = 6, .y = @intCast(y), .w = 7, .h = 1 });
+    }
 }
