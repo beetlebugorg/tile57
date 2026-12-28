@@ -607,6 +607,8 @@ proc symbology::inspector::Head {{entry {}}} {
         set text "Your file. It stays on this computer."
         if {[dict get $entry kind] eq "archive"} {
             append text " An archive has no source features, so the panels below cannot show its rules. Open the .000 file for that."
+        } else {
+            append text " Without its updates."
         }
     } else {
         set text "NOAA chart [dict get $entry name], scale [symbology::cases scale [dict get $entry scale]]. Not for navigation."
