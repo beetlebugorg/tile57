@@ -744,33 +744,7 @@ fn defaultClearanceDepth(code: []const u8, f: s57.Feature, least_depth: ?f64) f6
     }, least_depth);
 }
 
-/// What a chart says about a danger with no depth. The numbers of the values are the
-/// same in S-57 and in S-101.
-const DangerFacts = struct {
-    /// 0 when the chart does not say it, as `exposition`
-    water_level: i64,
-    exposition: i64,
-    category: ?i64,
-};
-
-fn carefulDepth(code: []const u8, facts: DangerFacts, least_depth: ?f64) f64 {
-    const watlev = facts.water_level;
-    if (least_depth) |d| {
-        if (watlev == 3 and (facts.exposition == 1 or facts.exposition == 3)) return d;
-    }
-
-    if (std.mem.eql(u8, code, "Wreck")) {
-        const category = facts.category orelse return if (watlev == 3 or watlev == 5) 0 else -15;
-        if (category != 1) return -15;
-        // The wreck is not dangerous. In deep water it can rise 66 m from the seabed.
-        const over_wreck = (least_depth orelse 0) - 66;
-        return @max(20.1, @round(over_wreck * 100) / 100);
-    }
-
-    const foul_area = std.mem.eql(u8, code, "Obstruction") and facts.category == 6;
-    if (foul_area or watlev == 3) return 0.1;
-    return if (watlev == 5) 0 else -15;
-}
+const carefulDepth = @import("clearance").carefulDepth;
 
 /// The careful depth of a danger of a native S-101 chart with no depth of its own, or
 /// null when the chart has one.

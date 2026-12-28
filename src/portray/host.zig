@@ -8,6 +8,7 @@ const adapter = @import("s101").adapter;
 const catalogue = @import("s101").catalogue; // S-57 OBJL -> acronym for the quesmrk diagnostic
 const trace = @import("trace.zig");
 const Emissions = @import("emissions.zig").Emissions;
+const engine = @import("rule_options").engine;
 const context = @import("context.zig");
 const Context = context.Context;
 const CContext = context.CContext;
@@ -74,6 +75,7 @@ pub fn run(ctx: *Ctx, rules_dir: []const u8, settings: Context) error{ OutOfMemo
     defer g_ctx = null;
     const status = tg_portray_run(rules_dir.ptr, rules_dir.len, &settings.toC());
     if (status == no_memory or ctx.no_memory) return error.OutOfMemory;
+    if (engine == .compare and status != 0) return error.PortrayalFailed;
     if (ctx.emissions) |e| try e.finish(status);
 }
 
@@ -97,7 +99,7 @@ extern fn tg_debug_enabled() callconv(.c) c_int;
 /// Silence the per-cell portrayal stderr summary — set before a parallel bake so
 /// concurrent threads don't garble progress output.
 pub fn setQuiet(quiet: bool) void {
-    tg_set_quiet(if (quiet) 1 else 0);
+    if (engine != .zig) tg_set_quiet(if (quiet) 1 else 0);
 }
 
 // ---- accessors the C Host* callbacks read --------------------------------
@@ -416,7 +418,7 @@ fn tgp_trace(kind: c_int, i: usize, a_ptr: ?[*]const u8, a_len: usize, b_ptr: ?[
 // The C of the embedded Lua (lua_shim.c) calls these. They are hidden, so a
 // shared library exports only the API of include/tile57.h (tile57#94).
 comptime {
-    for ([_][]const u8{
+    if (engine != .zig) for ([_][]const u8{
         "tgp_count",
         "tgp_part",
         "tgp_code",

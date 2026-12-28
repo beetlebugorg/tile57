@@ -717,7 +717,10 @@ fn buildCellBackend(files: source.Files, dir: []const u8) !CellBackend {
         cb.portrayal_lights = cp.lights;
         cb.dangers = cp.dangers;
         cb.portrayal_national = nationalPasses(pa.allocator(), cp.national);
-    } else |e| noteMemory(e);
+    } else |e| {
+        if (portray.engine != .lua) return e;
+        noteMemory(e);
+    }
     // Assemble geometry + its projection + per-feature bboxes ONCE (the baker's
     // per-cell caches) so live per-view rendering reuses them across the view's tiles
     // instead of re-assembling + re-projecting + re-processing every feature per tile.
@@ -3150,7 +3153,7 @@ pub const Chart = struct {
         const rest = (wholeBake(memory, bakeFilesNow(files, name, null, .{}, null, .{ .ready = &ready })) catch |e|
             return if (e == error.OutOfMemory) error.OutOfMemory else error.PortrayalFailed) orelse return error.PortrayalFailed;
         gpa.free(rest);
-        // A bake goes on without the rules that failed. Here the reason is asked for.
+        // A reference bake can continue without the rules. A live view cannot.
         if (ready == null or ready.?.chart.portrayal == null) return error.PortrayalFailed;
         return ready.?;
     }
@@ -5419,6 +5422,8 @@ const BakeSource = struct {
 const BakeWork = struct {
     sources: []const BakeSource,
     outs: []?bake_enc.Backend,
+    // One writer per chart. Read only after the workers have joined.
+    rule_errors: []?anyerror,
     arenas: []?*std.heap.ArenaAllocator,
     rules_dir: []const u8,
     build_geo: bool,
@@ -5453,8 +5458,9 @@ const BakeWork = struct {
     fn outlineOf(c: *const BakeWork, cell: *s57.Cell, given: ?[]const s101.adapter.Adapted, b: [4]f64, cover: [4]f64) !bake_enc.Backend {
         const a = cell.arena.allocator();
         const adapted = given orelse try s101.adapter.adaptCell(a, cell);
-        // Rules that fail here fail again at the first tile, which tells the reason.
-        const lights = portray.lightStreams(a, cell, adapted, c.rules_dir) catch |e| if (e == error.OutOfMemory) return e else null;
+        // Missing legs change the extent of a chart even before the first tile.
+        const lights = portray.lightStreams(a, cell, adapted, c.rules_dir) catch |e|
+            if (portray.engine != .lua or e == error.OutOfMemory) return e else null;
         const lr = scene.collectLightReach(cell, lights);
         if (!c.canEnd(cell.name, cell.params.cscl, b, cover, lr)) return error.TooLarge;
         const languages = try s101.adapter.languages(a, adapted);
@@ -5481,6 +5487,7 @@ const BakeWork = struct {
         if (!c.canEnd(src.name, cell.params.cscl, b, cover, .{})) return cell.deinit();
         if (c.outline) {
             c.outs[i] = c.outlineOf(&cell, loaded.adapted, b, cover) catch |e| {
+                if (portray.engine != .lua and e != error.TooLarge) c.rule_errors[i] = e;
                 noteMemory(e);
                 return cell.deinit();
             };
@@ -5498,6 +5505,10 @@ const BakeWork = struct {
         var feat_bbox: ?[]const ?[4]f64 = null;
         var parsed: ?scene.ParsedFeatures = null;
         const pa: ?*std.heap.ArenaAllocator = gpa.create(std.heap.ArenaAllocator) catch null;
+        if (pa == null and portray.engine != .lua) {
+            c.rule_errors[i] = error.OutOfMemory;
+            return cell.deinit();
+        }
         if (pa) |p| {
             p.* = std.heap.ArenaAllocator.init(gpa);
             if (portrayVariantsAny(p.allocator(), &cell, loaded.adapted, c.rules_dir)) |cp| {
@@ -5507,7 +5518,15 @@ const BakeWork = struct {
                 portrayal_lights = cp.lights;
                 dangers = cp.dangers;
                 portrayal_national = nationalPasses(p.allocator(), cp.national);
-            } else |e| noteMemory(e);
+            } else |e| {
+                if (portray.engine != .lua) {
+                    c.rule_errors[i] = e;
+                    p.deinit();
+                    gpa.destroy(p);
+                    return cell.deinit();
+                }
+                noteMemory(e);
+            }
             // Build the geometry cache for EVERY cell, unconditionally.
             // `build_geo` (cacheGeoForBand) gated it to the finer bands, but coarse cells are
             // exactly the ones that hurt without it: the geo cache both cheapens per-tile
@@ -5766,7 +5785,10 @@ fn bakeArchiveOpts(
         const pas = try gpa.alloc(?*std.heap.ArenaAllocator, sources.items.len);
         defer gpa.free(pas);
         @memset(pas, null);
-        var bw = BakeWork{ .sources = sources.items, .outs = outs, .arenas = pas, .rules_dir = dir, .build_geo = bake_enc.cacheGeoForBand(band), .minzoom = minzoom, .maxzoom = maxzoom, .outline = side.until == .outline };
+        const rule_errors = try gpa.alloc(?anyerror, sources.items.len);
+        defer gpa.free(rule_errors);
+        @memset(rule_errors, null);
+        var bw = BakeWork{ .sources = sources.items, .outs = outs, .rule_errors = rule_errors, .arenas = pas, .rules_dir = dir, .build_geo = bake_enc.cacheGeoForBand(band), .minzoom = minzoom, .maxzoom = maxzoom, .outline = side.until == .outline };
         var backs = std.ArrayList(bake_enc.Backend).empty;
         var band_arenas = std.ArrayList(?*std.heap.ArenaAllocator).empty;
         // The charts of this band are free after an error too, until they are the carry
@@ -5785,7 +5807,8 @@ fn bakeArchiveOpts(
         bake_enc.parallelFor(gpa, sources.items.len, &bw, BakeWork.run);
         // Count the cells that produced a backend. `idxs.len` counted the ones
         // attempted, so progress reached the total whether they loaded or not.
-        for (outs, idxs) |o, ci| {
+        for (outs, idxs, rule_errors) |o, ci, failure| {
+            if (failure != null) continue;
             if (o != null) {
                 loaded += 1;
             } else {
@@ -5800,6 +5823,12 @@ fn bakeArchiveOpts(
         for (outs, pas) |o, pa| if (o) |be| {
             backs.appendAssumeCapacity(be);
             band_arenas.appendAssumeCapacity(pa);
+        };
+        // Take ownership of every successful chart before returning an error.
+        // A partial archive would silently lose the chart that failed a rule.
+        for (rule_errors, idxs) |failure, ci| if (failure) |e| {
+            note("Portrayal failed for {s}: {s}\n", .{ cells_in[ci].name, @errorName(e) });
+            return e;
         };
         for (backs.items) |be| {
             for (be.cell.features) |f| {

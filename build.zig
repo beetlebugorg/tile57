@@ -160,8 +160,17 @@ fn addCatalogueJson(b: *std.Build, mod: *std.Build.Module) void {
 // zig 0.16 add wasi-libc's sjlj runtime to libc.a and crash compiling it).
 // wasi has no process spawn, so l_system is stubbed exactly as on iOS.
 const LuaTarget = struct { posix: bool = false, ios: bool = false, wasm: bool = false };
-fn addLua(b: *std.Build, mod: *std.Build.Module, lt: LuaTarget) void {
+const rule_mode = @import("src/portray/mode.zig");
+
+fn addRules(b: *std.Build, mod: *std.Build.Module, engine: rule_mode.Engine, lt: LuaTarget) void {
+    const options = b.addOptions();
+    options.addOption(rule_mode.Engine, "engine", engine);
+    mod.addOptions("rule_options", options);
     addSysrootIncludes(b, mod);
+    mod.addCSourceFile(.{ .file = b.path("src/portray/rule_paths.c") });
+    // libtess2 and nanosvg leave with longjmp too, so the browser needs this with each engine.
+    if (lt.wasm) mod.addCSourceFile(.{ .file = b.path("src/portray/wasm_sjlj_rt.c"), .flags = &wasm_sjlj_flags });
+    if (engine == .zig) return;
     mod.addIncludePath(b.path("vendor/lua/src"));
     var shim_flags = std.ArrayList([]const u8).empty;
     shim_flags.append(b.allocator, "-fno-sanitize=undefined") catch @panic("OOM");
@@ -189,7 +198,6 @@ fn addLua(b: *std.Build, mod: *std.Build.Module, lt: LuaTarget) void {
         // ROOT wasm module links the emulated lib (linkSystemLibrary needs a
         // module with a known target; this one is target-agnostic).
         lua_flags.append(b.allocator, "-D_WASI_EMULATED_PROCESS_CLOCKS") catch @panic("OOM");
-        mod.addCSourceFile(.{ .file = b.path("src/portray/wasm_sjlj_rt.c"), .flags = &wasm_sjlj_flags });
         // Libc definitions wasi-libc declares but does not ship (tmpfile).
         mod.addCSourceFile(.{ .file = b.path("src/portray/wasi_stubs.c"), .flags = &.{"-fno-sanitize=undefined"} });
     }
@@ -395,6 +403,12 @@ fn checkZig(b: *std.Build) void {
 
 pub fn build(b: *std.Build) void {
     checkZig(b);
+    const requested_version = b.option([]const u8, "version", "Version the library reports (default: build.zig.zon)");
+    const distribution = requested_version != null or b.graph.release_mode != .off;
+    const choice = b.option(rule_mode.Engine, "rule-engine", "Rules for all outputs: zig (default), lua, compare");
+    const rule_engine = rule_mode.select(distribution, choice) catch
+        @panic("distribution builds use Zig rules only. Omit --release and -Dversion for a reference build");
+
     // The S-101 PortrayalCatalog source (submodule, or the lazy dependency for
     // a fetched package). On the first pass of a fetch this is null — return so
     // zig downloads the package and re-runs build().
@@ -474,6 +488,8 @@ pub fn build(b: *std.Build) void {
         .imports = &.{.{ .name = "s57", .module = s57_mod }},
     });
     addCatalogueJson(b, s101_mod);
+    const clearance = b.addModule("clearance", .{ .root_source_file = b.path("src/clearance.zig") });
+    s101_mod.addImport("clearance", clearance);
 
     // Tile encoding + addressing (src/tiles/): MVT + MLT encoders, gzip, the
     // PMTiles container, and web-mercator tile math. One pure leaf module
@@ -572,12 +588,8 @@ pub fn build(b: *std.Build) void {
         },
     });
 
-    // S-101 portrayal runner: drives the embedded Lua rule engine over a cell's
-    // adapted features (mirrors Go's internal/engine/portrayal). Owns the Lua
-    // attachment (the C shim + vendored Lua) so libc/Lua is encapsulated here,
-    // not spread across the lib + baker modules. pic so the same code links into
-    // both the PIE C++ host (libtile57.a) and the static baker. The pure engine
-    // module does NOT import it, so `zig build test` stays libc-free.
+    // The chosen engine serves both the C library and the CLI. Only
+    // explicit reference builds attach the Lua runtime.
     const portray_mod = b.addModule("portray", .{
         .root_source_file = b.path("src/portray/portray.zig"),
         .link_libc = true,
@@ -588,13 +600,14 @@ pub fn build(b: *std.Build) void {
             .{ .name = "rank", .module = rank_mod },
         },
     });
-    addLua(b, portray_mod, .{ .posix = lua_posix, .ios = target.result.os.tag == .ios, .wasm = for_wasm });
-    // Embed the S-101 Lua rules (216 framework + feature-class files) so the Lua
-    // `require` searcher in lua_shim.c can load them from memory — tile57 portrays
-    // S-57 cells with no on-disk catalogue. An explicit rules dir still overrides.
-    // ONE registry module, shared with the wasm portray variant below (a second
-    // embedDir for the same dir would make a second same-named module).
-    const rules_registry = embedDir(catalog.b, "rules_registry", catalog.b.pathJoin(&.{ catalog.root, "Rules" }), ".lua");
+    portray_mod.addImport("clearance", clearance);
+    addRules(b, portray_mod, rule_engine, .{ .posix = lua_posix, .ios = target.result.os.tag == .ios, .wasm = for_wasm });
+    // Only the CLI's optional cases command iterates the empty registry.
+    // A Zig-only binary must not carry the reference sources.
+    const rules_registry = if (rule_engine == .zig)
+        b.createModule(.{ .root_source_file = b.addWriteFiles().add("no_rules.zig", "pub const entries = [_]struct { name: []const u8, bytes: []const u8 }{};\n") })
+    else
+        embedDir(catalog.b, "rules_registry", catalog.b.pathJoin(&.{ catalog.root, "Rules" }), ".lua");
     portray_mod.addImport("rules_registry", rules_registry);
 
     // MapLibre style generation (src/style/): color tables, line styles, the
@@ -790,7 +803,7 @@ pub fn build(b: *std.Build) void {
     // The version the library reports. A release passes the tag, so no file
     // needs an edit to cut one. build.zig.zon holds the default for every
     // other build.
-    const version = b.option([]const u8, "version", "Version the library reports (default: build.zig.zon)") orelse zon.version;
+    const version = requested_version orelse zon.version;
     _ = std.SemanticVersion.parse(version) catch @panic("-Dversion is not a semantic version");
     const buildinfo_mod = blk: {
         const buildinfo = b.addOptions();
@@ -1014,7 +1027,8 @@ pub fn build(b: *std.Build) void {
             .{ .name = "rank", .module = rank_mod },
         },
     });
-    addLua(b, portray_wasm, .{ .wasm = true });
+    portray_wasm.addImport("clearance", clearance);
+    addRules(b, portray_wasm, rule_engine, .{ .wasm = true });
     portray_wasm.addImport("rules_registry", rules_registry);
 
     const raster_wasm = b.createModule(.{
@@ -1113,8 +1127,8 @@ pub fn build(b: *std.Build) void {
     engine_wasm_mod.addImport("catalog", catalog_embed);
     engine_wasm_mod.addImport("buildinfo", buildinfo_mod);
     // Lua's os.clock: clock(3) lives in wasi-libc's emulated process-clocks
-    // lib (addLua defines _WASI_EMULATED_PROCESS_CLOCKS on the Lua objects).
-    engine_wasm_mod.linkSystemLibrary("wasi-emulated-process-clocks", .{});
+    // lib (addRules defines _WASI_EMULATED_PROCESS_CLOCKS on the Lua objects).
+    if (rule_engine != .zig) engine_wasm_mod.linkSystemLibrary("wasi-emulated-process-clocks", .{});
 
     const engine_wasm = b.addExecutable(.{ .name = "tile57-engine", .root_module = engine_wasm_mod });
     engine_wasm.wasi_exec_model = .reactor;
@@ -1287,6 +1301,11 @@ pub fn build(b: *std.Build) void {
     }
 
     const test_step = b.step("test", "Run unit tests");
+    _ = addPkgTest(b, test_step, "src/portray/mode.zig", target, optimize, &.{});
+    _ = addPkgTest(b, test_step, "src/clearance.zig", target, optimize, &.{});
+    _ = addPkgTest(b, test_step, "src/portray/native.zig", target, optimize, &.{
+        .{ .name = "clearance", .module = clearance },
+    });
     const views = b.step("test-live", "Check the source view and archive on the same charts");
     test_step.dependOn(views);
     for ([_][]const u8{ "src/live/verification_test.zig", "src/live/tiles_test.zig" }) |path| {
@@ -1391,6 +1410,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "s57", .module = s57_mod },
         .{ .name = "tiles", .module = tiles_mod },
     });
+    s101_test.addImport("clearance", clearance);
     addCatalogueJson(b, s101_test); // catalogue.zig @embedFile's the JSON
     // pmtiles.zig's reader lock drops to raw pthread on POSIX, so this needs libc too.
     const tiles_test = addPkgTest(b, test_step, "src/tiles/tiles.zig", target, optimize, &.{

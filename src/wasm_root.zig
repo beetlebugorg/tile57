@@ -18,6 +18,11 @@ comptime {
     _ = lib; // force the C ABI exports into the wasm export table
 }
 
+/// The engine compiled into this reactor. The host borrows a static name.
+export fn tile57_wasm_rule_engine() [*:0]const u8 {
+    return @tagName(@import("portray").engine).ptr;
+}
+
 /// Allocate `len` bytes of wasm linear memory for an input buffer (chart
 /// bytes, settings JSON, ...). The JS host writes the bytes at the returned
 /// offset, passes it to a tile57_* call, then releases it with

@@ -29,6 +29,7 @@ pub const TraceEvent = trace.TraceEvent;
 pub const FeatureTrace = trace.FeatureTrace;
 
 pub const Context = @import("context.zig").Context;
+pub const engine = @import("dispatch.zig").engine;
 pub const setQuiet = host.setQuiet;
 pub const danger_test = @import("dangers.zig").danger_test;
 
@@ -65,7 +66,7 @@ pub const cellFeatures = feature_mod.cellFeatures;
 // (tg_embedded_lua), and the functions of the host. Zig emits an export only
 // for a file that is analyzed, also when a program takes only `Context`.
 comptime {
-    _ = @import("rules_embed.zig");
+    if (engine != .zig) _ = @import("rules_embed.zig");
     _ = host;
 }
 
@@ -150,6 +151,7 @@ pub fn portrayCellTracedAdapted(arena: std.mem.Allocator, cell: *const s57.Cell,
 /// the features of the pass. Returns 0 when the chunk runs, 1 on a Lua error,
 /// and 2 when the chunk does not compile.
 pub fn probeBridge(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []adapter.Adapted, chunk: []const u8) !c_int {
+    if (engine == .zig) return error.ProbeRequiresLua;
     const results = try arena.alloc([]const u8, adapted.len);
     for (results) |*r| r.* = "";
     const feat_to_adapted = try arena.alloc(?usize, cell.features.len);

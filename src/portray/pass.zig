@@ -7,6 +7,7 @@ const adapter = @import("s101").adapter;
 const trace = @import("trace.zig");
 const host = @import("host.zig");
 const Ctx = host.Ctx;
+const dispatch = @import("dispatch.zig");
 const Context = @import("context.zig").Context;
 
 /// Run the S-101 rules over `adapted` with `ov`, returning a stream array indexed
@@ -19,6 +20,7 @@ pub fn runAdapted(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []co
 /// `runAdapted` with a trace in `sink`. A `strict` pass is an error when a
 /// feature has no outcome.
 pub fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted, rules_dir: []const u8, pctx: Context, sink: ?*trace.Sink, strict: bool) ![]?[]const u8 {
+    try dispatch.checkRequest(rules_dir, sink != null);
     // Portrayal dedup: a Curve/Surface feature with no FFPT relationship portrays as a
     // pure function of (class, primitive, attributes) — see dedupKey. Run the S-101
     // rules ONCE per distinct key and fan the instruction stream out to the rest, so a
@@ -59,7 +61,11 @@ pub fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const
     }
 
     const results = try arena.alloc([]const u8, reduced.items.len);
-    for (results) |*r| r.* = "";
+    if (dispatch.engine == .zig) {
+        try dispatch.rows(arena, reduced.items, by_edge.items, results, pctx, null);
+        return collect(arena, cell, adapted, src, results);
+    }
+    @memset(results, "");
 
     // Reverse index cell.features index -> reduced index, so an FFPT pointer (resolved
     // to a feature index via Cell.featureIndexByFoid) maps back to the opaque Lua
@@ -89,7 +95,7 @@ pub fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const
     }
 
     var ctx = Ctx{ .adapted = reduced.items, .results = results, .arena = arena, .cell = cell, .feat_to_adapted = feat_to_adapted, .trace = sink, .by_edge = by_edge.items };
-    if (strict) ctx.emissions = try .init(arena, results.len);
+    if (strict or dispatch.engine == .compare) ctx.emissions = try .init(arena, results.len);
     for (reduced.items, 0..) |ad, i| {
         if (feat_to_adapted[ad.feature_index] != i) continue; // one entry for each structure
         for (cell.features[ad.feature_index].frefs) |fr| {
@@ -117,6 +123,11 @@ pub fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const
         }
     }
     try host.run(&ctx, rules_dir, pctx);
+    if (dispatch.engine == .compare) try dispatch.compare(arena, reduced.items, by_edge.items, results, pctx);
+    return collect(arena, cell, adapted, src, results);
+}
+
+fn collect(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted, src: []const usize, results: []const []const u8) ![]?[]const u8 {
 
     // Re-key results to cell feature index: each original feature takes its
     // representative's (or, undeduped, its own) instruction stream.

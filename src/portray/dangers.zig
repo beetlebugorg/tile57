@@ -6,6 +6,7 @@ const s57 = @import("s57");
 const adapter = @import("s101").adapter;
 const host = @import("host.zig");
 const Ctx = host.Ctx;
+const dispatch = @import("dispatch.zig");
 const pass = @import("pass.zig");
 
 /// Run the rules one time for each outcome of each danger, in one pass.
@@ -99,7 +100,10 @@ pub const Dangers = struct {
         ctx.arena = arena;
         ctx.first = k;
         ctx.step = of;
+        try dispatch.checkRequest(rules_dir, false);
+        if (dispatch.engine == .zig) return dispatch.dangers(&ctx, false);
         try host.run(&ctx, rules_dir, .bake);
+        if (dispatch.engine == .compare) try dispatch.dangers(&ctx, true);
     }
 
     /// The outcome of each danger, after all parts ran.
