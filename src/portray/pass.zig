@@ -72,7 +72,7 @@ pub fn runPass(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const
     if (engine != .lua) try markStructures(arena, cell, reduced.items);
     const results = try arena.alloc([]const u8, reduced.items.len);
     if (engine == .zig) {
-        try dispatch.rows(arena, reduced.items, by_edge.items, results, pctx, null);
+        try dispatch.rows(arena, reduced.items, by_edge.items, results, pctx);
         return collect(arena, cell, adapted, src, results);
     }
     @memset(results, "");

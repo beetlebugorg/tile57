@@ -91,14 +91,15 @@ pub const Index = struct {
         return .{ .rest = self.points[lo..], .id = id, .x = xy[0], .y = xy[1] };
     }
 
-    pub fn placement(self: Index, rows: anytype, id: usize, previous: []const []const u8) ?lights.Placement {
+    pub fn placement(self: Index, rows: anytype, id: usize, previous: []const []const u8, most: ?usize) ?lights.Placement {
         var peers = self.at(rows, id);
         var result = lights.Placement{};
         var n: usize = 0;
         while (peers.next()) |other| {
             n += 1;
-            // The reference host returns at most 64 point associations.
-            if (n > 64) return null;
+            // The reference host returns at most 64 point associations, so a
+            // pass next to it takes no place with more.
+            if (most) |m| if (n > m) return null;
             if (other < id) result.prior_labels += std.mem.count(u8, previous[other], "TextInstruction:");
             if (flare(rows[other].code)) result.another_flare = true;
         }

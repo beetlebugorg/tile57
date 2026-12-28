@@ -248,6 +248,63 @@ pub fn prepare(arena: std.mem.Allocator, rows: anytype, by_edge: []const bool, r
     return prepareWithDangers(arena, rows, by_edge, results, settings, &.{});
 }
 
+/// The stream of each row, with no other engine behind this one. A row that a
+/// rule cannot read gets the mark of an unknown object, so the rest of the
+/// chart is still drawn. The IDs of these rows come back.
+pub fn drawAll(arena: std.mem.Allocator, rows: anytype, by_edge: []const bool, results: [][]const u8, settings: Settings) ![]const usize {
+    var unread: std.ArrayList(usize) = .empty;
+    const index = try placement.Index.init(arena, rows);
+    defer index.deinit(arena);
+    for (rows, by_edge, results, 0..) |row, reads_edges, *out, id| {
+        var own = settings;
+        const known = !reads_edges or mixed(row, &own);
+        const place = index.placement(rows, id, results[0..id], null).?;
+        const stream = if (known) try forCell(arena, id, row, own, place) else null;
+        if (stream) |s| if (s.len != 0) {
+            out.* = s;
+            continue;
+        };
+        out.* = try mark(arena, row, settings);
+        try unread.append(arena, id);
+    }
+    return unread.items;
+}
+
+/// The mark of an object that a rule cannot read, with its dates and its
+/// notes when these can be read.
+pub fn mark(arena: std.mem.Allocator, row: anytype, settings: Settings) ![]const u8 {
+    var scratch = Stream{ .arena = arena };
+    scratch.dates(row.root.children) catch |e| switch (e) {
+        error.OutOfMemory => return e,
+        error.Unsupported => scratch.len = 0,
+    };
+    const start = scratch.len;
+    common.unknown(&scratch, row, settings) catch |e| switch (e) {
+        error.OutOfMemory => return e,
+        error.Unsupported => {
+            scratch.len = start;
+            try common.question(&scratch, row, settings);
+        },
+    };
+    return arena.dupe(u8, scratch.slice());
+}
+
+/// Sets the settings of a row of mixed quality. False when no rule reads the
+/// edges of this row.
+fn mixed(row: anytype, settings: *Settings) bool {
+    const area = common.eq(row.primitive, "Surface") and common.oneOf(row.code, &.{ "LandArea", "Obstruction" });
+    const shore = common.oneOf(row.code, &.{ "ShorelineConstruction", "Coastline" }) and !common.eq(row.primitive, "Point");
+    const line = common.eq(row.code, "LandArea") and common.eq(row.primitive, "Curve");
+    const each = (common.oneOf(row.code, &.{ "Obstruction", "DepthContour" }) and common.eq(row.primitive, "Curve")) or (common.eq(row.code, "Wreck") and common.eq(row.primitive, "Surface"));
+    // A class on a shape that it does not have shows only its mark.
+    if (common.accepts(row.code, row.primitive) and !area) {
+        if (!shore and !line and !each) return false;
+        if (!@hasField(@TypeOf(row), "boundary") or row.boundary.len == 0) return false;
+    }
+    settings.mixed_accuracy = true;
+    return true;
+}
+
 /// The alternate danger streams share a context but vary the three
 /// settings below for each original ID. A fallback keeps that same ID.
 pub fn prepareWithDangers(arena: std.mem.Allocator, rows: anytype, by_edge: []const bool, results: [][]const u8, base: Settings, overrides: []const DangerSettings) !Remaining {
@@ -258,24 +315,14 @@ pub fn prepareWithDangers(arena: std.mem.Allocator, rows: anytype, by_edge: []co
     for (rows, by_edge, results, 0..) |row, reads_edges, *out, id| {
         out.* = "";
         var settings = base;
-        if (reads_edges) {
-            const area = common.eq(row.primitive, "Surface") and common.oneOf(row.code, &.{ "LandArea", "Obstruction" });
-            const shore = common.oneOf(row.code, &.{ "ShorelineConstruction", "Coastline" }) and !common.eq(row.primitive, "Point");
-            const line = common.eq(row.code, "LandArea") and common.eq(row.primitive, "Curve");
-            const each = (common.oneOf(row.code, &.{ "Obstruction", "DepthContour" }) and common.eq(row.primitive, "Curve")) or (common.eq(row.code, "Wreck") and common.eq(row.primitive, "Surface"));
-            // A class on a shape that it does not have shows only its mark.
-            const known = common.accepts(row.code, row.primitive);
-            if (known and !area and !shore and !line and !each) continue;
-            if (known and !area and (!@hasField(@TypeOf(row), "boundary") or row.boundary.len == 0)) continue;
-            settings.mixed_accuracy = true;
-        }
+        if (reads_edges and !mixed(row, &settings)) continue;
         if (overrides.len != 0) {
             const d = overrides[id];
             settings.contours.safety = common.digits(d.safety_contour, 10);
             settings.safety_depth = common.digits(d.safety_depth, 10);
             settings.shallow_water_dangers = d.shallow_water_dangers;
         }
-        const place = index.placement(rows, id, results[0..id]) orelse continue;
+        const place = index.placement(rows, id, results[0..id], 64) orelse continue;
         out.* = try forCell(arena, id, row, settings, place) orelse continue;
         if (out.len == 0) continue;
         handled += 1;
@@ -481,6 +528,44 @@ test "an anchorage name moves with its boundary and occurs only once" {
         try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, text, "TextInstruction:East;"));
         const offset: []const u8 = if (plain) "LocalOffset:-3.51,-7.02;TextAlignHorizontal:End" else "LineInstruction:ACHARE51;LocalOffset:-3.51,7.02";
         try std.testing.expect(std.mem.indexOf(u8, text, offset) != null);
+    }
+}
+
+test "an object that a rule cannot read gets the mark of an unknown object" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const bad = Case{ .code = "Wreck", .root = .{ .simple = &.{.{ .name = "valueOfSounding", .value = "?" }} } };
+    // Not even the dates of this one can be read.
+    const dated = Case{ .code = "Wreck", .root = .{
+        .simple = &.{.{ .name = "valueOfSounding", .value = "?" }},
+        .children = &.{.{ .code = "fixedDateRange", .nodes = &.{.{}} }},
+    } };
+    const rows = [_]Case{ .{ .code = "Wreck" }, bad, dated, .{ .code = "Wreck" } };
+    var streams: [rows.len][]const u8 = undefined;
+    const unread = try drawAll(arena.allocator(), &rows, &.{ false, false, false, false }, &streams, Case.settings);
+    try t.expectEqualSlices(usize, &.{ 1, 2 }, unread);
+    for (streams, 0..) |s, i| {
+        const unknown = std.mem.indexOf(u8, s, "PointInstruction:QUESMRK1") != null;
+        try t.expectEqual(i == 1 or i == 2, unknown);
+        try t.expect(s.len != 0);
+    }
+}
+
+test "a ferry route and a dolphin can have two categories" {
+    const t = std.testing;
+    var out: Stream = .{};
+    const Shown = struct { code: []const u8, primitive: []const u8 = "Point", key: []const u8, value: []const u8, want: []const u8 };
+    for ([_]Shown{
+        .{ .code = "FerryRoute", .primitive = "Curve", .key = "categoryOfFerry", .value = "2,5", .want = "FERYRT01" },
+        .{ .code = "FerryRoute", .primitive = "Curve", .key = "categoryOfFerry", .value = "2,3", .want = "FERYRT02" },
+        .{ .code = "FerryRoute", .primitive = "Surface", .key = "categoryOfFerry", .value = "1,2", .want = "FRYARE52" },
+        .{ .code = "Dolphin", .key = "categoryOfDolphin", .value = "1,2", .want = "MORFAC04" },
+        .{ .code = "Dolphin", .key = "categoryOfDolphin", .value = "1", .want = "MORFAC03" },
+    }) |w| {
+        const row = Case{ .code = w.code, .primitive = w.primitive, .root = .{ .simple = &.{.{ .name = w.key, .value = w.value }} } };
+        const stream = try render(&out, 0, row, Case.settings);
+        try t.expect(std.mem.indexOf(u8, stream, w.want) != null);
     }
 }
 

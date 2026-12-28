@@ -1303,6 +1303,32 @@ test "a danger of a native chart with no depth and no water level is a danger" {
     }
 }
 
+test "one value that a rule cannot read leaves the rest of the chart" {
+    // A comparison is strict: it stops at such a value.
+    if (portray.engine == .compare) return error.SkipZigTest;
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const s101 = @import("s101");
+    const dangers = [_]s101.testchart.Danger{
+        .{ .class = .wreck, .water_level = "3" },
+        .{ .class = .wreck, .water_level = "3", .category = "x" },
+        .{ .class = .rock, .water_level = "3" },
+    };
+    var loaded = try s101.native.parseDataset(std.testing.allocator, try s101.testchart.s101Dangers(a, &dangers), &.{});
+    defer loaded.cell.deinit();
+    const streams = try portray.portrayCellWithAdapted(a, &loaded.cell, loaded.adapted, "", .{ .safety_contour = 10 });
+    for (streams[2..], 0..) |stream, i| {
+        errdefer std.debug.print("row {d}: {s}\n", .{ i, stream orelse "-" });
+        try std.testing.expect(has(stream, "PointInstruction:"));
+        try std.testing.expectEqual(i == 1 and portray.engine == .zig, has(stream, "PointInstruction:QUESMRK1"));
+    }
+    // The danger pass of the bake reads the same value.
+    const baked = try portray.portrayCellVariantsAdapted(a, &loaded.cell, loaded.adapted, "");
+    try std.testing.expectEqual(streams.len, baked.dangers.?.len);
+}
+
 // The bake gives a danger with no depth the depth of `missingClearanceDepth`. Where the
 // rules find a depth by themselves, both must give the same picture.
 test "the careful depth of a danger gives what the rules give without it" {

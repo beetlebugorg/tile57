@@ -333,6 +333,12 @@ pub fn firstName(children: anytype) ?[]const u8 {
 /// primitive that it does not have. It has no minimum scale.
 pub fn unknown(out: *Stream, row: anytype, s: Settings) Error!void {
     const notes = try Annotations.read("", row.root, s.preferred_language, &.{});
+    try question(out, row, s);
+    try out.information("21010", s, notes);
+}
+
+/// Only the mark of an unknown object, with no notes.
+pub fn question(out: *Stream, row: anytype, s: Settings) Error!void {
     if (eq(row.primitive, "Surface")) {
         try out.start("21010", 15, "UnderRadar");
         try out.add("PointInstruction:QUESMRK1");
@@ -341,7 +347,6 @@ pub fn unknown(out: *Stream, row: anytype, s: Settings) Error!void {
         try out.print("DisplayPlane:{s};ViewingGroup:21010;DrawingPriority:15;", .{s.plane()});
         try out.append(if (eq(row.primitive, "Point")) "PointInstruction:QUESMRK1" else "LineInstruction:QUESMRK1");
     }
-    try out.information("21010", s, notes);
 }
 
 test "names escape separators once" {

@@ -171,14 +171,14 @@ pub fn draw(out: *Stream, kind: Kind, _: usize, row: anytype, s: c.Settings) Err
             if (notes.name) |name| try out.pointName(name, group);
         },
         .FerryRoute => {
-            const category = try c.code(a, "categoryOfFerry") orelse 0;
+            const kinds = try c.codes(6, a, "categoryOfFerry");
             if (shape == .Curve) {
                 try out.start(group, 12, s.plane());
-                try out.add(if (category == 1 or category == 5) "LineInstruction:FERYRT01" else "LineInstruction:FERYRT02");
+                try out.add(if (kinds.isSet(1) or kinds.isSet(5)) "LineInstruction:FERYRT01" else "LineInstruction:FERYRT02");
             } else {
                 try out.start(group, 9, "UnderRadar");
-                try out.add(if (category == 2) "PointInstruction:FRYARE52" else "PointInstruction:FRYARE51");
-                try out.add(if (!s.plain_boundaries) "LineInstruction:NAVARE51" else if (category == 2) comptime simple.dash("0.64", "CHBLK") else comptime simple.dash("0.64", "CHMGD"));
+                try out.add(if (kinds.isSet(2)) "PointInstruction:FRYARE52" else "PointInstruction:FRYARE51");
+                try out.add(if (!s.plain_boundaries) "LineInstruction:NAVARE51" else if (kinds.isSet(2)) comptime simple.dash("0.64", "CHBLK") else comptime simple.dash("0.64", "CHMGD"));
             }
             if (notes.name) |name| try out.pointName(name, group);
         },

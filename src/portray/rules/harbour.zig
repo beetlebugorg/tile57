@@ -200,13 +200,14 @@ pub fn draw(out: *Stream, kind: Kind, _: usize, row: anytype, s: c.Settings) Err
     };
     const value = if (key) |k| blk: {
         try c.checkFor(@tagName(kind), attrs, if (kind == .SlopeTopline) &.{ k, "inTheWater", "radarConspicuous", "visualProminence" } else if (kind == .ProductionStorageArea) &.{ k, "visualProminence" } else &.{k});
-        if (kind == .HarbourFacility or kind == .AirportAirfield or kind == .RadioStation) {
+        if (kind == .HarbourFacility or kind == .AirportAirfield or kind == .RadioStation or kind == .Dolphin) {
             const set = try c.codes(11, attrs, k);
             // Choose the first matching category in symbol priority order.
             const kinds: []const u16 = switch (kind) {
                 .HarbourFacility => &.{ 1, 4, 5 },
                 .AirportAirfield => &.{ 3, 4 },
                 .RadioStation => &.{10},
+                .Dolphin => &.{2},
                 else => unreachable,
             };
             for (kinds) |v| if (set.isSet(v)) break :blk v;

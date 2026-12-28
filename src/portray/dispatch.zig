@@ -21,17 +21,27 @@ pub fn choose(dir: []const u8, tracing: bool) error{ ExternalRulesRequireLua, Tr
 
 var told: std.atomic.Value(bool) = .init(false);
 
-/// Render all representatives. Declining even one row fails the request.
-/// `reference` holds Lua's result only in comparison builds.
-pub fn rows(a: Allocator, adapted: anytype, edges: []const bool, result: [][]const u8, settings: context.Context, reference: ?[]const []const u8) !void {
-    const rest = try native.prepare(a, adapted, edges, result, .fromContext(settings));
-    if (reference) |expected| {
-        const report = native.Comparison.check(expected, result);
-        if (report.first_difference) |i| {
-            std.log.warn("rule mismatch in {s}, feature {d}, ID {d}, byte {d}", .{ adapted[i].code, adapted[i].feature_index, i, report.offset });
-        }
-        if (report.different != 0) return error.PortrayalMismatch;
+/// The most objects that one pass names in its warnings.
+const most_named = 5;
+
+/// Draw all representatives. An object that its rule cannot read shows the
+/// mark of an unknown object, and a warning names it.
+pub fn rows(a: Allocator, adapted: anytype, edges: []const bool, result: [][]const u8, settings: context.Context) !void {
+    const unread = try native.drawAll(a, adapted, edges, result, .fromContext(settings));
+    for (unread[0..@min(unread.len, most_named)]) |id| {
+        std.log.warn("the rule of {s} cannot read feature {d}, so it shows the mark of an unknown object", .{ adapted[id].code, adapted[id].feature_index });
     }
+    if (unread.len > most_named) std.log.warn("{d} more objects show the mark of an unknown object", .{unread.len - most_named});
+}
+
+/// A comparison build is strict: a row that a rule cannot read is an error too.
+fn check(a: Allocator, adapted: anytype, edges: []const bool, result: [][]const u8, settings: context.Context, expected: []const []const u8) !void {
+    const rest = try native.prepare(a, adapted, edges, result, .fromContext(settings));
+    const report = native.Comparison.check(expected, result);
+    if (report.first_difference) |i| {
+        std.log.warn("rule mismatch in {s}, feature {d}, ID {d}, byte {d}", .{ adapted[i].code, adapted[i].feature_index, i, report.offset });
+    }
+    if (report.different != 0) return error.PortrayalMismatch;
     if (rest != .none) {
         const id = if (rest == .subset) rest.subset[0] else 0;
         std.log.warn("unsupported rule {s}, feature {d}, ID {d}", .{ adapted[id].code, adapted[id].feature_index, id });
@@ -44,7 +54,7 @@ pub fn compare(a: Allocator, adapted: anytype, edges: []const bool, expected: []
     defer temporary.deinit();
     const scratch = temporary.allocator();
     const out = try scratch.alloc([]const u8, expected.len);
-    try rows(scratch, adapted, edges, out, settings, expected);
+    try check(scratch, adapted, edges, out, settings, expected);
 }
 
 /// Danger jobs stride the same array on several threads. Each owns its
@@ -64,8 +74,12 @@ pub fn dangers(ctx: anytype, compare_only: bool) !void {
         if (ctx.by_edge[i]) {
             settings.mixed_accuracy = true;
         }
-        const stream = native.render(&scratch, i, ctx.adapted[i], settings) catch return error.UnsupportedPortrayalRule;
-        if (stream.len == 0) return error.UnsupportedPortrayalRule;
+        const drawn = native.render(&scratch, i, ctx.adapted[i], settings) catch |e| switch (e) {
+            error.OutOfMemory => return e,
+            error.Unsupported => "",
+        };
+        if (compare_only and drawn.len == 0) return error.UnsupportedPortrayalRule;
+        const stream = if (drawn.len != 0) drawn else try native.mark(ctx.arena, ctx.adapted[i], settings);
         if (compare_only) {
             if (!std.mem.eql(u8, ctx.results[i], stream)) return error.PortrayalMismatch;
         } else {
