@@ -140,7 +140,9 @@ jobs:
           ids=$(gh api "repos/$REPO/actions/runs/${{ github.run_id }}/jobs" --paginate --jq '.jobs[] | select(.conclusion == "failure") | .id') || ids=""
           crashed=""
           for id in $ids; do
-            log=$(gh api "repos/$REPO/actions/jobs/$id/logs") || log=""
+            # The logs of a job have terminal escapes, which gh refuses to
+            # print without the flag: the log is then empty.
+            log=$(gh api --allow-escape-sequences "repos/$REPO/actions/jobs/$id/logs") || log=""
             case "$log" in
               *"zig-retry: The Zig compiler crashed three times"*) crashed=yes ;;
               *) crashed=no; break ;;
