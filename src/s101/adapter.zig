@@ -1181,14 +1181,16 @@ fn resolveMooringClass(f: s57.Feature) ?[]const u8 {
 }
 
 /// True when BOYSPP `f` marks a new wreck: a general warning mark (CATSPM 27)
-/// in blue and yellow (COLOUR 5,6) vertical stripes (COLPAT 2), with a
+/// in blue and yellow (COLOUR 5,6 or 6,5) vertical stripes (COLPAT 2), with a
 /// buoy shape that the S-101 class permits (BOYSHP 1 to 6). S-65 §12.4.1.1.
 fn isEmergencyWreckBuoy(f: s57.Feature) bool {
     const shape = firstListVal(attrTrim(f, s57.ATTR_BOYSHP));
     if (shape < 1 or shape > 6) return false;
     if (!isOnlyVal(attrTrim(f, s57.ATTR_CATSPM), 27)) return false;
     if (!isOnlyVal(attrTrim(f, s57.ATTR_COLPAT), 2)) return false;
-    return std.mem.eql(u8, attrTrim(f, s57.ATTR_COLOUR), "5,6");
+    // The order of two vertical stripes has no meaning.
+    const colour = attrTrim(f, s57.ATTR_COLOUR);
+    return std.mem.eql(u8, colour, "5,6") or std.mem.eql(u8, colour, "6,5");
 }
 
 const OBJL_NEWOBJ: u16 = 163;

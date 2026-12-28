@@ -10,6 +10,7 @@ const t = std.testing;
 const BOYINB: u16 = 15;
 const BOYLAT: u16 = 17;
 const DEPARE: u16 = 42;
+const BOYSPP: u16 = 19;
 const LITVES: u16 = 77;
 const MORFAC: u16 = 84;
 const PILPNT: u16 = 90;
@@ -111,4 +112,23 @@ test "S-65 11.6.1: the end of a pipe is an obstruction, and on land a landmark" 
     try t.expect(try std.fmt.parseFloat(f64, out[2].root.simpleValue("defaultClearanceDepth").?) <= 0.1);
     try t.expectEqualStrings("Landmark", out[3].code);
     try t.expectEqualStrings("Obstruction", out[4].code);
+}
+
+test "S-65 12.4.1.1: the buoy at a new wreck has its class for each order of the colours" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    for ([_]struct { []const u8, []const u8 }{
+        .{ "5,6", "EmergencyWreckMarkingBuoy" },
+        .{ "6,5", "EmergencyWreckMarkingBuoy" },
+        .{ "3,6", "SpecialPurposeGeneralBuoy" },
+        .{ "5,6,5", "SpecialPurposeGeneralBuoy" },
+    }) |c| {
+        const out = try convert(arena.allocator(), &.{.{ .objl = BOYSPP, .attrs = &.{
+            .{ .code = s57.ATTR_BOYSHP, .value = "4" },
+            .{ .code = s57.ATTR_CATSPM, .value = "27" },
+            .{ .code = s57.ATTR_COLPAT, .value = "2" },
+            .{ .code = s57.ATTR_COLOUR, .value = c[0] },
+        } }});
+        try t.expectEqualStrings(c[1], out[0].code);
+    }
 }
