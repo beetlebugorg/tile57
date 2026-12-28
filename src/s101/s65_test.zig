@@ -16,6 +16,7 @@ const MORFAC: u16 = 84;
 const PILPNT: u16 = 90;
 const PIPSOL: u16 = 94;
 const TOPMAR: u16 = 144;
+const WRECKS: u16 = 159;
 
 const CATMOR: u16 = 40;
 
@@ -130,5 +131,20 @@ test "S-65 12.4.1.1: the buoy at a new wreck has its class for each order of the
             .{ .code = s57.ATTR_COLOUR, .value = c[0] },
         } }});
         try t.expectEqualStrings(c[1], out[0].code);
+    }
+}
+
+test "S-65 6.2.1: a wreck has its depth, or its category when the depth is unknown" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const category: s57.Attr = .{ .code = s57.ATTR_CATWRK, .value = "3" };
+    for ([_]struct { []const s57.Attr, ?[]const u8 }{
+        .{ &.{ category, .{ .code = s57.ATTR_VALSOU, .value = "2.4" } }, null },
+        .{ &.{category}, "3" },
+        .{ &.{ category, .{ .code = s57.ATTR_VALSOU, .value = "" } }, "3" },
+    }) |c| {
+        const out = try convert(arena.allocator(), &.{.{ .objl = WRECKS, .attrs = c[0] }});
+        try t.expectEqualDeep(c[1], out[0].root.simpleValue("categoryOfWreck"));
+        try t.expectEqual(c[1] == null, out[0].root.simpleValue("valueOfSounding") != null);
     }
 }

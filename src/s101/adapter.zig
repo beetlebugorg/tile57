@@ -1781,6 +1781,10 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
                 // attribute so the adapted model never carries a value the class
                 // rejects. Precedes the value-level filters below.
                 if (isDroppedAttr(f.objl, at.code)) continue;
+                // A Wreck has a depth or a category, and not the two (S-65 §6.2.1). With
+                // the category "distributed remains" the drawing has no depth and is no
+                // isolated danger, however little water there is.
+                if (at.code == s57.ATTR_CATWRK and f.attrFloat(s57.ATTR_VALSOU) != null) continue;
                 // The class has its own category, built below.
                 if (at.code == s57.ATTR_CATPRA and std.mem.eql(u8, code, "OffshoreProductionArea")) continue;
                 // S-65 Annex B value-level conversion: some raw S-57 values are
