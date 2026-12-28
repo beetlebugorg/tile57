@@ -521,14 +521,140 @@ const SignMove = struct { ci: u32, move: movesigns.Move };
 /// The units of the tile of `signTile`: 4 cm of ground at the equator.
 const SIGN_EXTENT = 1 << 30;
 
+// A frame asks who owns the same small piece of ground many times.
+// Bin the edges that can cross an eastward ray by latitude, keeping
+// map and face order. Each face starts afresh, including all its holes.
+// An index that does not fit, or a point off its edge, uses shownAt.
+const ViewRows = struct {
+    const Partition = geometry.partition.Partition;
+    const Span = [4]i64;
+    const H = std.math.maxInt(i32);
+    const L = std.math.minInt(i32);
+    const Edge = struct {
+        y0: i32,
+        y1: i32,
+        x0: i32,
+        x1: i32,
+        begin: u32, // chart index + 1 on the first edge of each face in this row
+
+        fn crosses(e: *const Edge, x: i64, y: i64) bool {
+            if (y < e.y0 or y >= e.y1 or (e.x0 <= x and e.x1 <= x)) return false;
+            if (e.x0 > x and e.x1 > x) return true;
+            return (@as(i128, x) - e.x0) * (@as(i128, e.y1) - e.y0) <
+                (@as(i128, y) - e.y0) * (@as(i128, e.x1) - e.x0);
+        }
+    };
+
+    part: *const Partition,
+    tier: u8,
+    limits: Span = .{ 1, 1, -1, -1 },
+    rows: [16]std.ArrayList(Edge) = @splat(.empty),
+    shift: u5 = 0,
+
+    fn bounds(view: viewsigns.View) Span {
+        var r = Span{ H, H, L, L };
+        for ([_]f64{ 0, 1 }) |x| for ([_]f64{ 0, 1 }) |y| {
+            const pt = view.at(x, y);
+            r[0] = @min(r[0], pt[0]);
+            r[1] = @min(r[1], pt[1]);
+            r[2] = @max(r[2], pt[0]);
+            r[3] = @max(r[3], pt[1]);
+        };
+        if (r[2] - r[0] > 1800000000 or view.reach()[0] >= 0.25) {
+            r[0] = -1800000000;
+            r[2] = 1800000000;
+        }
+        return r;
+    }
+
+    inline fn bin(self: *const ViewRows, y: i64) usize {
+        return @as(u32, @intCast(y - self.limits[1])) >> self.shift;
+    }
+
+    fn make(a: std.mem.Allocator, p: *const Partition, z: u8, limits: Span) ViewRows {
+        const plain = ViewRows{ .part = p, .tier = z };
+        const first = p.mapForZoom(z) orelse return plain;
+        if (limits[0] < L or limits[1] < L or limits[2] > H or limits[3] > H or limits[0] > limits[2] or limits[1] > limits[3]) return plain;
+        const delta: u32 = @intCast(limits[3] - limits[1]);
+        const bits: u6 = 32 - @clz(delta);
+        var w = ViewRows{ .part = p, .tier = z, .limits = limits, .shift = @intCast(bits -| 4) };
+        var count: usize = 0;
+        var rect: [4]f64 = undefined;
+        for (limits, 0..) |c, i| rect[i] = @as(f64, @floatFromInt(c)) / 1e7;
+        for (p.maps) |*m| {
+            if (m.tier > first.tier) continue;
+            for (m.faces, m.bbox) |face, bb| {
+                if (bb[0] > rect[2] or bb[2] < rect[0] or bb[1] > rect[3] or bb[3] < rect[1]) continue;
+                if (face.index >= std.math.maxInt(u32)) return plain;
+                var begin: [16]u32 = @splat(@intCast(face.index + 1));
+                for (face.owned) |ring| {
+                    if (ring.len < 3) continue;
+                    var prev = ring[ring.len - 1];
+                    for (ring, 0..) |curr, i| {
+                        // A run wholly to the east contributes only the parity
+                        // of crossing from its first latitude to its last.
+                        if (prev.x > limits[2] and curr.x > limits[2] and i + 1 < ring.len and ring[i + 1].x > limits[2]) continue;
+                        defer prev = curr;
+                        if (prev.y == curr.y or @max(prev.x, curr.x) <= limits[0]) continue;
+                        const lo = if (prev.y < curr.y) prev else curr;
+                        const hi = if (prev.y < curr.y) curr else prev;
+                        if (lo.y > limits[3] or hi.y <= limits[1]) continue;
+                        if (lo.y < L or hi.y > H or @min(lo.x, hi.x) < L or @max(lo.x, hi.x) > H) return plain;
+                        const row0 = w.bin(@max(lo.y, limits[1]));
+                        const past = w.bin(@min(hi.y - 1, limits[3])) + 1;
+                        count += past - row0;
+                        if (count > 8192) return plain;
+                        for (row0..past) |r| {
+                            w.rows[r].append(a, .{
+                                .begin = begin[r],
+                                .y0 = @intCast(lo.y),
+                                .y1 = @intCast(hi.y),
+                                .x0 = @intCast(lo.x),
+                                .x1 = @intCast(hi.x),
+                            }) catch return plain;
+                            begin[r] = 0;
+                        }
+                    }
+                }
+            }
+        }
+        return w;
+    }
+
+    fn at(w: *const ViewRows, x: i64, y: i64) ?usize {
+        const c = w.limits;
+        if (x < c[0] or x > c[2] or y < c[1] or y > c[3]) return w.part.shownAt(w.tier, x, y);
+        var odd = false;
+        var current: u32 = 0;
+        for (w.rows[w.bin(y)].items) |*e| {
+            if (e.begin != 0) {
+                if (odd) return current - 1;
+                current = e.begin;
+            }
+            odd = odd != e.crosses(x, y);
+        }
+        return if (odd) current - 1 else null;
+    }
+};
+
 /// The charts that a view shows. A strip that is thinner than a step of these places has
-/// no room for a sign.
+/// no room for a symbol.
 pub fn shownIn(a: std.mem.Allocator, part: *const geometry.partition.Partition, view: viewsigns.View, tier: u8) ![]const u32 {
+    return sampleView(a, &.{ .part = part, .tier = tier }, view);
+}
+
+fn sampleView(a: std.mem.Allocator, ground: *const ViewRows, view: viewsigns.View) ![]const u32 {
     const n = 24;
     var shown: std.AutoArrayHashMapUnmanaged(u32, void) = .empty;
+    // Keep the original sample order. Without rotation each axis is independent.
+    var axis: [n][2]i64 = undefined;
+    if (view.turn == 0) for (&axis, 0..) |*p, i| {
+        const t = (@as(f64, @floatFromInt(i)) + 0.5) / n;
+        p.* = view.at(t, t);
+    };
     for (0..n) |i| for (0..n) |j| {
-        const p = view.at((@as(f64, @floatFromInt(i)) + 0.5) / n, (@as(f64, @floatFromInt(j)) + 0.5) / n);
-        if (part.shownAt(tier, p[0], p[1])) |ci| try shown.put(a, @intCast(ci), {});
+        const p = if (view.turn == 0) [2]i64{ axis[i][0], axis[j][1] } else view.at((@as(f64, @floatFromInt(i)) + 0.5) / n, (@as(f64, @floatFromInt(j)) + 0.5) / n);
+        if (ground.at(p[0], p[1])) |ci| try shown.put(a, @intCast(ci), {});
     };
     return shown.keys();
 }
@@ -553,11 +679,36 @@ pub const Ground = struct {
     part: *const geometry.partition.Partition,
     tier: u8,
     ci: usize,
+    rows: ?*const ViewRows = null,
 
     pub fn shows(g: Ground, x: i64, y: i64) bool {
-        return g.part.shownAt(g.tier, @intCast(viewsigns.inWorld(x)), y) == g.ci;
+        const lon = viewsigns.inWorld(x);
+        if (g.rows) |r| return r.at(lon, y) == g.ci;
+        return g.part.shownAt(g.tier, lon, y) == g.ci;
     }
 };
+
+test "the rows of a view give the same ground for a symbol, on a hole and at the edges too" {
+    const Pt = geometry.plane.Pt;
+    var outer = [_]Pt{ .{ .x = -9, .y = -9 }, .{ .x = 11, .y = -9 }, .{ .x = 12, .y = 7 }, .{ .x = 10, .y = 6 }, .{ .x = 9, .y = 9 }, .{ .x = -9, .y = 9 } };
+    var hole = [_]Pt{ .{ .x = -5, .y = -5 }, .{ .x = 4, .y = -5 }, .{ .x = 4, .y = 4 }, .{ .x = -5, .y = 4 } };
+    var rings = [_][]Pt{ &outer, &hole };
+    var faces = [_]geometry.plane.OwnedCell{.{ .index = 0, .owned = &rings }};
+    var boxes = [_][4]f64{.{ -9e-7, -9e-7, 12e-7, 9e-7 }};
+    var maps = [_]geometry.partition.BandMap{.{ .tier = 2, .faces = &faces, .bbox = &boxes, .pos = &.{} }};
+    const part = geometry.partition.Partition{ .gpa = std.testing.allocator, .maps = &maps, .tiers = &.{}, .cells = &.{} };
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const rows = ViewRows.make(arena.allocator(), &part, 0, .{ -8, -6, 7, 8 });
+    try std.testing.expect(rows.limits[0] <= rows.limits[2]);
+    const ground = Ground{ .part = &part, .tier = 0, .ci = 0, .rows = &rows };
+    for (0..27) |i| for (0..21) |j| {
+        const x = @as(i64, @intCast(i)) - 12;
+        const y = @as(i64, @intCast(j)) - 10;
+        try std.testing.expectEqual(part.shownAt(0, x, y), rows.at(x, y));
+        try std.testing.expectEqual(part.shownAt(0, x, y) == 0, ground.shows(x + 3_600_000_000, y));
+    };
+}
 
 /// Signs for one tile of a view: the features at places in it.
 pub const TileSigns = struct { x: u32, y: u32, layers: []const mvt.DecodedLayer };
@@ -1321,9 +1472,12 @@ pub const ComposeSource = struct {
         defer if (last) |l| l.end();
         var out = std.ArrayList(TileSigns).empty;
         var taken = viewsigns.Taken.empty;
-        for (try shownIn(a, &self.part, view, step)) |ci| {
+        var scratch = std.heap.ArenaAllocator.init(self.gpa);
+        defer scratch.deinit();
+        const rows = ViewRows.make(scratch.allocator(), &self.part, step, ViewRows.bounds(view));
+        for (try sampleView(a, &rows, view)) |ci| {
             var source = SignSource{ .a = a, .from = .{ .reader = self.readers[ci] }, .cscl = self.part.cells[ci].cscl, .z = z, .far = far };
-            const moves = try viewsigns.find(a, view, try signs.areasOf(ci), try signs.of(ci, step), Ground{ .part = &self.part, .tier = step, .ci = ci }, &source, last, ci, &taken);
+            const moves = try viewsigns.find(a, view, try signs.areasOf(ci), try signs.of(ci, step), Ground{ .part = &self.part, .tier = step, .ci = ci, .rows = &rows }, &source, last, ci, &taken);
             try out.appendSlice(a, try source.tiles(a, moves));
         }
         try memory.check();
