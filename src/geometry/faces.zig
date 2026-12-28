@@ -56,6 +56,38 @@ pub fn split(a: Allocator, rings: []const []const Pt) ![]const []const Pt {
     return out.items;
 }
 
+/// The parts of rings from `split`: for each part its outer ring, and then its holes.
+pub fn parts(a: Allocator, rings: []const []const Pt) ![]const []const []const Pt {
+    const depth = try a.alloc(usize, rings.len);
+    for (rings, depth, 0..) |ring, *d, i| {
+        d.* = 0;
+        for (rings, 0..) |other, j| d.* += @intFromBool(j != i and inside(ring, other));
+    }
+    var out = std.ArrayList([]const []const Pt).empty;
+    for (rings, depth, 0..) |outer, d, i| {
+        if (outer.len < 3 or d % 2 == 1) continue; // a hole
+        var part = std.ArrayList([]const Pt).empty;
+        try part.append(a, outer);
+        for (rings, depth, 0..) |ring, e, j| {
+            if (j != i and ring.len >= 3 and e == d + 1 and inside(ring, outer)) try part.append(a, ring);
+        }
+        try out.append(a, part.items);
+    }
+    return out.items;
+}
+
+/// Whether `ring` is inside of `other`. Each corner of a ring can be a corner of the
+/// other one too, but the middle of an edge is never on the other ring.
+fn inside(ring: []const Pt, other: []const Pt) bool {
+    if (ring.len < 3) return false;
+    var from = ring[ring.len - 1];
+    for (ring) |to| {
+        defer from = to;
+        if (!to.eql(from)) return oddBeyond(&.{other}, from, to);
+    }
+    return false;
+}
+
 /// Goes once around the ground on the left of `begin`, and adds the rings of its border.
 fn walk(a: Allocator, rings: []const []const Pt, seen: *const std.AutoHashMap(Pt, u32), exits: *const std.array_hash_map.Auto(Pt, std.ArrayList(Exit)), used: *std.AutoHashMap(Exit, void), begin: Exit, out: *std.ArrayList([]const Pt)) !void {
     var path = std.ArrayList(Pt).empty;
@@ -120,9 +152,15 @@ const Order = struct {
     }
 };
 
-/// Whether the ground is on the left of the edge from `p` to `q`: counts the edges
-/// beyond its middle, straight up, or to the right for an upright edge.
+/// Whether the ground is on the left of the edge from `p` to `q`.
 fn groundOnLeft(rings: []const []const Pt, p: Pt, q: Pt) bool {
+    // Up is left of an edge that goes to the right, and right is left of one that goes down.
+    return oddBeyond(rings, p, q) == if (p.x == q.x) q.y < p.y else q.x > p.x;
+}
+
+/// Whether the count of the edges beyond the middle of the edge from `p` to `q` is odd:
+/// straight up, or to the right for an upright edge. The edge itself does not count.
+fn oddBeyond(rings: []const []const Pt, p: Pt, q: Pt) bool {
     const upright = p.x == q.x;
     // Double places, so that the middle is a whole one.
     const mx: i128 = if (upright) @as(i128, p.y) + q.y else @as(i128, p.x) + q.x;
@@ -143,8 +181,7 @@ fn groundOnLeft(rings: []const []const Pt, p: Pt, q: Pt) bool {
             if ((over > 0) == (bx > ax)) beyond = !beyond;
         }
     }
-    // Up is left of an edge that goes to the right, and right is left of one that goes down.
-    return beyond == if (upright) q.y < p.y else q.x > p.x;
+    return beyond;
 }
 
 const t = std.testing;
@@ -169,9 +206,9 @@ test "two parts that touch at two points are two rings" {
     const between = corners(&.{ .{ 10, 5 }, .{ 16, 10 }, .{ 10, 15 }, .{ 4, 10 } });
     const across = corners(&.{ .{ 0, 0 }, .{ 10, 5 }, .{ 4, 10 }, .{ 10, 15 }, .{ 20, 20 }, .{ 20, 0 }, .{ 10, 5 }, .{ 16, 10 }, .{ 10, 15 }, .{ 0, 20 } });
     for ([_][]const []const Pt{ &.{ left, right }, &.{ around, between }, &.{across} }) |rings| {
-        const parts = try split(a, rings);
-        try t.expectEqual(2, parts.len);
-        for (parts) |ring| {
+        const pieces = try split(a, rings);
+        try t.expectEqual(2, pieces.len);
+        for (pieces) |ring| {
             try t.expectEqual(5, ring.len);
             const west = ring[0].x < 10;
             for (ring) |p| try t.expect(if (west) p.x <= 10 else p.x >= 10);
@@ -182,10 +219,25 @@ test "two parts that touch at two points are two rings" {
 test "a hole that touches the border at one point stays a hole" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
-    const parts = try split(arena.allocator(), &.{corners(&.{ .{ 0, 0 }, .{ 20, 0 }, .{ 20, 20 }, .{ 0, 20 }, .{ 0, 10 }, .{ 8, 14 }, .{ 8, 6 }, .{ 0, 10 } })});
-    try t.expectEqual(2, parts.len);
-    try t.expectEqual(8, parts[0].len + parts[1].len);
-    try t.expectEqual(3, @min(parts[0].len, parts[1].len));
+    const pieces = try split(arena.allocator(), &.{corners(&.{ .{ 0, 0 }, .{ 20, 0 }, .{ 20, 20 }, .{ 0, 20 }, .{ 0, 10 }, .{ 8, 14 }, .{ 8, 6 }, .{ 0, 10 } })});
+    try t.expectEqual(2, pieces.len);
+    try t.expectEqual(8, pieces[0].len + pieces[1].len);
+    try t.expectEqual(3, @min(pieces[0].len, pieces[1].len));
+}
+
+test "the middle one of five squares that touch at corners is a part" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var squares: [5]boolean.Polygon = undefined;
+    for (&squares, [_][2]i64{ .{ 1, 1 }, .{ 0, 2 }, .{ 2, 2 }, .{ 0, 0 }, .{ 2, 0 } }) |*square, at| {
+        const ring = try a.alloc(Pt, 4);
+        for (ring, [_][2]i64{ .{ 0, 0 }, .{ 1, 0 }, .{ 1, 1 }, .{ 0, 1 } }) |*p, c| p.* = turned(at[0] + c[0], at[1] + c[1], 2);
+        square.* = try a.dupe([]const Pt, &.{ring});
+    }
+    const found = try parts(a, try split(a, try boolean.unionAll(a, &squares)));
+    try t.expectEqual(5, found.len);
+    for (found) |part| try t.expectEqual(1, part.len);
 }
 
 test "the parts of random squares are the parts of their ground" {
@@ -196,7 +248,6 @@ test "the parts of random squares are the parts of their ground" {
         const a = arena.allocator();
         var rng = std.Random.DefaultPrng.init(seed);
         const random = rng.random();
-        // Squares of a board, turned by an eighth.
         const n = 7;
         var board = @as([n + 2][n + 2]bool, @splat(@splat(false)));
         var squares = std.ArrayList(boolean.Polygon).empty;
@@ -207,7 +258,7 @@ test "the parts of random squares are the parts of their ground" {
             for (ring, [_][2]usize{ .{ 0, 0 }, .{ 1, 0 }, .{ 1, 1 }, .{ 0, 1 } }) |*p, c| {
                 const u: i64 = @intCast(10 * (x + c[0]));
                 const v: i64 = @intCast(10 * (y + c[1]));
-                p.* = if (seed % 2 == 0) .{ .x = u, .y = v } else .{ .x = u - v, .y = u + v };
+                p.* = turned(u, v, seed);
             }
             try squares.append(a, try a.dupe([]const Pt, &.{ring}));
         };
@@ -216,36 +267,46 @@ test "the parts of random squares are the parts of their ground" {
         for (rings) |ring| for (ring, 0..) |p, i| {
             for (ring[i + 1 ..]) |q| try t.expect(!p.eql(q));
         };
-        // Count the parts of the board by filling, and the outer rings.
-        var parts: usize = 0;
+        // Each part of the board, found by filling, is one part of the rings.
         var left = board;
+        const found = try parts(a, rings);
+        var used: usize = 0;
+        for (found) |part| used += part.len;
+        try t.expectEqual(rings.len, used);
+        var count: usize = 0;
         for (1..n + 1) |x| for (1..n + 1) |y| {
             if (!left[x][y]) continue;
-            parts += 1;
+            count += 1;
+            const before = left;
             fill(&left, x, y);
-        };
-        var outer: usize = 0;
-        for (rings) |ring| {
-            var low = ring[0];
-            var low_at: usize = 0;
-            for (ring, 0..) |p, i| if (p.y < low.y or (p.y == low.y and p.x < low.x)) {
-                low = p;
-                low_at = i;
+            const home = for (found) |part| {
+                if (inPart(part, x, y, seed)) break part;
+            } else return error.NoPart;
+            for (1..n + 1) |u| for (1..n + 1) |v| {
+                try t.expectEqual(before[u][v] and !left[u][v], inPart(home, u, v, seed));
             };
-            // The ground above the lowest corner is inside of an outer ring only.
-            const f = Exit{ .ring = 0, .at = low_at, .ahead = true };
-            const b = Exit{ .ring = 0, .at = low_at, .ahead = false };
-            const q = next(&.{ring}, f);
-            const inward = boolean.signedArea(low, q, next(&.{ring}, b)) > 0;
-            if (groundOnLeft(rings, low, q) == inward) outer += 1;
-        }
-        try t.expectEqual(parts, outer);
+        };
+        try t.expectEqual(count, found.len);
         for (0..200) |_| {
             const x = random.intRangeAtMost(i64, -80, 170);
             const y = random.intRangeAtMost(i64, 0, 170);
             try t.expectEqual(boolean.pointInEvenOdd(all, x, y), boolean.pointInEvenOdd(rings, x, y));
         }
     }
+}
+
+/// A place of the board: as it is, turned by an eighth, or on a slant.
+fn turned(u: i64, v: i64, seed: usize) Pt {
+    return switch (seed % 3) {
+        0 => .{ .x = u, .y = v },
+        1 => .{ .x = u - v, .y = u + v },
+        else => .{ .x = -6 * u, .y = -2 * u - 6 * v },
+    };
+}
+
+fn inPart(part: []const []const Pt, x: usize, y: usize, seed: usize) bool {
+    const p = turned(@intCast(10 * x + 5), @intCast(10 * y + 5), seed);
+    return boolean.pointInEvenOdd(part, p.x, p.y);
 }
 
 fn fill(board: anytype, x: usize, y: usize) void {

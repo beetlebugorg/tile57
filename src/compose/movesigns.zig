@@ -411,21 +411,18 @@ fn newPlaces(a: std.mem.Allocator, part: *const Partition, others: []const u32, 
     const all = try points(a, area.rings);
     const seen = try geometry.boolean.compute(a, all, try geometry.plane.rectClipRings(a, ground, around(boxOf(area))), .intersect);
     // Parts can touch at a corner, and one ring can go around several of them.
-    const rings = try geometry.faces.split(a, seen);
+    const seen_parts = try geometry.faces.parts(a, try geometry.faces.split(a, seen));
     // The sign of the bake is right for an area with no part covered.
-    if (stays and size(rings) > size(all) * (1 - 1e-6)) return &.{};
+    var ground_seen: f64 = 0;
+    for (seen_parts) |piece| for (piece, 0..) |ring, i| {
+        ground_seen += if (i == 0) @abs(ringArea(ring)) else -@abs(ringArea(ring));
+    };
+    if (stays and ground_seen > size(all) * (1 - 1e-6)) return &.{};
     var out = std.ArrayList(Place).empty;
-    for (rings, 0..) |outer, i| {
-        if (outer.len < 3 or depth(rings, i) % 2 == 1) continue; // a hole
-        var piece = std.ArrayList([]const Pt).empty;
-        try piece.append(a, outer);
-        for (rings, 0..) |ring, j| {
-            if (j == i or ring.len < 3 or depth(rings, j) != depth(rings, i) + 1) continue;
-            if (geometry.boolean.pointInEvenOdd(&.{outer}, ring[0].x, ring[0].y)) try piece.append(a, ring);
-        }
-        const in = geometry.boolean.pointInEvenOdd(piece.items, old.x, old.y);
-        const parts = try a.alloc([]s57.LonLat, piece.items.len);
-        for (piece.items, parts) |ring, *q| q.* = try lonLats(a, ring);
+    for (seen_parts) |piece| {
+        const in = geometry.boolean.pointInEvenOdd(piece, old.x, old.y);
+        const parts = try a.alloc([]s57.LonLat, piece.len);
+        for (piece, parts) |ring, *q| q.* = try lonLats(a, ring);
         const p = middle(a, parts, cscl) orelse if (in) at else continue;
         try out.append(a, .{ .part = parts, .at = p });
     }
