@@ -4633,8 +4633,8 @@ pub fn appendColumn(surf: rs.Surface, scratch: Allocator, cr: CellRef, z: u8, tx
         .only_fi = cr.only_fi,
     };
     // Between two signs of one display priority, S-52 names no order, and the one drawn
-    // later is on top. A tile has the objects with a SCAMIN after all others
-    // (appendLayers), so a view without tiles draws them in the same order. The two
+    // later is on top. A tile has the objects with a SCAMIN after all others, but the
+    // soundings in the order of the file (appendLayers), so a view without tiles draws them in the same order. The two
     // then show the same sign on top and the same text.
     for ([_]bool{ false, true }) |limited| {
         opts.limited = limited;
@@ -5030,7 +5030,10 @@ fn appendCellFeatures(
         const f = fp.*;
         // The object has its turn in the other pass. In the first one its rule can still
         // take the SCAMIN away: processFeatureParsed knows that.
-        const later = if (opts.limited) |l| (featureScamin(f) != null) != l else false;
+        // The soundings have one layer in a tile, in the order of the file, so all of them
+        // are in the first pass.
+        const limited = f.objl != 129 and featureScamin(f) != null;
+        const later = if (opts.limited) |l| limited != l else false;
         if (later and opts.limited.?) continue;
         if (opts.lazy_geometry) |g| try g.ensure(cell, fi);
         const ready = if (parsed) |list| list[fi] else null;
@@ -5084,7 +5087,6 @@ fn appendCellFeatures(
         }
         if (!later and f.objl == OBJL_M_CSCL and f.prim == 3)
             try emitScaleBoundary(a, cell.*, f, fi, geo, z, x, y, tb, box, fopts, surf);
-        if (later and f.objl == 129) continue;
         if (f.objl == 129 and !pastFar(f, fi, featureScamin(f), fopts)) {
             const smeta = rs.FeatureMeta{
                 .display_priority = 18,
