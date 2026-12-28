@@ -8,11 +8,12 @@
 #
 # PROGRAM is tile57-symbology. It reads the app from the disk (--dev). The
 # output of a file that fails is printed whole. The exit code is 1 when a file
-# fails, says no result, or passes 5 minutes.
+# fails, says no result, or passes 10 minutes: drawing.test.tcl needs up to 5
+# with the Debug build of a land.
 
 namespace eval all {
     variable here [file dirname [file normalize [info script]]]
-    variable limit 300000
+    variable limit 600000
     variable running 0
     variable bad 0
     variable pass 0
@@ -39,7 +40,7 @@ proc all::next {} {
 proc all::late {c file} {
     foreach p [pid $c] {catch {exec kill $p}}
     variable text
-    append text($c) "\nall.tcl: stopped after 5 minutes"
+    append text($c) "\nall.tcl: stopped after 10 minutes"
 }
 proc all::read {c file timer start} {
     variable text; variable running; variable bad; variable pass; variable done
