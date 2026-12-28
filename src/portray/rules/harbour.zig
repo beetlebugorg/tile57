@@ -4,6 +4,7 @@
 
 const std = @import("std");
 const c = @import("common.zig");
+const span = @import("span.zig");
 const Stream = c.Stream;
 const Error = c.Error;
 const Str = []const u8;
@@ -65,9 +66,35 @@ fn point(group: Str, priority: u8, commands: Str, hazard: Hazard) Style {
 
 const pier = "LineStyle:_simple_,,0.64,CSTLN;LineInstruction:_simple_";
 const edge = "LineStyle:_simple_,,0.32,CHBLK;LineInstruction:_simple_";
+const dashed = "Dash:0,3.6;LineStyle:_simple_,5.4,0.32,CHBLK;LineInstruction:_simple_";
 const works = "Dash:0,3.6;LineStyle:_simple_,5.4,0.32,LANDF;LineInstruction:_simple_";
 
-fn production(category: u16) Str {
+/// A prominent plant, tank farm or wind farm has its own group and symbol.
+fn production(shape: Primitive, category: u16, prominent: bool) Error!Style {
+    const stands_out = prominent and (category == 5 or category == 8 or category == 9);
+    return .{
+        .group = if (stands_out) "22220" else "32270",
+        .priority = 12,
+        .radar = shape == .Point,
+        .commands = switch (shape) {
+            .Point => switch (category) {
+                5 => if (prominent) "PointInstruction:FLASTK11" else "PointInstruction:FLASTK01",
+                6 => "PointInstruction:TMBYRD01",
+                8 => if (prominent) "PointInstruction:TNKCON12" else "PointInstruction:TNKCON02",
+                9 => if (prominent) "PointInstruction:WIMCON11" else "PointInstruction:WIMCON01",
+                else => "PointInstruction:PRDINS02",
+            },
+            .Surface => if (stands_out) switch (category) {
+                5 => "PointInstruction:RFNERY11;" ++ dashed,
+                8 => "PointInstruction:TNKFRM11;" ++ dashed,
+                else => "PointInstruction:WNDFRM61;" ++ dashed,
+            } else productionArea(category),
+            .Curve => return error.Unsupported,
+        },
+    };
+}
+
+fn productionArea(category: u16) Str {
     return switch (category) {
         1 => "PointInstruction:QUARRY01;" ++ works,
         5 => "PointInstruction:RFNERY01;" ++ works,
@@ -91,7 +118,7 @@ fn style(kind: Kind, shape: Primitive, value: u16, s: c.Settings) Error!Style {
         },
     };
     if (shape == .Point) return switch (kind) {
-        .FoulGround => point("34051", 12, "PointInstruction:FOULGND1", .none),
+        .FoulGround => .{ .group = "34050", .priority = 12, .commands = "PointInstruction:FOULGND1" },
         .OffshorePlatform => point("12210", 15, "PointInstruction:OFSPLF01", .navigation),
         .RadioStation => point("38010", 12, if (value == 10) "PointInstruction:DRFSTA02" else "PointInstruction:RDOSTA02", .none),
         .RadarTransponderBeacon => point("27210", 18, "PointInstruction:RTPBCN02", .none),
@@ -150,7 +177,6 @@ fn style(kind: Kind, shape: Primitive, value: u16, s: c.Settings) Error!Style {
         .Pontoon, .Hulk => .{ .group = "12410", .priority = 6, .hazard = .contour, .commands = "ColorFill:CHBRN;" ++ pier },
         .UnsurveyedArea => .{ .group = "11050", .priority = 3, .hazard = .contour, .scale = false, .commands = "ColorFill:NODTA;AreaFillReference:NODATA03;LineStyle:_simple_,,0.64,CHGRD;LineInstruction:_simple_" },
         .HarbourAreaAdministrative => .{ .group = "36020", .priority = 6, .commands = if (s.plain_boundaries) "Dash:0,3.6;LineStyle:_simple_,5.4,0.64,CHGRD;LineInstruction:_simple_" else "LineInstruction:NAVARE51" },
-        .ProductionStorageArea => .{ .group = "32270", .priority = 12, .commands = production(value) },
         .Canal => .{ .group = "12420", .priority = 6, .commands = "ColorFill:DEPVS;" ++ edge },
         .DryDock => .{ .group = "32440", .priority = 12, .commands = "ColorFill:LANDA;LineStyle:_simple_,,0.32,CSTLN;LineInstruction:_simple_" },
         .Rapids => .{ .group = "32050", .priority = 9, .commands = "ColorFill:CHGRD" },
@@ -172,6 +198,7 @@ pub fn draw(out: *Stream, kind: Kind, _: usize, row: anytype, s: c.Settings) Err
         .RadioStation => "categoryOfRadioStation",
         .DistanceMark => "distanceMarkVisible",
         .SlopeTopline => "categoryOfSlope",
+        .Canal => "condition",
         else => null,
     };
     const value = if (key) |k| blk: {
@@ -193,7 +220,7 @@ pub fn draw(out: *Stream, kind: Kind, _: usize, row: anytype, s: c.Settings) Err
         if (kind == .DataCoverage)
             try c.checkFor(@tagName(kind), attrs, &.{ "optimumDisplayScale", "minimumDisplayScale", "maximumDisplayScale" })
         else
-            try c.checkFor(@tagName(kind), attrs, &.{});
+            try c.checkFor(@tagName(kind), attrs, if (kind == .FoulGround) &.{"valueOfSounding"} else &.{});
         break :blk @as(u16, 0);
     };
     if (kind == .Dolphin and shape == .Curve) {
@@ -202,17 +229,22 @@ pub fn draw(out: *Stream, kind: Kind, _: usize, row: anytype, s: c.Settings) Err
         try out.print("DisplayPlane:{s};ViewingGroup:21010;DrawingPriority:15;LineInstruction:QUESMRK1", .{s.plane()});
         return;
     }
-    var st = try style(kind, shape, value, s);
-    if (kind == .ProductionStorageArea and value == 8 and (try c.code(attrs, "visualProminence") orelse 0) == 1) {
-        st.group = "22220";
-        st.commands = "PointInstruction:TNKFRM11;Dash:0,3.6;LineStyle:_simple_,5.4,0.32,CHBLK;LineInstruction:_simple_";
+    var st = if (kind == .ProductionStorageArea)
+        try production(shape, value, (try c.code(attrs, "visualProminence") orelse 0) == 1)
+    else
+        try style(kind, shape, value, s);
+    if (kind == .FoulGround and c.value(attrs, "valueOfSounding") != null) {
+        st.group = "34051";
+        st.radar = true;
     }
+    // Any condition of the canal, such as under construction, dashes its edge.
+    if (kind == .Canal and shape == .Surface and c.value(attrs, "condition") != null) st.commands = "ColorFill:DEPVS;" ++ dashed;
     if (kind == .SlopeTopline and try c.flag(attrs, "inTheWater")) {
         // The top of a submerged slope belongs in Display Other.
         st.group = "33020";
         st.commands = "LineInstruction:CLIFFSUB2";
     }
-    const notes = try c.Annotations.read(row.root.children, s.preferred_language, &.{});
+    const notes = try c.Annotations.read(row.root.children, s.preferred_language, if (kind == .Canal) &span.complexes else &.{});
     if (st.scale) try out.scale(attrs, s);
     switch (st.hazard) {
         .none => {},
@@ -223,6 +255,19 @@ pub fn draw(out: *Stream, kind: Kind, _: usize, row: anytype, s: c.Settings) Err
     try out.add(st.commands);
     if (kind == .FogSignal and (value == 3 or value == 5 or value == 6)) {
         try out.add("LocalOffset:-14,-5;FontSize:10;FontColor:CHBLK;ViewingGroup:23,27080;DrawingPriority:24;TextInstruction:(man);ViewingGroup:27080;DrawingPriority:18");
+    }
+    if (kind == .Canal) {
+        const clearances = try span.Clearances.read(row.root.children);
+        if (notes.name != null or clearances.horizontal()) {
+            try out.add("LocalOffset:0,0;TextAlignHorizontal:Center;TextAlignVertical:Center;FontColor:CHBLK");
+            if (notes.name) |name| {
+                try out.add("ViewingGroup:26,12420;DrawingPriority:24");
+                try out.textInstruction(name);
+                try out.add("ViewingGroup:12420;DrawingPriority:9");
+            }
+            try clearances.draw(out, "12420", "0", notes.name != null);
+        }
+        return out.information(st.group, s, notes);
     }
     if (notes.name) |name| switch (kind) {
         .Sandwave => {},
@@ -235,4 +280,56 @@ pub fn draw(out: *Stream, kind: Kind, _: usize, row: anytype, s: c.Settings) Err
         else => try out.pointName(name, st.group),
     };
     try out.information(st.group, s, notes);
+}
+
+const TestPair = struct { name: Str, value: Str };
+const TestNode = struct { simple: []const TestPair };
+const TestChild = struct { code: Str, nodes: []const TestNode };
+
+fn expectStream(expected: Str, kind: Kind, primitive: Str, attrs: []const TestPair, children: []const TestChild) !void {
+    var out = Stream{};
+    const cfg = c.Settings{ .contours = .{ .shallow = 2, .safety = 10, .deep = 30, .four_shades = true }, .shared_edges = false, .radar_overlay = true };
+    try draw(&out, kind, 0, .{ .primitive = primitive, .root = .{ .simple = attrs, .children = children } }, cfg);
+    try std.testing.expectEqualStrings(expected, out.slice());
+}
+
+test "only a foul ground with a depth is a sounding over the radar picture" {
+    const depth = [_]TestPair{.{ .name = "valueOfSounding", .value = "14.2" }};
+    const area = "PointInstruction:FOULGD51;Dash:0,3.6;LineStyle:_simple_,5.4,0.32,CHGRD;LineInstruction:_simple_";
+    try expectStream("ViewingGroup:34051;DrawingPriority:12;DisplayPlane:OverRadar;PointInstruction:FOULGND1", .FoulGround, "Point", &depth, &.{});
+    try expectStream("ViewingGroup:34050;DrawingPriority:12;DisplayPlane:UnderRadar;PointInstruction:FOULGND1", .FoulGround, "Point", &.{}, &.{});
+    try expectStream("ViewingGroup:34051;DrawingPriority:12;DisplayPlane:OverRadar;" ++ area, .FoulGround, "Surface", &depth, &.{});
+    try expectStream("ViewingGroup:34050;DrawingPriority:12;DisplayPlane:UnderRadar;" ++ area, .FoulGround, "Surface", &.{}, &.{});
+}
+
+test "a production area has a prominent form for three of its categories" {
+    const Case = struct { Str, Str, bool, Str };
+    for ([_]Case{
+        .{ "Point", "5", false, "32270 FLASTK01" },   .{ "Point", "5", true, "22220 FLASTK11" },
+        .{ "Point", "6", true, "32270 TMBYRD01" },    .{ "Point", "8", true, "22220 TNKCON12" },
+        .{ "Point", "9", false, "32270 WIMCON01" },   .{ "Point", "1", true, "32270 PRDINS02" },
+        .{ "Surface", "1", true, "32270 QUARRY01" },  .{ "Surface", "5", true, "22220 RFNERY11" },
+        .{ "Surface", "8", false, "32270 TNKFRM01" }, .{ "Surface", "9", true, "22220 WNDFRM61" },
+    }) |case| {
+        const area = c.eq(case[0], "Surface");
+        const attrs = [_]TestPair{ .{ .name = "categoryOfProductionArea", .value = case[1] }, .{ .name = "visualProminence", .value = if (case[2]) "1" else "2" } };
+        var b: [256]u8 = undefined;
+        const line = if (!area) "" else if (c.eq(case[3][0..5], "22220")) ";" ++ dashed else ";" ++ works;
+        const want = try std.fmt.bufPrint(&b, "ViewingGroup:{s};DrawingPriority:12;DisplayPlane:{s};PointInstruction:{s}{s}", .{ case[3][0..5], if (area) "UnderRadar" else "OverRadar", case[3][6..], line });
+        try expectStream(want, .ProductionStorageArea, case[0], &attrs, &.{});
+    }
+}
+
+test "a canal centres its name and puts the width above it" {
+    const names = [_]TestPair{ .{ .name = "language", .value = "eng" }, .{ .name = "name", .value = "Ship Canal" } };
+    const name = TestChild{ .code = "featureName", .nodes = &.{.{ .simple = &names }} };
+    const width = TestChild{ .code = "horizontalClearanceFixed", .nodes = &.{.{ .simple = &.{.{ .name = "horizontalClearanceValue", .value = "24" }} }} };
+    const height = TestChild{ .code = "verticalClearanceFixed", .nodes = &.{.{ .simple = &.{.{ .name = "verticalClearanceValue", .value = "9" }} }} };
+    const text = ";LocalOffset:0,0;TextAlignHorizontal:Center;TextAlignVertical:Center;FontColor:CHBLK";
+    const start = "ViewingGroup:12420;DrawingPriority:6;DisplayPlane:";
+    const label = "ViewingGroup:11,12420;DrawingPriority:24;TextInstruction:H.clr 24.0;ViewingGroup:12420;DrawingPriority:24";
+    try expectStream(start ++ "OverRadar;" ++ edge ++ text ++ ";ViewingGroup:26,12420;DrawingPriority:24;TextInstruction:Ship Canal;ViewingGroup:12420;DrawingPriority:9;LocalOffset:0,-3.51;FontColor:CHBLK;" ++ label, .Canal, "Curve", &.{}, &.{ name, width });
+    try expectStream(start ++ "UnderRadar;ColorFill:DEPVS;" ++ dashed ++ text ++ ";LocalOffset:0,0;FontColor:CHBLK;" ++ label, .Canal, "Surface", &.{.{ .name = "condition", .value = "1" }}, &.{width});
+    // A height alone gives no label.
+    try expectStream(start ++ "UnderRadar;ColorFill:DEPVS;" ++ edge, .Canal, "Surface", &.{}, &.{height});
 }

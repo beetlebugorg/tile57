@@ -10,6 +10,7 @@ pub const Settings = struct {
     shared_edges: bool,
     mixed_accuracy: bool = false,
     safety_depth: f64 = 10,
+    safety_height: f64 = 0,
     shallow_water_dangers: bool = true,
     radar_overlay: bool = false,
     full_light_lines: bool = false,
@@ -23,6 +24,7 @@ pub const Settings = struct {
             .contours = .fromContext(ctx),
             .shared_edges = ctx.shared_edges,
             .safety_depth = ctx.safety_depth,
+            .safety_height = ctx.safety_height,
             .shallow_water_dangers = ctx.shallow_water_dangers,
             .radar_overlay = ctx.radar_overlay,
             .full_light_lines = ctx.full_light_lines,
@@ -295,8 +297,6 @@ test "names escape separators once" {
     try std.testing.expectEqualStrings("TextInstruction:Fort&m No&c 4&s &as", out.slice());
 }
 
-/// Disallow ambiguous complex fields. The caller can route an unsupported
-/// multi-valued field to the reference engine without selecting a first child.
 /// Check a nested node at precisely its own level. No root metadata,
 /// scale, repeated fields or extra complex attributes are implicit here.
 pub fn checkNode(node: anytype, fields: []const []const u8, children: []const []const u8) Error!void {
@@ -311,6 +311,8 @@ pub fn checkNode(node: anytype, fields: []const []const u8, children: []const []
     }
 }
 
+/// Disallow ambiguous complex fields. The caller can route an unsupported
+/// multi-valued field to the reference engine without selecting a first child.
 pub fn single(children: anytype, name: []const u8) Error!?*const @TypeOf(children[0].nodes[0]) {
     var result: ?*const @TypeOf(children[0].nodes[0]) = null;
     for (children) |child| {

@@ -19,7 +19,7 @@ pub const Quality = struct {
                 3, 4, 5, 8, 9 => true,
                 else => false,
             },
-            .swept = technique == 4,
+            .swept = technique == 4 or technique == 18,
         };
     }
 };

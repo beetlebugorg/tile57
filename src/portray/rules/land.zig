@@ -126,10 +126,7 @@ pub fn draw(out: *Stream, kind: Kind, id: usize, row: anytype, s: c.Settings) Er
             };
             try out.start(group, priority, if (area) "UnderRadar" else s.plane());
             switch (prim) {
-                .Point => {
-                    try out.add("PointInstruction:LNDARE01");
-                    if (approximate) try out.add("ViewingGroup:12010,90011;PointInstruction:LOWACC01");
-                },
+                .Point => try out.add("PointInstruction:LNDARE01"),
                 .Surface => try out.add("ColorFill:LANDA"),
                 .Curve => {
                     if (s.mixed_accuracy) try @import("coast.zig").boundaryLine(out, row, @import("coast.zig").coast_line) else if (approximate) try out.print("SpatialReference:{d}#C;LineInstruction:LOWACC21;ClearGeometry", .{id}) else try out.print("SpatialReference:{d}#C;LineStyle:_simple_,,0.32,CSTLN;LineInstruction:_simple_;ClearGeometry", .{id});
@@ -142,6 +139,8 @@ pub fn draw(out: *Stream, kind: Kind, id: usize, row: anytype, s: c.Settings) Er
                     try out.add("ViewingGroup:12010;DrawingPriority:24");
                 } else try label(out, name, group, priority, if (area) "-3.51,3.51" else "0,-3.51");
             }
+            // The mark of a doubtful position stands on top of the name.
+            if (point and approximate) try out.add("ViewingGroup:12010,90011;PointInstruction:LOWACC01");
             standard_name = false;
         },
         .LandElevation => {
@@ -209,6 +208,18 @@ test "heights are right aligned, preserve negative zero and round ties to even" 
         const start = std.mem.indexOf(u8, out.slice(), "TextInstruction:").? + "TextInstruction:".len;
         try t.expectEqualStrings(text, out.slice()[start .. start + text.len]);
     }
+}
+
+test "the mark of a doubtful position comes after the name of the land" {
+    const Pair = struct { name: []const u8, value: []const u8 };
+    const Node = struct { simple: []const Pair };
+    const Child = struct { code: []const u8, nodes: []const Node };
+    const attrs = [_]Pair{.{ .name = "qualityOfHorizontalMeasurement", .value = "4" }};
+    const names = [_]Pair{ .{ .name = "language", .value = "eng" }, .{ .name = "name", .value = "Rock" } };
+    const children = [_]Child{.{ .code = "featureName", .nodes = &.{.{ .simple = &names }} }};
+    var out = Stream{};
+    try draw(&out, .LandArea, 0, .{ .root = .{ .simple = &attrs, .children = &children }, .primitive = "Point" }, .{ .contours = .{ .shallow = 2, .safety = 10, .deep = 30, .four_shades = true }, .shared_edges = false });
+    try std.testing.expect(std.mem.endsWith(u8, out.slice(), "TextInstruction:Rock;ViewingGroup:12010;DrawingPriority:12;ViewingGroup:12010,90011;PointInstruction:LOWACC01"));
 }
 
 test "a named station in the water keeps its hazard group and priority" {

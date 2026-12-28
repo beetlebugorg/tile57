@@ -66,8 +66,10 @@ fn symbol(buf: *[8]u8, stem: *const [6]u8, variant: Str) Str {
     return buf;
 }
 
-fn beacon(buf: *[8]u8, special: bool, shape: u16, category: u16, col: Colours, simple: bool) Str {
+fn beacon(buf: *[8]u8, special: bool, shape: u16, category: u16, col: Colours, simple: bool, prominent: bool) Str {
     if (special) {
+        // A prominent cairn keeps its shape, whatever the mark is for.
+        if (shape == 6 and prominent) return "CAIRNS11";
         if (category == 18) return "NOTBRD11";
         if (category == 44) return if (simple) "BCNSPP13" else "BCNGEN01";
     }
@@ -195,12 +197,14 @@ pub fn draw(out: *Stream, kind: Kind, _: usize, row: anytype, s: c.Settings) Err
         .LateralBuoy, .LateralBeacon => "categoryOfLateralMark",
         else => "categoryOfSpecialPurposeMark",
     };
-    try c.checkFor(@tagName(kind), a, &.{ key, cat, "colour" });
+    const special = kind == .SpecialPurposeGeneralBeacon;
+    try c.checkFor(@tagName(kind), a, if (special) &.{ key, cat, "colour", "visualProminence" } else &.{ key, cat, "colour" });
+    const prominent = special and (try c.code(a, "visualProminence") orelse 0) == 1;
     const shape = try c.code(a, key) orelse 0;
     const category = try c.code(a, cat) orelse 0;
     const colours = try Colours.parse(c.value(a, "colour"));
     var buf: [8]u8 = undefined;
-    const mark = if (fixed) beacon(&buf, kind == .SpecialPurposeGeneralBeacon, shape, category, colours, s.simplified_symbols) else buoy(&buf, kind, shape, category, colours, s.simplified_symbols);
+    const mark = if (fixed) beacon(&buf, special, shape, category, colours, s.simplified_symbols, prominent) else buoy(&buf, kind, shape, category, colours, s.simplified_symbols);
     const group: Str = if (fixed) "27020" else "27010";
     try out.add("Hover:true");
     try out.start(group, 24, s.plane());
@@ -225,15 +229,24 @@ test "lateral marks distinguish red and green bands and a spar from a sphere" {
     try t.expectEqualStrings("BOYSPH11", buoy(&buf, .LateralBuoy, 3, 3, green, false));
     try t.expectEqualStrings("BOYLAT23", buoy(&buf, .LateralBuoy, 5, 3, green, true));
     try t.expectEqualStrings("BOYLAT14", buoy(&buf, .LateralBuoy, 1, 3, red, true));
-    try t.expectEqualStrings("BCNTOW31", beacon(&buf, false, 3, 0, green, false));
+    try t.expectEqualStrings("BCNTOW31", beacon(&buf, false, 3, 0, green, false, false));
+    for ([_]bool{ false, true }) |simple| {
+        try t.expectEqualStrings("CAIRNS11", beacon(&buf, true, 6, 18, .{}, simple, true));
+        try t.expectEqualStrings("CAIRNS01", beacon(&buf, true, 6, 0, .{}, simple, false));
+        try t.expectEqualStrings("NOTBRD11", beacon(&buf, true, 1, 18, .{}, simple, true));
+    }
 }
 
-fn virtualSymbol(category: ?u16) u16 {
-    const value = category orelse 0;
-    return if (value <= 12) value else 0;
+/// Twelve types have a symbol with the number of the type. Any other
+/// type, and an aid with no type, has the general symbol 0.
+fn virtualSymbol(kind: ?u16) u16 {
+    return switch (kind orelse 0) {
+        1...12 => |n| n,
+        else => 0,
+    };
 }
-test "a virtual aid uses only one of the twelve typed marks" {
-    try std.testing.expectEqual(@as(u16, 0), virtualSymbol(null));
-    for (1..13) |i| try std.testing.expectEqual(@as(u16, @intCast(i)), virtualSymbol(@intCast(i)));
-    for ([_]u16{ 0, 13, 99, 65535 }) |i| try std.testing.expectEqual(@as(u16, 0), virtualSymbol(i));
+
+test "a virtual aid of an unknown type has the general symbol" {
+    const cases = [_]struct { ?u16, u16 }{ .{ null, 0 }, .{ 0, 0 }, .{ 1, 1 }, .{ 7, 7 }, .{ 12, 12 }, .{ 13, 0 } };
+    for (cases) |case| try std.testing.expectEqual(case[1], virtualSymbol(case[0]));
 }

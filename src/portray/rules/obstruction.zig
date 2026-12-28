@@ -81,8 +81,10 @@ pub fn draw(out: *c.Stream, id: usize, row: anytype, ctx: c.Settings) c.Error!vo
         group = try floating(out, shape, if (floating_category) category else 0, measured, plane);
     } else {
         const d = try Danger.read("Obstruction", attrs);
-        var q = try sounding.Quality.fromAttributes(attrs);
-        q.approximate = q.approximate or ctx.mixed_accuracy;
+        // The ring of the sounding is for a quality of the whole position.
+        // One doubtful edge of several marks the area and not its depth.
+        const q = try sounding.Quality.fromAttributes(attrs);
+        const approximate = q.approximate or ctx.mixed_accuracy;
         try out.scale(attrs, ctx);
         try out.start("34050", 12, plane);
         const alert = try d.beginAlert(out, ctx);
@@ -95,7 +97,7 @@ pub fn draw(out: *c.Stream, id: usize, row: anytype, ctx: c.Settings) c.Error!vo
             try surface(out, d, foul, isolated, ctx.safety_depth);
         } else {
             try out.print("SpatialReference:{d}#C", .{id});
-            if (q.approximate) {
+            if (approximate) {
                 try out.add(if (isolated) "LineInstruction:LOWACC41" else "LineInstruction:LOWACC31");
             } else {
                 try out.add(if (!isolated and d.sounding != null and d.sounding.? > ctx.safety_depth) deep_line else shallow_line);
@@ -108,7 +110,7 @@ pub fn draw(out: *c.Stream, id: usize, row: anytype, ctx: c.Settings) c.Error!vo
         } else if (shape != .Point) {
             if (d.sounding) |v| try sounding.drawAt(out, v, ctx.safety_depth, q, if (shape == .Curve) .line else .point);
         }
-        if (q.approximate and shape != .Curve) try out.print("ViewingGroup:{s},90011;PointInstruction:LOWACC01", .{group});
+        if (approximate and shape != .Curve) try out.print("ViewingGroup:{s},90011;PointInstruction:LOWACC01", .{group});
         // Simplified point symbols keep the feature's annotations in
         // their original group even when the danger itself moves.
         if (shape == .Point and ctx.simplified_symbols) group = "34050";
@@ -146,4 +148,10 @@ test "obstruction: the contour controls the warning and the safety depth control
     try draw(&out, 17, .{ .primitive = "Surface", .root = .{ .simple = &attrs, .children = empty } }, cfg);
     try std.testing.expect(std.mem.indexOf(u8, out.slice(), "ColorFill:DEPVS;AreaFillReference:FOULAR01") != null);
     try std.testing.expect(std.mem.endsWith(u8, out.slice(), "LineInstruction:_simple_;PointInstruction:ISODGR01"));
+    out.len = 0;
+    attrs[1].value = "3";
+    var mixed = cfg;
+    mixed.mixed_accuracy = true;
+    try draw(&out, 17, .{ .primitive = "Surface", .root = .{ .simple = &attrs, .children = empty } }, mixed);
+    try std.testing.expect(std.mem.endsWith(u8, out.slice(), "LocalOffset:0.0,0.0;PointInstruction:SOUNDG15;LocalOffset:0.0,0.0;ViewingGroup:34050,90011;PointInstruction:LOWACC01"));
 }

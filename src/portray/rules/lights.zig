@@ -65,13 +65,27 @@ const Colour = struct {
             else => "CHMGD",
         };
     }
+
+    /// The ring of a major all-round light shows an amber part when the
+    /// main colour has none of its own. An arc of a sector does not.
+    fn ring(self: Colour) Str {
+        return if (self.first == 5 and self.second == 6) "LITYW" else self.line();
+    }
 };
 
 const Category = struct {
     aero: bool = false,
-    directional: bool = false,
-    fog_detector: bool = false,
     special: ?Str = null,
+    /// The words before the characteristic, one per category that has
+    /// one, in the order of the list of the chart.
+    words: [40]u8 = undefined,
+    len: usize = 0,
+
+    fn say(cat: *Category, word: Str) Error!void {
+        if (word.len > cat.words.len - cat.len) return error.Unsupported;
+        @memcpy(cat.words[cat.len..][0..word.len], word);
+        cat.len += word.len;
+    }
 
     fn parse(raw: ?Str) Error!Category {
         var cat = Category{};
@@ -79,9 +93,12 @@ const Category = struct {
         while (it.next()) |part| {
             const v = std.fmt.parseInt(u16, part, 10) catch return error.Unsupported;
             switch (v) {
-                1 => cat.directional = true,
-                5 => cat.aero = true,
-                7 => cat.fog_detector = true,
+                1 => try cat.say("Dir "),
+                5 => {
+                    cat.aero = true;
+                    try cat.say("Aero ");
+                },
+                7 => try cat.say("Fog Det Lt "),
                 8, 11 => cat.special = "LIGHTS82",
                 9 => if (cat.special == null) {
                     cat.special = "LIGHTS81";
@@ -132,9 +149,7 @@ const Description = struct {
         const abbr = [_]Str{
             "", "F", "Fl", "LFl", "Q", "VQ", "UQ", "Iso", "Oc", "IQ", "IVQ", "IUQ", "Mo", "FFl", "Fl", "OcFl", "FLFl", "AlOc", "AlLFl", "AlFl", "Al", "", "", "", "", "Q", "VQ", "UQ", "Al", "AlF Fl",
         };
-        if (d.category.directional) try out.append("Dir ");
-        if (d.category.aero) try out.append("Aero ");
-        if (d.category.fog_detector) try out.append("Fog Det Lt ");
+        try out.append(d.category.words[0..d.category.len]);
         const r = d.rhythm;
         if (r.characteristic >= abbr.len) return error.Unsupported;
         const name = abbr[r.characteristic];
@@ -149,7 +164,8 @@ const Description = struct {
                 },
                 else => {},
             }
-            if (rest.len != 0) return error.Unsupported;
+            // The chart can give more groups than the characteristic has
+            // parts. The label shows the group of each part and no other.
         }
         if (d.colours.len > 0) {
             try out.append(" ");
@@ -195,9 +211,9 @@ const Description = struct {
     }
 };
 
-fn arcStyle(out: *Stream, colour: Colour) Error!void {
+fn arcStyle(out: *Stream, token: Str) Error!void {
     try out.add("LineStyle:_simple_,,1.28,CHBLK;LineInstruction:_simple_");
-    try out.print("LineStyle:_simple_,,0.64,{s};LineInstruction:_simple_;ClearGeometry", .{colour.line()});
+    try out.print("LineStyle:_simple_,,0.64,{s};LineInstruction:_simple_;ClearGeometry", .{token});
 }
 
 pub fn draw(out: *Stream, kind: Kind, place: Placement, row: anytype, s: c.Settings) Error!void {
@@ -237,7 +253,7 @@ pub fn draw(out: *Stream, kind: Kind, place: Placement, row: anytype, s: c.Setti
     var offset = false;
     if (!air and rhythm.characteristic != 12 and !category.aero and c.oneOf(major, &.{ "true", "1" })) {
         try out.add("ArcByRadius:0,0,26,0,360;AugmentedPath:LocalCRS,LocalCRS,LocalCRS");
-        try arcStyle(out, colours);
+        try arcStyle(out, colours.ring());
     } else {
         offset = place.another_flare and switch (colours.first) {
             1, 6, 11 => true,
@@ -284,22 +300,36 @@ fn drawRay(out: *Stream, angle: Str, range: ?f64, first: bool) Error!void {
     try out.add(if (first) rayStyle else "LineInstruction:_simple_");
 }
 
-fn directional(out: *Stream, orientation: f64, range: f64, d: Description) Error!void {
+fn directional(out: *Stream, orientation: ?f64, moire: bool, range: f64, d: Description) Error!void {
     var b: [32]u8 = undefined;
-    const angle = try geographic(&b, try opposite(orientation));
-    try drawRay(out, angle, range, true);
-    try out.add("ClearGeometry");
+    // The chart gives the bearing from seaward. The light points back.
+    const angle: ?Str = if (orientation) |v| try geographic(&b, try opposite(v)) else null;
+    if (angle) |to| {
+        try drawRay(out, to, range, true);
+        try out.add("ClearGeometry");
+    }
     if (range >= 10 and !d.category.aero and d.rhythm.characteristic != 12) {
         try out.add("ArcByRadius:0,0,25,0,360;AugmentedPath:LocalCRS,LocalCRS,LocalCRS");
-        try arcStyle(out, d.colours);
+        try arcStyle(out, d.colours.line());
+    } else if (angle) |to| {
+        try out.print("Rotation:GeographicCRS,{s};PointInstruction:{s};Rotation:PortrayalCRS,0", .{ to, if (d.colours.main() == 5) "LITDEF11" else d.colours.flare() });
     } else {
-        try out.print("Rotation:GeographicCRS,{s};PointInstruction:{s};Rotation:PortrayalCRS,0", .{ angle, if (d.colours.main() == 5) "LITDEF11" else d.colours.flare() });
+        try out.add("PointInstruction:QUESMRK1");
     }
-    try out.add("LocalOffset:10.53,-3.51;FontColor:CHBLK;TextAlignVertical:Top;ViewingGroup:23,27070;DrawingPriority:24");
-    const whole: u16 = @intFromFloat(orientation);
-    const fraction = orientation - @as(f64, @floatFromInt(whole));
-    const degrees = whole + @as(u16, @intFromBool(fraction > 0.5 or (fraction == 0.5 and whole & 1 != 0)));
-    try out.print("TextInstruction:{d:0>3} deg;ViewingGroup:27070;DrawingPriority:24;TextAlignVertical:Bottom", .{degrees});
+    try out.add("LocalOffset:10.53,-3.51;FontColor:CHBLK");
+    if (orientation) |v| {
+        const whole: u16 = @intFromFloat(v);
+        const fraction = v - @as(f64, @floatFromInt(whole));
+        const degrees = whole + @as(u16, @intFromBool(fraction > 0.5 or (fraction == 0.5 and whole & 1 != 0)));
+        try out.print("TextAlignVertical:Top;ViewingGroup:23,27070;DrawingPriority:24;TextInstruction:{d:0>3} deg;ViewingGroup:27070;DrawingPriority:24", .{degrees});
+    }
+    try out.add("TextAlignVertical:Bottom");
+    if (!moire) return;
+    if (angle) |to| {
+        try out.print("Rotation:GeographicCRS,{s};LocalOffset:0,0;PointInstruction:MOIRE01;Rotation:PortrayalCRS,0", .{to});
+    } else {
+        try out.add("LocalOffset:0,0;PointInstruction:MOIRE01");
+    }
 }
 
 fn obscured(raw: ?Str) Error!bool {
@@ -323,7 +353,7 @@ fn arc(out: *Stream, start: f64, end: f64, range: ?f64, colour: Colour, hidden: 
     try drawRay(out, x, range, true);
     try drawRay(out, y, range, false);
     try out.print("ArcByRadius:0,0,{d},{s},{s};AugmentedPath:LocalCRS,GeographicCRS,LocalCRS", .{ @as(u8, if (extended) 25 else 20), x, try geographic(&dbuf, b - a) });
-    if (hidden) try out.add("LineInstruction:_simple_;ClearGeometry") else try arcStyle(out, colour);
+    if (hidden) try out.add("LineInstruction:_simple_;ClearGeometry") else try arcStyle(out, colour.line());
 }
 
 fn sector(out: *Stream, place: Placement, row: anytype, s: c.Settings) Error!void {
@@ -353,11 +383,11 @@ fn sector(out: *Stream, place: Placement, row: anytype, s: c.Settings) Error!voi
         const a2 = try scaled(c.value(second.simple, "sectorBearing") orelse return error.Unsupported);
         try arc(out, a1, a2, if (s.full_light_lines) range else null, desc.colours, try obscured(c.value(ls.simple, "lightVisibility")), try c.flag(ls.simple, "sectorArcExtension"));
     } else if (try c.single(ls.children, "directionalCharacter")) |dir| {
-        try c.checkNode(dir, &.{}, &.{"orientation"});
+        try c.checkNode(dir, &.{"moireEffect"}, &.{"orientation"});
         const node = try c.single(dir.children, "orientation") orelse return error.Unsupported;
         try c.checkNode(node, &.{"orientationValue"}, &.{});
-        const angle = try scaled(c.value(node.simple, "orientationValue") orelse return error.Unsupported);
-        try directional(out, angle, range, desc);
+        const angle = if (c.value(node.simple, "orientationValue")) |raw| try scaled(raw) else null;
+        try directional(out, angle, try c.flag(dir.simple, "moireEffect"), range, desc);
     } else {
         try out.add("PointInstruction:QUESMRK1");
     }
@@ -389,10 +419,39 @@ test "light labels consume one signal group per part, including omitted ones" {
         .{ .category = "1", .expected = "Dir Fl" },
         .{ .category = "5", .expected = "Aero Fl" },
         .{ .category = "7", .expected = "Fog Det Lt Fl" },
+        .{ .category = "5,1", .expected = "Aero Dir Fl" },
+        .{ .category = "1,4,7", .expected = "Dir Fog Det Lt Fl" },
+        .{ .light = 13, .groups = "(1)(3)", .expected = "FFl" },
+        .{ .light = 29, .groups = "(2)(3)(4)", .expected = "AlF Fl(2)" },
     }) |entry| {
         var out = Stream{};
         const d = Description{ .category = try Category.parse(entry.category), .colours = .{}, .rhythm = .{ .characteristic = entry.light, .group = entry.groups }, .height = null, .range = null, .status = null };
         try d.write(&out);
         try std.testing.expectEqualStrings(entry.expected, out.slice());
     }
+}
+
+test "a directional light with no bearing has no ray, and a moire light keeps its symbol" {
+    const t = std.testing;
+    const Case = struct { bearing: ?f64, moire: bool, range: f64, has: []const Str, not: []const Str };
+    for ([_]Case{
+        .{ .bearing = 45, .moire = true, .range = 1, .has = &.{ "AugmentedRay:GeographicCRS,225.0,", "PointInstruction:LIGHTS13", "TextInstruction:045 deg", "TextAlignVertical:Bottom;Rotation:GeographicCRS,225.0;LocalOffset:0,0;PointInstruction:MOIRE01;Rotation:PortrayalCRS,0" }, .not = &.{"QUESMRK1"} },
+        .{ .bearing = null, .moire = true, .range = 1, .has = &.{"PointInstruction:QUESMRK1;LocalOffset:10.53,-3.51;FontColor:CHBLK;TextAlignVertical:Bottom;LocalOffset:0,0;PointInstruction:MOIRE01"}, .not = &.{ "Augmented", " deg", "Rotation:" } },
+        .{ .bearing = null, .moire = false, .range = 10, .has = &.{ "ArcByRadius:0,0,25,0,360", "LITYW", "FontColor:CHBLK;TextAlignVertical:Bottom" }, .not = &.{ "QUESMRK1", "MOIRE01", "AugmentedRay" } },
+    }) |case| {
+        var out = Stream{};
+        const d = Description{ .category = .{}, .colours = try Colour.parse("6"), .rhythm = .{ .characteristic = 1 }, .height = null, .range = case.range, .status = null };
+        try directional(&out, case.bearing, case.moire, case.range, d);
+        for (case.has) |part| try t.expect(std.mem.indexOf(u8, out.slice(), part) != null);
+        for (case.not) |part| try t.expect(std.mem.indexOf(u8, out.slice(), part) == null);
+    }
+}
+
+test "blue with amber makes an amber ring but no amber arc" {
+    const both = try Colour.parse("5,6");
+    try std.testing.expectEqualStrings("LITYW", both.ring());
+    try std.testing.expectEqualStrings("CHMGD", both.line());
+    try std.testing.expectEqualStrings("CHMGD", (try Colour.parse("5")).ring());
+    try std.testing.expectEqualStrings("CHMGD", (try Colour.parse("5,1")).ring());
+    try std.testing.expectEqualStrings("LITRD", (try Colour.parse("1,3")).ring());
 }
