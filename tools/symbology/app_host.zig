@@ -17,7 +17,7 @@
 //!     app::open URL                   opens an http or https URL in the browser
 //!     app::source NAME                runs the file NAME of app/
 //!     app::text NAME                  the text of the file NAME of app/
-//!     app::config                     a dict: ground cases enc headless dark density web
+//!     app::config                     a dict: ground cases enc headless dark density web debug
 //!                                     (density: the device pixels in one logical pixel now)
 //!
 //! The preference file is $XDG_CONFIG_HOME/tile57/symbology.json, else
@@ -536,6 +536,7 @@ fn cmdConfig(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         .{ .str = "dark" },     .{ .int = @intFromBool(h.dark) },
         .{ .str = "density" },  .{ .double = h.density(it) },
         .{ .str = "web" },      .{ .int = @intFromBool(h.page != null) },
+        .{ .str = "debug" },    .{ .int = @intFromBool(builtin.mode == .debug) },
     });
 }
 
