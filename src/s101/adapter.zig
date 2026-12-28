@@ -1001,7 +1001,10 @@ fn resolveLightClass(f: s57.Feature) []const u8 {
 // single dropped value) yields "" and the caller omits the attribute.
 fn s65RemapValue(a: std.mem.Allocator, code: u16, v: []const u8) ![]const u8 {
     if (code == s57.ATTR_CONRAD) return if (hasListVal(v, 1) or hasListVal(v, 3)) "true" else if (hasListVal(v, 2)) "false" else "";
-    if (code != s57.ATTR_TECSOU and code != s57.ATTR_QUASOU and code != s57.ATTR_CATCBL) return v;
+    switch (code) {
+        s57.ATTR_TECSOU, s57.ATTR_QUASOU, s57.ATTR_CATCBL, s57.ATTR_CATSPM, s57.ATTR_CATACH, ATTR_CATREA, ATTR_CATPIP => {},
+        else => return v,
+    }
     var out = std.ArrayList(u8).empty;
     var it = std.mem.splitScalar(u8, v, ',');
     while (it.next()) |p| {
@@ -1017,6 +1020,10 @@ fn s65RemapValue(a: std.mem.Allocator, code: u16, v: []const u8) ![]const u8 {
                 4, 5 => 10, // telephone, telegraph -> telecommunications cable
                 else => n,
             },
+            s57.ATTR_CATSPM => if (n == 9) 10 else n, // ODAS -> recording mark
+            s57.ATTR_CATACH => if (n == 9) 10 else n, // up to 24 hours -> a limited time
+            ATTR_CATREA => if (n == 26) 32 else n, // water skiing -> recreation
+            ATTR_CATPIP => if (n == 5) 7 else n, // bubbler system -> bubble curtain
             s57.ATTR_TECSOU => switch (n) {
                 6 => 18, // swept by wire-drag -> mechanically swept
                 7 => 15, // found by laser -> found by LIDAR
@@ -1285,6 +1292,23 @@ fn isMangrove(f: s57.Feature) bool {
 /// Whether the S-57 list value `csv` is the one value `want`.
 fn isOnlyVal(csv: []const u8, want: i64) bool {
     return std.mem.indexOfScalar(u8, csv, ',') == null and firstListVal(csv) == want;
+}
+
+const ATTR_CATREA: u16 = 56;
+const ATTR_CATPIP: u16 = 47;
+
+/// The categories that S-57 has only as a note (S-65 §6.2.2 and §11.7.4).
+const note_categories = [_]struct { class: []const u8, note: []const u8, attr: []const u8, value: []const u8 }{
+    .{ .class = "Obstruction", .note = "Wave energy device", .attr = "categoryOfObstruction", .value = "12" },
+    .{ .class = "Obstruction", .note = "Underwater turbine", .attr = "categoryOfObstruction", .value = "20" },
+    .{ .class = "OffshoreProductionArea", .note = "Wave farm", .attr = "categoryOfOffshoreProductionArea", .value = "2" },
+    .{ .class = "OffshoreProductionArea", .note = "Current farm", .attr = "categoryOfOffshoreProductionArea", .value = "3" },
+};
+
+/// True when `attrs` has a value for `name`.
+fn hasValue(attrs: []const NameVal, name: []const u8) bool {
+    for (attrs) |at| if (std.mem.eql(u8, at.name, name)) return true;
+    return false;
 }
 
 /// True when INFORM of `f` is the note `text`. S-57 has no value for some objects of
@@ -1944,6 +1968,17 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
             } else try attrs.append(a, .{ .name = "categoryOfObstruction", .value = "21" });
         }
 
+        // A category that the chart gives stays: it can be that of a foul area.
+        for (note_categories) |n| {
+            if (!std.mem.eql(u8, code, n.class) or !hasNote(f, n.note) or hasValue(attrs.items, n.attr)) continue;
+            try attrs.append(a, .{ .name = n.attr, .value = n.value });
+        }
+
+        // An anchorage for explosives is a category of the cargo (S-65 §9.2.1).
+        if ((f.objl == s57.OBJL_ACHARE or f.objl == s57.OBJL_ACHBRT) and !std.mem.eql(u8, code, "MooringArea") and
+            hasListVal(attrTrim(f, s57.ATTR_CATACH), 4))
+            try attrs.append(a, .{ .name = "categoryOfCargo", .value = "7" });
+
         // The source date of a dredged area is the date of its depth (S-65 §5.5).
         if (std.mem.eql(u8, code, "DredgedArea")) {
             const date = try sourceDate(a, attrTrim(f, ATTR_SORDAT));
@@ -1988,6 +2023,18 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
             };
             if (mapped) |m| try attrs.append(a, .{ .name = "categoryOfLandmark", .value = m });
         }
+        // A point bridge and a point dam are landmarks of these categories (S-65
+        // §4.8.10 and §4.8.5). The rule draws the mark of a landmark with no symbol.
+        if (std.mem.eql(u8, code, "Landmark")) {
+            if (f.objl == s57.OBJL_BRIDGE) try attrs.append(a, .{ .name = "categoryOfLandmark", .value = "26" });
+            if (f.objl == s57.OBJL_DAMCON) try attrs.append(a, .{ .name = "categoryOfLandmark", .value = "27" });
+            const made = f.objl == s57.OBJL_CTRPNT or f.objl == s57.OBJL_DAMCON;
+            if (made and !hasValue(attrs.items, "visualProminence"))
+                try attrs.append(a, .{ .name = "visualProminence", .value = "2" });
+        }
+        // A post of a mooring is a pile of that category (S-65 §4.6.7.1).
+        if (f.objl == s57.OBJL_MORFAC and std.mem.eql(u8, code, "Pile") and hasListVal(attrTrim(f, s57.ATTR_CATMOR), 5))
+            try attrs.append(a, .{ .name = "categoryOfPile", .value = "8" });
 
         // LocalMagneticAnomaly writes valueOfLocalMagneticAnomaly[1].magneticAnomalyValue
         // beside its symbol. S-57 has no direction (east or west) for it, so

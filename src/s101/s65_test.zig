@@ -180,6 +180,7 @@ test "S-65 7.1: a seabed keeps the layers below its surface" {
         try t.expectEqualStrings(r[2], c.simpleValue("underlyingLayer").?);
     }
 }
+
 test "S-65 7.1: a long list of natures ends, and a term is one of the ten" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
@@ -198,4 +199,58 @@ test "S-65 7.1: a long list of natures ends, and a term is one of the ten" {
         const term = out[2].root.resolve(path).?.simpleValue("natureOfSurfaceQualifyingTerms");
         if (want) |w| try t.expectEqualStrings(w, term.?) else try t.expectEqual(null, term);
     }
+}
+
+/// The first S-101 feature of one object.
+fn convertOne(a: std.mem.Allocator, objl: u16, prim: u8, attrs: []const s57.Attr) !adapter.Adapted {
+    return (try convert(a, &.{.{ .objl = objl, .prim = prim, .attrs = attrs }}))[0];
+}
+
+test "S-65: a category with another number in S-101 changes to it" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const Row = struct { u16, u8, u16, []const u8, []const u8, []const u8, []const u8 };
+    // The object, its primitive, the attribute with its value, the class, and the S-101 value.
+    for ([_]Row{
+        .{ 4, 3, 8, "9", "AnchorageArea", "categoryOfAnchorage", "10" }, // 9.2.1: up to 24 hours
+        .{ 4, 3, 8, "4", "AnchorageArea", "categoryOfCargo", "7" }, // 9.2.1: explosives
+        .{ 3, 1, 8, "4", "AnchorBerth", "categoryOfCargo", "7" }, // 9.2.2: explosives
+        .{ 112, 3, 56, "26", "RestrictedArea", "categoryOfRestrictedArea", "32" }, // 11.1: water skiing
+        .{ 94, 2, 47, "5", "PipelineSubmarineOnLand", "categoryOfPipelinePipe", "7" }, // 11.6: bubbles
+        .{ 19, 1, 66, "9", "SpecialPurposeGeneralBuoy", "categoryOfSpecialPurposeMark", "10" }, // 12.4: ODAS
+        .{ 84, 1, 40, "5", "Pile", "categoryOfPile", "8" }, // 4.6.7.1: a mooring post
+        .{ 38, 1, 20, "1", "Landmark", "categoryOfLandmark", "27" }, // 4.8.5: a point dam
+        .{ 38, 1, 20, "1", "Landmark", "visualProminence", "2" },
+        .{ 33, 1, 16, "1", "Landmark", "visualProminence", "2" }, // 4.3: a control point
+        .{ 11, 1, 9, "1", "Landmark", "categoryOfLandmark", "26" }, // 4.8.10: a point bridge
+    }) |r| {
+        errdefer std.debug.print("object {d}: {s}\n", .{ r[0], r[5] });
+        const out = try convertOne(arena.allocator(), r[0], r[1], &.{.{ .code = r[2], .value = r[3] }});
+        try t.expectEqualStrings(r[4], out.code);
+        try t.expectEqualStrings(r[6], out.root.simpleValue(r[5]).?);
+    }
+}
+
+test "S-65 6.2.2 and 11.7.4: a fixed note gives the category that S-57 does not have" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const INFORM: u16 = 102;
+    const CATOBS: u16 = 42;
+    const Row = struct { u16, u8, []const u8, []const u8, []const u8 };
+    for ([_]Row{
+        .{ 86, 1, "Wave energy device", "categoryOfObstruction", "12" },
+        .{ 86, 1, "Underwater turbine", "categoryOfObstruction", "20" },
+        .{ 88, 3, "Wave farm", "categoryOfOffshoreProductionArea", "2" },
+        .{ 88, 3, "Current farm", "categoryOfOffshoreProductionArea", "3" },
+    }) |r| {
+        const out = try convertOne(arena.allocator(), r[0], r[1], &.{.{ .code = INFORM, .value = r[2] }});
+        try t.expectEqualStrings(r[4], out.root.simpleValue(r[3]).?);
+        // A longer note can say the opposite.
+        const longer = try std.fmt.allocPrint(arena.allocator(), "{s} removed", .{r[2]});
+        const other = try convertOne(arena.allocator(), r[0], r[1], &.{.{ .code = INFORM, .value = longer }});
+        try t.expectEqual(null, other.root.simpleValue(r[3]));
+    }
+    // A foul area stays foul.
+    const foul = try convertOne(arena.allocator(), 86, 3, &.{ .{ .code = CATOBS, .value = "6" }, .{ .code = INFORM, .value = "Underwater turbine" } });
+    try t.expectEqualStrings("6", foul.root.simpleValue("categoryOfObstruction").?);
 }
