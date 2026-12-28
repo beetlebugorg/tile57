@@ -30,6 +30,8 @@ pub const FeatureTrace = trace.FeatureTrace;
 
 pub const Context = @import("context.zig").Context;
 pub const engine = @import("dispatch.zig").engine;
+/// Whether this build has the Lua rules: for the rule trace and a folder of own rules.
+pub const has_lua = @import("dispatch.zig").has_lua;
 /// The attributes that each reference rule reads, by class.
 pub const rule_reads = @import("rules/reads.zig");
 pub const setQuiet = host.setQuiet;

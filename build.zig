@@ -406,7 +406,7 @@ pub fn build(b: *std.Build) void {
     checkZig(b);
     const requested_version = b.option([]const u8, "version", "Version the library reports (default: build.zig.zon)");
     const distribution = requested_version != null or b.graph.release_mode != .off;
-    const choice = b.option(rule_mode.Engine, "rule-engine", "Rules for all outputs: lua (default), zig, compare");
+    const choice = b.option(rule_mode.Engine, "rule-engine", "Rules for all outputs: zig (default), lua, compare");
     const rule_engine = rule_mode.select(distribution, choice) catch
         @panic("a distribution build uses one engine. Omit --release and -Dversion to compare both");
     const lua_rules = b.option(bool, "lua-rules", "With the Zig rules: keep the Lua rules too, for the rule trace and a folder of own rules (default: not in a distribution or for the browser)");

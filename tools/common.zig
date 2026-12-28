@@ -29,10 +29,15 @@ extern fn tg_env_rules() callconv(.c) ?[*:0]const u8;
 // binary (rules_embed.zig), so tile57 needs no on-disk catalogue. A non-empty
 // path is layered onto package.path ahead of the embedded searcher, so an
 // explicit dir always wins.
+// A build with the Zig rules only cannot run a folder of rules, so it stops here.
 pub fn resolveRulesDir(explicit: ?[]const u8) []const u8 {
-    if (explicit) |d| return d;
-    if (tg_env_rules()) |dirz| return std.mem.span(dirz);
-    return "";
+    const dir = explicit orelse if (tg_env_rules()) |dirz| std.mem.span(dirz) else return "";
+    if (dir.len != 0 and !@import("engine").portray.has_lua) {
+        const from = if (explicit != null) "--rules" else "TILE57_S101_RULES";
+        std.debug.print("error: {s} names a folder of Lua rules, and this build has only the Zig rules. Build tile57 with -Dlua-rules for it.\n", .{from});
+        std.process.exit(1);
+    }
+    return dir;
 }
 
 // Flag cursor shared by the subcommands: walk argv[2..], pull a value (or an int)
@@ -368,7 +373,8 @@ pub fn printUsage(io: std.Io) void {
         \\      tiles, clipped to each sheet's PLY border and carrying its scale and
         \\      edition date. One bake writes one kind of library.
         \\      -o, --output DIR    output directory (required)
-        \\      --rules DIR         S-101 portrayal rules directory (default: embedded)
+        \\      --rules DIR         S-101 portrayal rules directory (default: embedded).
+        \\                          The rules are Lua files, and the build needs -Dlua-rules.
         \\      -j, --workers N     bake threads (default: min(cores/2, 8)). A MEMORY
         \\                          bound: each worker holds a whole cell's working set.
         \\      --no-aux            bake the charts alone, without the text and
@@ -393,7 +399,8 @@ pub fn printUsage(io: std.Io) void {
         \\      --palette NAME      day (default), dusk, or night
         \\      --catalog DIR       the catalogue folder that holds Symbols,
         \\                          AreaFills, LineStyles, and ColorProfiles
-        \\                          (default: embedded)
+        \\                          (default: embedded).
+        \\                          The rules are Lua files, and the build needs -Dlua-rules.
         \\
         \\  tile57 cases index <cell.000>... [--instances] [--max N] [--rules DIR]
         \\      Portray each chart and print, tab-separated, where each catalogue

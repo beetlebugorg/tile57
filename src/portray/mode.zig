@@ -3,8 +3,9 @@ const std = @import("std");
 
 pub const Engine = enum { zig, lua, compare };
 
-/// Lua, until the native rules have their review against the standard.
-pub const default: Engine = .lua;
+/// The rules in Zig. The Lua rules of the catalogue stay for the tests, which
+/// compare the two engines (docs/docs/architecture.md).
+pub const default: Engine = .zig;
 
 pub fn select(distribution: bool, requested: ?Engine) error{ReferenceInDistribution}!Engine {
     const mode = requested orelse default;

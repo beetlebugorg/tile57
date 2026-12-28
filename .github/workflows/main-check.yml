@@ -43,8 +43,10 @@ jobs:
             run: zig fmt --check src/ tools/ build.zig && zig build install test && zig build wasm-engine && (cd bindings/go && go test ./...)
           # The safe mode keeps the safety checks with optimization on, so the
           # fuzz loops of the parsers run with bounds and overflow checks at speed.
+          # It also runs the Lua rules of the IHO beside the rules in Zig, and stops
+          # at the first instruction that differs.
           - check: test-safe
-            run: zig build test -Doptimize=safe
+            run: zig build test -Doptimize=safe -Drule-engine=compare
           - check: symbology-test
             run: zig build symbology-test
           - check: symbology-web

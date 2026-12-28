@@ -17,7 +17,7 @@ The engine turns charts into draw calls. The scene generator reads the charts an
 ```text
              ┌──────────────────────────────────────────────┐
  ENC chart ─►│  scene generator (src/scene/)                │
-             │  parse → S-101 portrayal (embedded Lua) →    │
+             │  parse → S-101 portrayal →                   │
              │  project → clip → draw calls, per tile/view  │
              └───────────────────┬──────────────────────────┘
                                  │  the Surface interface (src/render/surface.zig)
@@ -54,7 +54,7 @@ The PDF canvas writes each label as a PDF text object, with the embedded font an
 
 ### The mariner settings in the pixel path
 
-The tile path must fix the portrayal context at the time of the bake, because a tile archive cannot run Lua again for each user. The style changes some properties at run time to compensate. The pixel path evaluates the display gates of the mariner at the time of the render, for each source: the palette, the display category, SCAMIN, the viewing groups, the text groups, and the size scale.
+The tile path must fix the portrayal context at the time of the bake, because a tile archive cannot run the rules again for each user. The style changes some properties at run time to compensate. The pixel path evaluates the display gates of the mariner at the time of the render, for each source: the palette, the display category, SCAMIN, the viewing groups, the text groups, and the size scale.
 
 A render of the CLI on a `.000` file also runs the S-101 rules with the actual safety contour, boundary style, and point symbol style of the mariner. This path is the path of an ECDIS. A render of a baked archive replays its tiles, so the results of the rules are those of the bake. A chart handle on a `.000` file (`Chart.openBytes` in Zig) runs the rules one time, as a bake does. In both, the parts that a style can change are evaluated again: the water colors, the safety contour, the soundings, and the dangers.
 

@@ -8,13 +8,13 @@ The full engine builds to one wasm module:
 zig build wasm-engine
 ```
 
-The build writes `zig-out/bin/tile57-engine.wasm`. The module has the full [C API](c-api.md): bake, chart, compose, style, and raster. It also has the embedded Lua portrayal engine, the S-101 catalogue, and the label fonts. A JavaScript host can bake charts and get tiles in the client, with no server. For your first picture with Node.js, begin with [Use the bindings](guides/bindings.md#javascript).
+The build writes `zig-out/bin/tile57-engine.wasm`. The module has the full [C API](c-api.md): bake, chart, compose, style, and raster. It also has the S-101 portrayal rules and catalogue, and the label fonts. A JavaScript host can bake charts and get tiles in the client, with no server. For your first picture with Node.js, begin with [Use the bindings](guides/bindings.md#javascript).
 
 ## The host contract
 
 - **Target.** The target is `wasm32-wasi`. The module imports only functions of `wasi_snapshot_preview1`. In Node.js, the module `node:wasi` gives them. In a browser, `bindings/js/wasi-shim.mjs` gives them: a shim with no dependencies and a file tree in memory for the source charts.
 - **Reactor model.** The module has no `_start`. Call the export `_initialize` one time after the instantiation, then call the exports `tile57_*`.
-- **Exception handling.** Lua and libtess2 keep their error paths of `setjmp` and `longjmp` through the exception handling instructions of wasm. The engine that runs the module must implement the proposal for exception handling. The current browsers and Node.js do.
+- **Exception handling.** libtess2, and Lua in a build that has it, keep their error paths of `setjmp` and `longjmp` through the exception handling instructions of wasm. The engine that runs the module must implement the proposal for exception handling. The current browsers and Node.js do.
 - **Input buffers.** Two exports of the wasm build move bytes into the module. `tile57_wasm_alloc(len)` gives an offset in linear memory. The host writes the input bytes there, and gives the offset to a call `tile57_*`. `tile57_wasm_free(ptr)` frees it. The outputs of the engine use `tile57_free`, as on other hosts.
 
 ## Differences from a native host
