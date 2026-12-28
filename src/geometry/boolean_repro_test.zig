@@ -224,3 +224,101 @@ test "compose clip repro: Pamlico DEPARE blob (retry-resistant)" {
     const a = arena.allocator();
     _ = try boolean.compute(a, &OB_SUBJECT, &OB_FACE, .intersect);
 }
+
+/// Compares the result with both operands at `count` places, but not at places so near
+/// to a border that the rounding of a crossing can change them.
+fn expectSamePlaces(subject: boolean.Polygon, clip: boolean.Polygon, op: boolean.Op, random: std.Random, count: usize) !void {
+    const t = std.testing;
+    const res = try boolean.compute(t.allocator, subject, clip, op);
+    defer boolean.freePolygon(t.allocator, res);
+    var low = subject[0][0];
+    var high = low;
+    for (subject[0]) |p| {
+        low = .{ .x = @min(low.x, p.x), .y = @min(low.y, p.y) };
+        high = .{ .x = @max(high.x, p.x), .y = @max(high.y, p.y) };
+    }
+    for (0..count) |_| {
+        const x = random.intRangeAtMost(i64, low.x, high.x);
+        const y = random.intRangeAtMost(i64, low.y, high.y);
+        if (nearBorder(subject[0], x, y) or nearBorder(clip[0], x, y)) continue;
+        const a = boolean.pointInEvenOdd(subject, x, y);
+        const b = boolean.pointInEvenOdd(clip, x, y);
+        const want = switch (op) {
+            .intersect => a and b,
+            .unite => a or b,
+            .diff => a and !b,
+            .sym_diff => a != b,
+        };
+        try t.expectEqual(want, boolean.pointInEvenOdd(res, x, y));
+    }
+}
+
+fn nearBorder(ring: []const Pt, x: i64, y: i64) bool {
+    var from = ring[ring.len - 1];
+    for (ring) |to| {
+        defer from = to;
+        if (x < @min(from.x, to.x) - 8 or x > @max(from.x, to.x) + 8) continue;
+        if (y < @min(from.y, to.y) - 8 or y > @max(from.y, to.y) + 8) continue;
+        const length = std.math.hypot(@as(f64, @floatFromInt(to.x - from.x)), @as(f64, @floatFromInt(to.y - from.y)));
+        const area: f64 = @floatFromInt(@abs(boolean.signedArea(from, to, .{ .x = x, .y = y })));
+        if (area <= 8 * length) return true;
+    }
+    return false;
+}
+
+test "an area of a chart and a ground a few units beside its border" {
+    // From an area of US3WA1EF at 48.6 north, 123.2 west.
+    const area = [_]Pt{ .{ .x = -1232046230, .y = 486000000 }, .{ .x = -1232000000, .y = 486405560 }, .{ .x = -1232402780, .y = 486833330 }, .{ .x = -1232402780, .y = 486912220 }, .{ .x = -1231866670, .y = 487000000 }, .{ .x = -1230000000, .y = 486003330 } };
+    const ground = [_]Pt{ .{ .x = -1231866667, .y = 487000000 }, .{ .x = -1232402778, .y = 486912222 }, .{ .x = -1232251146, .y = 486672290 }, .{ .x = -1232151430, .y = 486566385 }, .{ .x = -1232044671, .y = 486013671 }, .{ .x = -1232046229, .y = 486000000 } };
+    var rng = std.Random.DefaultPrng.init(1);
+    for (std.enums.values(boolean.Op)) |op| {
+        try expectSamePlaces(&.{&area}, &.{&ground}, op, rng.random(), 2000);
+    }
+}
+
+test "borders that run beside each other for a long way" {
+    // With seed 4349 a rounded crossing goes down an upright border one unit at a time.
+    for (0..301) |i| {
+        var rng = std.Random.DefaultPrng.init(if (i == 300) 4349 else i);
+        const random = rng.random();
+        const n = random.intRangeAtMost(usize, 3, 40);
+        const sizes = [_]f64{ 60, 1000, 100000, 20000000 };
+        const size = sizes[random.uintLessThan(usize, sizes.len)];
+        const off = random.intRangeAtMost(i64, 0, 4);
+        var area: [40]Pt = undefined;
+        for (area[0..n], 0..) |*p, k| {
+            const turn = @as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(n)) * 2 * std.math.pi;
+            const far = size * (0.4 + 0.6 * random.float(f64));
+            p.* = .{ .x = @trunc(far * @cos(turn)), .y = @trunc(far * @sin(turn)) };
+        }
+        // The same border, with corners left out, others added, and all moved a little.
+        var ground: [120]Pt = undefined;
+        var m: usize = 0;
+        for (area[0..n], 0..) |p, k| {
+            const q = area[(k + 1) % n];
+            for (0..3) |third| {
+                const take = if (third == 0) random.uintLessThan(u8, 10) > 0 else random.boolean();
+                if (!take) continue;
+                const part: i64 = @intCast(third);
+                ground[m] = .{
+                    .x = p.x + @divTrunc((q.x - p.x) * part, 3) + random.intRangeAtMost(i64, -off, off),
+                    .y = p.y + @divTrunc((q.y - p.y) * part, 3) + random.intRangeAtMost(i64, -off, off),
+                };
+                m += 1;
+            }
+        }
+        if (m < 3) continue;
+        for (std.enums.values(boolean.Op)) |op| {
+            try expectSamePlaces(&.{area[0..n]}, &.{ground[0..m]}, op, random, 60);
+        }
+    }
+}
+
+test "a crossing that is rounded back to the start of an edge" {
+    const area = [_]Pt{ .{ .x = 26, .y = 0 }, .{ .x = -13, .y = 22 }, .{ .x = -16, .y = -29 } };
+    const ground = [_]Pt{ .{ .x = 27, .y = -1 }, .{ .x = 13, .y = 7 }, .{ .x = 0, .y = 15 }, .{ .x = -14, .y = 23 }, .{ .x = -15, .y = -11 }, .{ .x = -16, .y = -30 } };
+    var rng = std.Random.DefaultPrng.init(1);
+    for (std.enums.values(boolean.Op)) |op| {
+        try expectSamePlaces(&.{&area}, &.{&ground}, op, rng.random(), 500);
+    }
+}
