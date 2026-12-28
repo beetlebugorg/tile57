@@ -40,6 +40,13 @@ namespace eval paths {
     variable casecount .body.detail.pages.charts.view.bar.step.count
     variable casemark .body.detail.pages.charts.view.bar.mark
 
+    # The Where page.
+    variable where .body.detail.pages.places.view
+    variable wherecount .body.detail.pages.places.view.head.count
+    variable wheremap .body.detail.pages.places.view.well.c
+    variable wherelist .body.detail.pages.places.view.list.tree
+    variable wherenone .body.detail.pages.places.view.none
+
     # The message bar, and the sheets.
     variable notice .notice
     variable helpsheet .help

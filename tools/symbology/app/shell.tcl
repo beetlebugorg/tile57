@@ -258,7 +258,7 @@ proc symbology::shell::Body {} {
     ttk::notebook .body.detail.pages -takefocus 1
     ztk::class .body.detail.pages add pages
     ztk::accessible .body.detail.pages -name "The pages of the detail"
-    foreach {page label} {drawing Drawing grounds Grounds charts {Real charts} data Data} {
+    foreach {page label} {drawing Drawing grounds Grounds charts {Real charts} places Where data Data} {
         frame .body.detail.pages.$page -borderwidth 0
         Empty .body.detail.pages.$page.empty
         .body.detail.pages add .body.detail.pages.$page -text $label
@@ -413,6 +413,7 @@ proc symbology::shell::TabChanged {key tab} {
         Note .body.detail.pages.drawing.empty "The drawing of the $noun shows here."
         Note .body.detail.pages.grounds.empty "The $noun shows here over each ground."
         Note .body.detail.pages.charts.empty "The $noun shows here on real NOAA charts."
+        Note .body.detail.pages.places.empty "The places of the $noun on all the NOAA charts show here."
         Note .body.detail.pages.data.empty "The data of the $noun shows here."
     } else {
         if {$tab eq "lab"} {
@@ -531,6 +532,11 @@ proc symbology::shell::PagePicked {} {
 }
 
 proc symbology::shell::PageChanged {key page} {
+    # A link can name a page that this build does not have.
+    if {".body.detail.pages.$page" ni [.body.detail.pages tabs]} {
+        symbology::state::set page drawing
+        return
+    }
     if {[winfo name [.body.detail.pages select]] ne $page} {
         .body.detail.pages select .body.detail.pages.$page
     }

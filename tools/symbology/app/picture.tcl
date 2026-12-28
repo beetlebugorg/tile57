@@ -3,6 +3,7 @@
 #   symbology::picture::target                     ;# {KIND ID}: the item of the state
 #   symbology::picture::ground KIND ID             ;# {token T text X usual 0|1}
 #   symbology::picture::usual KIND ID              ;# the default of ground.json
+#   symbology::picture::token KIND ID              ;# its token only, from a dict
 #   symbology::picture::pick CHOICE                ;# usual or a token; saved
 #   symbology::picture::draw PHOTO KIND ID PARAMS PALETTE TOKEN
 #   symbology::picture::over TOKEN                 ;# "over deep water", for a sentence
@@ -79,6 +80,20 @@ proc symbology::picture::usual {kind id} {
     set d [symbology::ground default $kind $id [Table]]
     if {!$found} {dict set d text "Usual: deep water (no ground table in this build)"}
     return $d
+}
+
+# The token alone. The grid asks for each of its items, so it is one look in a
+# dict and no walk through the table.
+proc symbology::picture::token {kind id} {
+    variable tokens
+    if {![info exists tokens]} {
+        set tokens {}
+        foreach e [Table] {
+            dict set tokens [dict get $e kind],[dict get $e id] [dict get $e ground]
+        }
+    }
+    if {[dict exists $tokens $kind,$id]} {return [dict get $tokens $kind,$id]}
+    return DEPDW
 }
 
 proc symbology::picture::ground {kind id} {

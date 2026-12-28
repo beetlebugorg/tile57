@@ -7,9 +7,10 @@
 #   symbology::ground next TOKEN ?-1?        ;# the next ground, or the one before
 #
 # TABLE is the list "items" of ground.json, each item a dict with the keys
-# kind, id, ground, and source. The source is "cases" (the areas under the
-# real chart cases) or "rules" (the S-101 classes that draw the item). An
-# item with no entry has the ground DEPDW and the source "none".
+# kind, id, ground, and source. The source is "charts" (the areas under each
+# place of the item on all NOAA charts), "cases" (the areas under the real
+# chart cases), or "rules" (the S-101 classes that draw the item). An item
+# with no entry has the ground DEPDW and the source "none".
 #
 # This file is pure Tcl 8.6, with no Tk and no file I/O.
 
@@ -66,6 +67,7 @@ proc symbology::ground::default {kind id table} {
         if {[dict exists $e source]} {set s [dict get $e source]}
         set n [string tolower [name $t]]
         switch -- $s {
+            charts {set text "Usual: $n, from all NOAA charts"}
             cases {set text "Usual: $n, from a real chart"}
             rules {set text "Usual: $n, from the rules"}
             default {set text "Usual: $n"}

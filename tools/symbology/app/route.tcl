@@ -35,7 +35,7 @@ namespace eval symbology::route {
     variable query {palette ground page case preset}
     variable palettes {day dusk night}
     variable grounds {usual LANDA DEPIT DEPVS DEPMS DEPMD DEPDW}
-    variable pages {drawing grounds charts data}
+    variable pages {drawing grounds charts places data}
     # Tab -> the kind of its items in IDS, and the noun of the note.
     variable kinds {
         symbols {symbol symbol}

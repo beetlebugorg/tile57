@@ -6,6 +6,7 @@
 #   symbology::cases chart NAME           ;# {scale N} of a chart, or ""
 #   symbology::cases place LON LAT        ;# "19°41.008'N 071°51.657'W"
 #   symbology::cases scale N              ;# "1:12,000"
+#   symbology::cases number N             ;# "12,000"
 #   symbology::cases settings ID VARIANT PALETTE ?MARINER? ;# for the picture
 #   symbology::cases view W H ZOOM DENSITY ?LIMIT? ;# the size and the zoom of the picture
 #
@@ -29,7 +30,7 @@
 # This file is pure Tcl 8.6, with no Tk and no file I/O.
 
 namespace eval symbology::cases {
-    namespace export read look chart place scale settings view
+    namespace export read look chart place scale number settings view
     namespace ensemble create
 
     # "KIND:ID" -> the dict of index.json, and the reason of the manifest.
@@ -137,8 +138,12 @@ proc symbology::cases::chart {name} {
 
 proc symbology::cases::scale {n} {
     if {![string is entier -strict $n] || $n <= 0} {return ""}
+    return 1:[number $n]
+}
+
+proc symbology::cases::number {n} {
     while {[regsub {^(\d+)(\d{3})} $n {\1,\2} n]} {}
-    return 1:$n
+    return $n
 }
 
 # Degrees and minutes, as a chart gives a position.

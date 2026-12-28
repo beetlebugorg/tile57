@@ -160,7 +160,7 @@ fn note(
 }
 
 /// A point on the feature: the node of a point, the middle vertex of a line,
-/// and the bounding-box center of an area.
+/// and a point inside of an area, or on the edge of a very narrow one.
 fn position(a: std.mem.Allocator, cell: *s57.Cell, f: s57.Feature) ?[2]f64 {
     if (f.prim == 1) {
         const p = cell.pointGeometry(f) orelse return null;
@@ -174,14 +174,34 @@ fn position(a: std.mem.Allocator, cell: *s57.Cell, f: s57.Feature) ?[2]f64 {
         const p = part[part.len / 2];
         return .{ p.lon(), p.lat() };
     }
-    var lo = [2]f64{ 1e9, 1e9 };
-    var hi = [2]f64{ -1e9, -1e9 };
-    for (parts) |part| for (part) |p| {
-        lo = .{ @min(lo[0], p.lon()), @min(lo[1], p.lat()) };
-        hi = .{ @max(hi[0], p.lon()), @max(hi[1], p.lat()) };
-    };
-    if (lo[0] > hi[0]) return null;
-    return .{ (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2 };
+    return areaPlace(a, parts);
+}
+
+/// The point where the chart puts a centered symbol of the area. The middle of
+/// the box around a bent area can lie outside of it. A strip can be too narrow
+/// for the search of that point: then it is a vertex of the edge.
+fn areaPlace(a: std.mem.Allocator, rings: []const []s57.LonLat) ?[2]f64 {
+    const p = s57.areaRepresentativePoint(a, rings) orelse return null;
+    if (s57.pointInRingsEvenOdd(p.lon(), p.lat(), rings)) return .{ p.lon(), p.lat() };
+    const v = rings[0][rings[0].len / 2];
+    return .{ v.lon(), v.lat() };
+}
+
+test "a place of a bent area, and of one with a hole, is inside of it" {
+    const at = s57.LonLat.init;
+    // An L: the middle of its box is outside.
+    var bent = [_]s57.LonLat{ at(0, 0), at(10, 0), at(10, 1), at(1, 1), at(1, 10), at(0, 10), at(0, 0) };
+    var square = [_]s57.LonLat{ at(0, 0), at(10, 0), at(10, 10), at(0, 10), at(0, 0) };
+    var hole = [_]s57.LonLat{ at(2, 2), at(8, 2), at(8, 8), at(2, 8), at(2, 2) };
+    const L = []s57.LonLat;
+    for ([_][]const L{ &[_]L{&bent}, &[_]L{ &square, &hole } }) |rings| {
+        const p = areaPlace(std.testing.allocator, rings).?;
+        try std.testing.expect(s57.pointInRingsEvenOdd(p[0], p[1], rings));
+        try std.testing.expect(!s57.pointInRingsEvenOdd(5, 5, rings));
+    }
+    // A line there and back encloses nothing.
+    var flat = [_]s57.LonLat{ at(0, 0), at(10, 0), at(0, 0) };
+    try std.testing.expectEqual([2]f64{ 10, 0 }, areaPlace(std.testing.allocator, &[_]L{&flat}).?);
 }
 
 // ---- ground ----------------------------------------------------------------
@@ -352,6 +372,7 @@ fn ground(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
         const id = key[sep + 1 ..];
         var g = best(tallies.get(key).?);
         var source: []const u8 = "cases";
+        const n = tallies.get(key).?.n;
         if (g == null) {
             var t: Tally = .{};
             for (rule_names.items, rule_srcs.items) |rn, src| {
@@ -365,7 +386,9 @@ fn ground(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
             continue;
         };
         if (std.mem.eql(u8, source, "cases")) from_cases += 1 else from_rules += 1;
-        try w.print("{s}\n    {{\"kind\": \"{s}\", \"id\": \"{s}\", \"ground\": \"{s}\", \"source\": \"{s}\"}}", .{ if (first) "" else ",", kind, id, @tagName(gg), source });
+        try w.print("{s}\n    {{\"kind\": \"{s}\", \"id\": \"{s}\", \"ground\": \"{s}\", \"source\": \"{s}\"", .{ if (first) "" else ",", kind, id, @tagName(gg), source });
+        if (std.mem.eql(u8, source, "cases")) try w.print(", \"counts\": [{d}, {d}, {d}, {d}, {d}, {d}]", .{ n[0], n[1], n[2], n[3], n[4], n[5] });
+        try w.writeAll("}");
         first = false;
     }
     try w.writeAll("\n  ]\n}\n");
