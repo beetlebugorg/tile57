@@ -13,6 +13,8 @@ const cv = @import("canvas.zig");
 
 const SUBSAMPLES = 4;
 const SUB_WEIGHT: f32 = 1.0 / @as(f32, SUBSAMPLES);
+/// A shorter run of whole pixels goes the way of the other pixels.
+const min_run = 8;
 
 // One polygon edge, normalized so y0 < y1; `dir` keeps the original
 // orientation (+1 downward, -1 upward) for the winding count. Horizontal
@@ -52,6 +54,11 @@ pub const RasterCanvas = struct {
     edges: std.ArrayList(Edge) = .empty,
     active: std.ArrayList(Edge) = .empty,
     crossings: std.ArrayList(Crossing) = .empty,
+    spans: std.ArrayList(Span) = .empty,
+    runs: std.ArrayList([2]usize) = .empty,
+    sorted: std.ArrayList(Edge) = .empty,
+    ends: std.ArrayList(u32) = .empty,
+    masks: std.ArrayList(f32) = .empty,
     /// The coverage of the pixels of one row. Zero outside of a row.
     cov: []f32,
     /// The part of `cov` that the row touched. A chart is thousands of small
@@ -103,6 +110,11 @@ pub const RasterCanvas = struct {
         self.edges.deinit(self.a);
         self.active.deinit(self.a);
         self.crossings.deinit(self.a);
+        self.spans.deinit(self.a);
+        self.runs.deinit(self.a);
+        self.sorted.deinit(self.a);
+        self.ends.deinit(self.a);
+        self.masks.deinit(self.a);
     }
 
     pub fn asCanvas(self: *RasterCanvas) cv.Canvas {
@@ -145,7 +157,12 @@ pub const RasterCanvas = struct {
         const self = sp(ctx);
         if (!(width_px > 0)) return;
         if (color.a != 0 and lines.len == 1 and dash == null) {
-            if (self.record) |sink| if (sink.direct) |direct| if (try direct(sink.ptr, self, lines[0], width_px / 2, .{ .solid = color })) return;
+            if (self.record) |sink| {
+                if (sink.direct) |direct| if (try direct(sink.ptr, self, lines[0], width_px / 2, .{ .solid = color })) return;
+            } else if (self.left == 0 and self.top == 0) {
+                var bounds: [4]f32 = undefined;
+                if (try self.lineMask(try self.maskMemory(@as(usize, @min(lines[0].len, 512)) * 16), lines[0], width_px / 2, &bounds)) |m| return self.shade(m, .{ .solid = color });
+            }
         }
         self.edges.clearRetainingCapacity();
         for (lines) |line| {
@@ -409,7 +426,7 @@ pub const RasterCanvas = struct {
     /// Short solid line, radius up to two pixels. Use the original octagons
     /// and rectangles. Take their spans in pairs without writing an edge list.
     /// Returning null leaves the recorder free to use the ordinary stroke.
-    pub noinline fn lineMask(self: *RasterCanvas, a: Allocator, line: []const cv.Point, r: f32, bounds: *[4]f32) !?Mask {
+    pub noinline fn lineMask(self: *RasterCanvas, memory: anytype, line: []const cv.Point, r: f32, bounds: *[4]f32) !?Mask {
         if (line.len < 3 or line.len > 512 or r < 0.125 or !(r <= 2) or SUBSAMPLES != 4) return null;
         var left = line[0].x;
         var right = left;
@@ -423,7 +440,7 @@ pub const RasterCanvas = struct {
             bottom = @max(bottom, pt.y);
         }
         if (left - r < 4 or right + r >= @as(f32, @floatFromInt(self.w)) - 1 or top - r < 2 or bottom + r >= @as(f32, @floatFromInt(self.h)) - 1 or @max(right, bottom) > 262144) return null;
-        // Match the rectangle in Frame.horizontal, including its rounding
+        // Match the rectangle in horizontal, including its rounding
         // margin. A small repaint must select the same draws as a full one.
         const margin = 1 + 8 * std.math.floatEps(f32) * (right + r);
         bounds.* = .{ left - r - margin, top - r, right + r + margin, bottom + r };
@@ -463,13 +480,13 @@ pub const RasterCanvas = struct {
             if (!quad(.{ .x = p.x + nx, .y = p.y + ny }, .{ .x = q.x + nx, .y = q.y + ny }, .{ .x = q.x - nx, .y = q.y - ny }, .{ .x = p.x - nx, .y = p.y - ny }, start, rows)) return null;
         }
         if (!any) return null;
-        return finishBands(a, rows, x, y, w, h, self.w);
+        return finishBands(memory, rows, x, y, w, h, self.w);
     }
 
     // Keep the ordinary path when pixels to the left of x=2 are touched.
     // For x>=2 every f32 endpoint is on a 2^-22 or coarser grid. With a
     // quarter weight the sums up to 1 remain exact in any interval order.
-    pub noinline fn compact(a: Allocator, edges: []const Edge, x: u32, y: u32, w: u32, h: u32, width: u32) !?Mask {
+    noinline fn compact(memory: anytype, edges: []const Edge, x: u32, y: u32, w: u32, h: u32, width: u32) !?Mask {
         if (SUBSAMPLES != 4 or x < 2 or w == 0 or h == 0 or h > 64 or y + h > 1 << 20) return null;
         const n = std.math.mul(usize, w, h) catch return null;
         // A retained sample uses 4 bytes. Keep a useful margin below 20 bytes per edge.
@@ -497,13 +514,15 @@ pub const RasterCanvas = struct {
                 if (!rows[q - first].cross(at, e.dir)) return null;
             }
         }
-        return finishBands(a, rows, x, y, w, h, width);
+        return finishBands(memory, rows, x, y, w, h, width);
     }
 
-    fn finishBands(a: Allocator, rows: []Band, x: u32, y: u32, w: u32, h: u32, width: u32) !?Mask {
+    /// `memory` is an allocator, or a slice of numbers that is large enough.
+    fn finishBands(memory: anytype, rows: []Band, x: u32, y: u32, w: u32, h: u32, width: u32) !?Mask {
         const n: usize = @as(usize, w) * h;
         for (rows) |*row| if (row.dir != 0) return null;
-        const values = try a.alloc(f32, n);
+        const owned = @TypeOf(memory) == Allocator;
+        const values = if (owned) try memory.alloc(f32, n) else memory[0..n];
         @memset(values, 0);
         const wf: f32 = @floatFromInt(width);
         for (0..h) |j| {
@@ -513,7 +532,7 @@ pub const RasterCanvas = struct {
                 const xb = @min(span.hi, wf);
                 if (xa >= xb) continue;
                 if (xa < @as(f32, @floatFromInt(x)) or xb > @as(f32, @floatFromInt(x + w))) {
-                    a.free(values);
+                    if (owned) memory.free(values);
                     return null;
                 }
                 accumulate(dst, x, @intFromFloat(@floor(xa)), @intFromFloat(@floor(xb)), xa, xb);
@@ -545,20 +564,93 @@ pub const RasterCanvas = struct {
         if (ymax <= 0 or ymin >= hf) return;
 
         if (self.record) |sink| if (sink.fast) |fast| if (try fast(sink.ptr, self.edges.items, paint, rule, ymin, ymax)) return;
-        // Active-edge sweep: edges sorted by top; add as the scanline reaches
-        // them, drop when passed.
-        // Edges with the same top can come in any order: the crossings of a
-        // row are in the order of x.
-        std.sort.pdq(Edge, self.edges.items, {}, struct {
-            fn lt(_: void, l: Edge, r: Edge) bool {
-                return l.y0 < r.y0;
-            }
-        }.lt);
-        if (self.record) |sink| return sink.add(sink.ptr, self.edges.items, paint, rule, ymin, ymax);
-        return self.sweep(self.edges.items, paint, rule, ymin, ymax);
+        if (self.record == null and self.left == 0 and self.top == 0) {
+            const edges = self.edges.items;
+            if (try denseMask(try self.maskMemory(edges.len * 2), edges, paint, rule, ymin, ymax, horizontal(edges), self.w, self.h)) |m| return self.shade(m, paint);
+        }
+        const edges = try self.sortRows(@max(0, ymin), @min(hf, ymax));
+        if (self.record) |sink| return sink.add(sink.ptr, edges, paint, rule, ymin, ymax);
+        return self.sweep(edges, paint, rule, ymin, ymax);
     }
 
-    /// Rasterize a retained operation. Edges are sorted by their top.
+    /// The memory of the next mask, for up to `n` samples. It is good until the
+    /// next call.
+    fn maskMemory(self: *RasterCanvas, n: usize) ![]f32 {
+        self.masks.clearRetainingCapacity();
+        try self.masks.ensureTotalCapacity(self.a, n);
+        return self.masks.allocatedSlice();
+    }
+
+    /// The left and the right side of the edges, with a margin.
+    pub fn horizontal(edges: []const Edge) [2]f32 {
+        var left: f32 = std.math.floatMax(f32);
+        var right: f32 = -std.math.floatMax(f32);
+        for (edges) |e| {
+            left = @min(left, e.x0, e.x1);
+            right = @max(right, e.x0, e.x1);
+        }
+        // Include fractional coverage at a crossing rounded to a pixel
+        // boundary. A segment may span the view without an endpoint in it.
+        const margin = 1 + 8 * std.math.floatEps(f32) * @max(@abs(left), @abs(right));
+        return .{ left - margin, right + margin };
+    }
+
+    /// The mask of a dense outline, which can cost more in edges than in exact
+    /// coverage of each pixel. Null sends the outline the ordinary way.
+    pub fn denseMask(memory: anytype, edges: []const Edge, paint: Paint, rule: cv.FillRule, ymin: f32, ymax: f32, sides: [2]f32, w: u32, h: u32) !?Mask {
+        if (paint != .solid or rule != .nonzero or edges.len < 24) return null;
+        const y: u32 = @intFromFloat(@max(0, @floor(ymin)));
+        const y1: u32 = @intFromFloat(@min(@as(f32, @floatFromInt(h)), @ceil(ymax)));
+        if (y1 <= y or y1 - y > 64) return null;
+        const wf: f32 = @floatFromInt(w);
+        if (sides[0] < 2 or sides[0] >= wf) return null;
+        const x: u32 = @intFromFloat(@floor(sides[0]));
+        const x1: u32 = @intFromFloat(@min(wf, @ceil(sides[1])));
+        return compact(memory, edges, x, y, x1 - x, y1 - y, w);
+    }
+
+    /// The edges in the order of the pixel row of their top. The order in a row
+    /// is free: the crossings of a row are put in the order of x.
+    fn sortRows(self: *RasterCanvas, low: f32, high: f32) ![]const Edge {
+        const edges = self.edges.items;
+        const first: u32 = @intFromFloat(@floor(low));
+        const rows = @as(u32, @intFromFloat(@ceil(high))) - first;
+        if (edges.len <= 16 or rows > edges.len * 4) {
+            std.sort.pdq(Edge, edges, {}, struct {
+                fn lt(_: void, l: Edge, r: Edge) bool {
+                    return l.y0 < r.y0;
+                }
+            }.lt);
+            return edges;
+        }
+        // An edge below the last row is after the others.
+        try self.ends.resize(self.a, rows + 1);
+        const ends = self.ends.items;
+        @memset(ends, 0);
+        const row = struct {
+            fn of(e: Edge, from: f32, to: f32, start: u32) u32 {
+                return @as(u32, @intFromFloat(@min(to, @max(from, e.y0)))) - start;
+            }
+        }.of;
+        const to: f32 = @floatFromInt(first + rows);
+        for (edges) |e| ends[row(e, low, to, first)] += 1;
+        var sum: u32 = 0;
+        for (ends) |*end| {
+            const n = end.*;
+            end.* = sum;
+            sum += n;
+        }
+        try self.sorted.resize(self.a, edges.len);
+        for (edges) |e| {
+            const at = &ends[row(e, low, to, first)];
+            self.sorted.items[at.*] = e;
+            at.* += 1;
+        }
+        return self.sorted.items;
+    }
+
+    /// Rasterize a retained operation. Edges are in the order of the pixel row
+    /// of their top.
     /// Keep both crossings of every span even when they straddle the
     /// damage rectangle. Clip the span only after applying the fill rule.
     pub fn sweep(self: *RasterCanvas, edges: []const Edge, paint: Paint, rule: cv.FillRule, ymin: f32, ymax: f32) !void {
@@ -587,8 +679,11 @@ pub const RasterCanvas = struct {
             }
             if (self.active.items.len == 0) continue;
 
+            self.spans.clearRetainingCapacity();
+            var ends: [SUBSAMPLES]usize = undefined;
             var s: u32 = 0;
             while (s < SUBSAMPLES) : (s += 1) {
+                defer ends[s] = self.spans.items.len;
                 const sy = row_top + (@as(f32, @floatFromInt(s)) + 0.5) * SUB_WEIGHT;
                 self.crossings.clearRetainingCapacity();
                 try self.crossings.ensureTotalCapacity(self.a, self.active.items.len);
@@ -617,33 +712,100 @@ pub const RasterCanvas = struct {
                     if (!was_in and is_in) {
                         span_start = c.x;
                     } else if (was_in and !is_in) {
-                        self.addSpan(span_start, c.x, wf);
+                        if (self.clipSpan(span_start, c.x, wf)) |span| try self.spans.append(self.a, span);
                     }
                 }
             }
+            try self.findRuns(ends);
+            if (self.runs.items.len == 0) {
+                for (self.spans.items) |span| self.addSpan(span);
+            } else {
+                var start: usize = 0;
+                for (ends) |end| {
+                    for (self.spans.items[start..end], self.runs.items) |span, run| self.addSpanAround(span, run);
+                    start = end;
+                }
+            }
             if (self.cov_lo >= self.cov_hi) continue;
-            self.compositeRow(y, paint, self.cov[self.cov_lo..self.cov_hi], self.cov_lo);
+            var from = self.cov_lo;
+            for (self.runs.items) |run| if (run[0] < run[1]) {
+                self.compositeRow(y, paint, self.cov[from..run[0]], from);
+                self.fillRow(y, paint, run);
+                from = run[1];
+            };
+            self.compositeRow(y, paint, self.cov[from..self.cov_hi], from);
             @memset(self.cov[self.cov_lo..self.cov_hi], 0);
             self.cov_lo = std.math.maxInt(usize);
             self.cov_hi = 0;
         }
     }
 
-    // Accumulate one subsample span [xa, xb) into the row coverage with
-    // fractional end pixels.
-    fn addSpan(self: *RasterCanvas, xa_in: f32, xb_in: f32, wf: f32) void {
-        var xa = xa_in;
-        var xb = xb_in;
+    /// A span of one subsample row, and the pixels of its two ends.
+    const Span = struct { xa: f32, xb: f32, first: usize, last: usize };
+
+    /// The part of the span [xa, xb) that is in the window.
+    fn clipSpan(self: *const RasterCanvas, xa_in: f32, xb_in: f32, wf: f32) ?Span {
         const left: f32 = @floatFromInt(self.left);
-        if (xb <= left or xa >= wf) return;
-        xa = @max(xa, left);
-        xb = @min(xb, wf);
-        if (xb <= xa) return;
-        const first: usize = @intFromFloat(@floor(xa));
-        const last: usize = @intFromFloat(@floor(xb));
-        self.cov_lo = @min(self.cov_lo, first);
-        self.cov_hi = @max(self.cov_hi, @min(last + 1, self.cov.len));
-        accumulate(self.cov, 0, first, last, xa, xb);
+        if (xb_in <= left or xa_in >= wf) return null;
+        const xa = @max(xa_in, left);
+        const xb = @min(xb_in, wf);
+        if (xb <= xa) return null;
+        return .{ .xa = xa, .xb = xb, .first = @intFromFloat(@floor(xa)), .last = @intFromFloat(@floor(xb)) };
+    }
+
+    // Accumulate one subsample span into the row coverage with
+    // fractional end pixels.
+    fn addSpan(self: *RasterCanvas, span: Span) void {
+        self.cov_lo = @min(self.cov_lo, span.first);
+        self.cov_hi = @max(self.cov_hi, @min(span.last + 1, self.cov.len));
+        accumulate(self.cov, 0, span.first, span.last, span.xa, span.xb);
+    }
+
+    /// The runs of pixels that a shape covers in full, for a row with the same
+    /// number of spans in each subsample row: run N is where span N covers each
+    /// pixel in all of them. No other span reaches these pixels, as the spans of
+    /// a subsample row are apart. The list is empty when no run is worth it.
+    fn findRuns(self: *RasterCanvas, ends: [SUBSAMPLES]usize) !void {
+        self.runs.clearRetainingCapacity();
+        const n = ends[0];
+        for (ends, 1..) |end, k| if (end != k * n) return;
+        var found = false;
+        for (0..n) |i| {
+            var run: [2]usize = .{ 0, std.math.maxInt(usize) };
+            for (0..SUBSAMPLES) |k| {
+                const span = self.spans.items[k * n + i];
+                run = .{ @max(run[0], span.first + 1), @min(run[1], span.last) };
+            }
+            if (run[0] + min_run > run[1]) run = .{ 0, 0 } else found = true;
+            try self.runs.append(self.a, run);
+        }
+        if (!found) self.runs.clearRetainingCapacity();
+    }
+
+    /// As `addSpan`, with no coverage for the pixels of `run`.
+    fn addSpanAround(self: *RasterCanvas, span: Span, run: [2]usize) void {
+        if (run[0] == run[1]) return self.addSpan(span);
+        self.cov_lo = @min(self.cov_lo, span.first);
+        self.cov_hi = @max(self.cov_hi, @min(span.last + 1, self.cov.len));
+        self.cov[span.first] += (@as(f32, @floatFromInt(span.first + 1)) - span.xa) * SUB_WEIGHT;
+        for (self.cov[span.first + 1 .. run[0]]) |*c| c.* += SUB_WEIGHT;
+        for (self.cov[run[1]..span.last]) |*c| c.* += SUB_WEIGHT;
+        if (span.last < self.cov.len) self.cov[span.last] += (span.xb - @as(f32, @floatFromInt(span.last))) * SUB_WEIGHT;
+    }
+
+    /// Paints pixels that a shape covers in full.
+    fn fillRow(self: *RasterCanvas, y: u32, paint: Paint, run: [2]usize) void {
+        if (paint == .solid and paint.solid.a == 255) {
+            const k = paint.solid;
+            const row = self.px[@as(usize, y - self.top) * self.w * 4 ..][(run[0] - self.left) * 4 .. (run[1] - self.left) * 4];
+            const pixels: [][4]u8 = @ptrCast(row);
+            @memset(pixels, .{ k.r, k.g, k.b, 255 });
+            return;
+        }
+        const cov = self.cov[run[0]..run[1]];
+        @memset(cov, 1);
+        self.compositeRow(y, paint, cov, run[0]);
+        @memset(cov, 0);
     }
 
     fn accumulate(cov: []f32, origin: usize, first: usize, last: usize, xa: f32, xb: f32) void {
@@ -925,5 +1087,115 @@ test "the four channels over an opaque pixel round half up" {
             }
             try std.testing.expectEqual(@as(u8, 255), rc.px[3]);
         }
+    }
+}
+
+test "a row with whole runs has the pixels of the row pixel by pixel" {
+    const a = std.testing.allocator;
+    var prng = std.Random.DefaultPrng.init(57);
+    const r = prng.random();
+    var cell: [5 * 3 * 4]u8 = undefined;
+    r.bytes(&cell);
+    const pattern: cv.Pattern = .{ .rgba = &cell, .w = 5, .h = 3 };
+    for (0..200) |n| {
+        // The second canvas is in windows of 7 pixels: no run is long enough.
+        var whole = try RasterCanvas.init(a, 96, 24);
+        defer whole.deinit();
+        whole.clear(.{ .r = 9, .g = 80, .b = 200, .a = 255 });
+        var points: [3][9]cv.Point = undefined;
+        var rings: [3][]const cv.Point = undefined;
+        for (&points, &rings) |*ring, *of| {
+            for (ring) |*p| p.* = .{ .x = r.float(f32) * 130 - 15, .y = r.float(f32) * 40 - 8 };
+            // Some corners are on whole pixels.
+            if (n % 3 == 0) for (ring) |*p| {
+                p.* = .{ .x = @round(p.x), .y = @round(p.y) };
+            };
+            of.* = ring[0 .. 3 + r.uintLessThan(usize, 7)];
+        }
+        const color: cv.Color = .{ .r = r.int(u8), .g = r.int(u8), .b = r.int(u8), .a = if (n % 2 == 0) 255 else r.int(u8) };
+        const rule: cv.FillRule = if (r.boolean()) .nonzero else .even_odd;
+        const used = rings[0 .. 1 + n % 3];
+        const patterned = n % 5 == 0;
+        if (patterned) try whole.asCanvas().fillPattern(used, &pattern) else try whole.asCanvas().fillPath(used, color, rule);
+        var x: u32 = 0;
+        while (x < 96) : (x += 7) {
+            const w: u32 = @min(7, 96 - x);
+            var part = try RasterCanvas.initWindow(a, x, 0, w, 24);
+            defer part.deinit();
+            part.clear(.{ .r = 9, .g = 80, .b = 200, .a = 255 });
+            if (patterned) try part.asCanvas().fillPattern(used, &pattern) else try part.asCanvas().fillPath(used, color, rule);
+            for (0..24) |y| try std.testing.expectEqualSlices(u8, part.px[y * w * 4 ..][0 .. w * 4], whole.px[(y * 96 + x) * 4 ..][0 .. w * 4]);
+        }
+    }
+}
+
+test "a small dense shape has the same pixels from its mask as from its rows" {
+    const a = std.testing.allocator;
+    var prng = std.Random.DefaultPrng.init(28);
+    const r = prng.random();
+    var masks: usize = 0;
+    for (0..600) |n| {
+        // The second canvas does not begin at 0, and so it makes no masks.
+        var whole = try RasterCanvas.init(a, 96, 80);
+        defer whole.deinit();
+        var part = try RasterCanvas.initWindow(a, 1, 0, 95, 80);
+        defer part.deinit();
+        for ([_]*RasterCanvas{ &whole, &part }) |rc| rc.clear(.{ .r = 9, .g = 80, .b = 200, .a = 255 });
+        var points: [80]cv.Point = undefined;
+        const line = points[0 .. 3 + r.uintLessThan(usize, 77)];
+        var at: cv.Point = .{ .x = r.float(f32) * 96, .y = r.float(f32) * 80 };
+        for (line) |*p| {
+            at = .{ .x = at.x + r.float(f32) * 3 - 1, .y = at.y + r.float(f32) * 3 - 1.5 };
+            p.* = if (n % 3 == 0) .{ .x = @round(at.x), .y = @round(at.y) } else at;
+        }
+        const color: cv.Color = .{ .r = 200, .g = 30, .b = 7, .a = if (n % 2 == 0) 255 else 120 };
+        const width = 0.3 + r.float(f32) * 5;
+        whole.masks.clearRetainingCapacity();
+        for ([_]*RasterCanvas{ &whole, &part }) |rc| {
+            // Lines alone, more than one line, dashes, and a filled outline.
+            switch (n % 4) {
+                0, 1 => try rc.asCanvas().strokePath(&.{line}, width, null, color),
+                2 => try rc.asCanvas().strokePath(&.{ line, line[0 .. line.len / 2] }, width, .{ 4, 3 }, color),
+                else => try rc.asCanvas().fillPath(&.{line}, color, .nonzero),
+            }
+        }
+        masks += @intFromBool(whole.active.capacity == 0);
+        for (0..80) |y| try std.testing.expectEqualSlices(u8, part.px[y * 95 * 4 ..][0 .. 95 * 4], whole.px[(y * 96 + 1) * 4 ..][0 .. 95 * 4]);
+    }
+    // Enough of the shapes went the way of a mask.
+    try std.testing.expect(masks > 100);
+}
+
+test "the edges of a shape are in the order of their pixel rows" {
+    const a = std.testing.allocator;
+    var prng = std.Random.DefaultPrng.init(9);
+    const r = prng.random();
+    var rc = try RasterCanvas.init(a, 20, 20);
+    defer rc.deinit();
+    for (0..400) |_| {
+        rc.edges.clearRetainingCapacity();
+        var low: f32 = 20;
+        var high: f32 = 0;
+        for (0..1 + r.uintLessThan(usize, 90)) |i| {
+            const y = r.float(f32) * 50 - 15;
+            const e: Edge = .{ .x0 = @floatFromInt(i), .y0 = y, .x1 = 3, .y1 = y + 0.1 + r.float(f32) * 9, .dir = 1 };
+            low = @min(low, e.y0);
+            high = @max(high, e.y1);
+            try rc.edges.append(a, e);
+        }
+        if (high <= 0 or low >= 20) continue;
+        var sum: f32 = 0;
+        for (rc.edges.items) |e| sum += e.x0;
+        const n = rc.edges.items.len;
+        const got = try rc.sortRows(@max(0, low), @min(20, high));
+        try std.testing.expectEqual(n, got.len);
+        var row: f32 = 0;
+        for (got) |e| {
+            const next = std.math.clamp(@floor(e.y0), 0, @ceil(@min(20, high)));
+            try std.testing.expect(next >= row);
+            row = next;
+            sum -= e.x0;
+        }
+        try std.testing.expectEqual(0, sum);
     }
 }
