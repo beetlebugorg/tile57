@@ -474,23 +474,53 @@ proc symbology::inspector::arrive {name place id} {
     Schedule
 }
 
-# Selects the first feature of the pick that draws the item.
-proc symbology::inspector::Drawn {id} {
-    variable B
+# The settings with which the list of the places was made, where they differ
+# from the defaults of the app and change the symbol of a danger.
+variable symbology::inspector::listed {show_isolated_dangers_shallow 0 safety_contour 30 safety_depth 30}
+
+# The place in the pick of the first feature that draws the item with the
+# mariner settings, or -1.
+proc symbology::inspector::Draws {id mariner} {
     variable chart
     variable picks
     set n -1
     foreach x $picks {
         incr n
         set i [dict get $x index]
-        if {$i eq "" || [catch {engine::chartportray [dict get $chart handle] $i [symbology::state::get mariner] 0} got]} continue
-        if {[regexp ":$id\\M" $got]} {
-            $B.picks.tree selection set p$n
-            $B.picks.tree see p$n
-            select $n
-            return
-        }
+        if {$i eq "" || [catch {engine::chartportray [dict get $chart handle] $i $mariner 0} got]} continue
+        if {[regexp ":$id\\M" $got]} {return $n}
     }
+    return -1
+}
+
+# Selects the first feature of the pick that draws the item. With no such
+# feature nothing is selected, and the status bar says so, with the reason
+# when it is known.
+proc symbology::inspector::Drawn {id} {
+    variable B
+    variable chart
+    variable listed
+    set mariner [symbology::state::get mariner]
+    set n [Draws $id $mariner]
+    if {$n >= 0} {
+        $B.picks.tree selection set p$n
+        $B.picks.tree see p$n
+        select $n
+        return
+    }
+    variable current -1
+    $B.picks.tree selection set {}
+    Attributes
+    Mark
+    dbg::clear
+    set text "No feature at this place draws $id."
+    if {[Draws $id [dict merge $mariner $listed]] >= 0} {
+        append text " It needs the shallow water dangers off and a safety contour of 30 m."
+    } elseif {[dict exists [Entry [dict get $chart name]] file]} {
+        append text " An update can add it, and this chart is without its updates."
+    }
+    Say $text
+    ztk::announce $text
 }
 
 # The view that fills the canvas with the chart.

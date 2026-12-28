@@ -476,7 +476,7 @@ test draw-4.2 {the picture has the default ground, for each kind} -constraints g
         lappend out $token [expr {[format #%02x%02x%02x $r $g $b] eq [engine::hex $token day]}]
     }
     set out
-} -cleanup drawtest::reset -result {DEPMS 1 DEPMS 1 LANDA 1}
+} -cleanup drawtest::reset -result {DEPVS 1 DEPMS 1 LANDA 1}
 
 test draw-4.3 {the Grounds page has Usual and the six grounds, and a large picture} -constraints ground -body {
     drawtest::item symbols ACHRES71
@@ -485,7 +485,7 @@ test draw-4.3 {the Grounds page has Usual and the six grounds, and a large pictu
         [lmap w [winfo children $paths::groundtiles] {dict get [ztk::accessible $w] -name}] \
         [dict get [symbology::groundpage::shown] ground] \
         [llength [$paths::groundwell find withtag picture]]
-} -cleanup drawtest::reset -result {{Usual: medium shallow water, from all NOAA charts} {{Land (LANDA)} {Intertidal (DEPIT)} {Very shallow water (DEPVS)} {Medium shallow water (DEPMS)} {Medium deep water (DEPMD)} {Deep water (DEPDW)}} DEPMS 1}
+} -cleanup drawtest::reset -result {{Usual: very shallow water, from all NOAA charts} {{Land (LANDA)} {Intertidal (DEPIT)} {Very shallow water (DEPVS)} {Medium shallow water (DEPMS)} {Medium deep water (DEPMD)} {Deep water (DEPDW)}} DEPVS 1}
 
 test draw-4.9 {a symbol is in the middle of its small ground tile, and a pattern fills it} -constraints ground -body {
     set out {}

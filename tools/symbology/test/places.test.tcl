@@ -228,7 +228,7 @@ test places-3.4 {the pick is the feature that draws the item, not the first one}
         lappend out [lindex [dict get $d picks] [dict get $d current] 0]
     }
     set out
-} -cleanup {symbology::state::set tab symbols} -result {CTNARE SBDARE}
+} -cleanup {symbology::state::set tab symbols} -result {CTNARE {}}
 
 test places-3.5 {a chart that does not open leaves no item for the next chart} -body {
     rename engine::chartopen engine::Chartopen0
@@ -246,6 +246,22 @@ test places-3.5 {a chart that does not open leaves no item for the next chart} -
     update
     lappend out [dict get [symbology::inspector::shown] picks]
 } -cleanup {symbology::state::set tab symbols} -result {{} {}}
+
+test places-3.6 {no feature at the place draws the item: none is selected, and the app says so} -body {
+    symbology::inspector::arrive US5MD1MC {-76.45350 38.97220 15.5} BOYCAN11
+    update
+    update
+    set d [symbology::inspector::shown]
+    list [expr {[llength [dict get $d picks]] > 0}] [dict get $d current] \
+        [$symbology::inspector::B.picks.tree selection] [symbology::state::get status]
+} -cleanup {symbology::state::set tab symbols} -result {1 -1 {} {No feature at this place draws BOYCAN11.}}
+
+test places-3.7 {the item needs other danger settings: the app names them} -body {
+    symbology::inspector::arrive US5MD1MC {-76.49220 38.98600 15.5} OBSTRN01
+    update
+    update
+    list [dict get [symbology::inspector::shown] current] [symbology::state::get status]
+} -cleanup {symbology::state::set tab symbols} -result {-1 {No feature at this place draws OBSTRN01. It needs the shallow water dangers off and a safety contour of 30 m.}}
 
 # ---- the look -------------------------------------------------------------------------
 
