@@ -1787,7 +1787,8 @@ fn viewSymbolStore(a: std.mem.Allocator, palette: render.resolve.PaletteId) !*sp
 /// One SDF glyph atlas from a face, at the em_px/pad tile57_bake_glyph_sdf(_face)
 /// bakes — so the internal metrics match the texture the host uploads.
 fn buildGlyphAtlas(a: std.mem.Allocator, font: []const u8, cps: []const u21) !render.gpu.GlyphAtlas {
-    const gatlas = try sprite.glyph.build(a, font, cps, 32.0, 6);
+    // The host has the sheet; the scene needs the places in it.
+    const gatlas = try sprite.glyph.layout(a, font, cps, 32.0, 6);
     var glyphs = render.gpu.GlyphAtlas{ .em_px = gatlas.em_px };
     var git = gatlas.glyphs.iterator();
     while (git.next()) |e| {

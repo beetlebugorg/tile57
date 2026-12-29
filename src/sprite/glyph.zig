@@ -8,6 +8,7 @@ const Allocator = std.mem.Allocator;
 
 // C glue (src/sprite/svgraster.c): stb_truetype SDF + the shared PNG encoder.
 extern fn tg_glyph_sdf(font: [*]const u8, font_len: c_int, cp: c_int, em_px: f32, pad: c_int, onedge: c_int, dist_scale: f32, w: *c_int, h: *c_int, xoff: *c_int, yoff: *c_int, advance: *f32) callconv(.c) ?[*]u8;
+extern fn tg_glyph_box(font: [*]const u8, font_len: c_int, cp: c_int, em_px: f32, pad: c_int, w: *c_int, h: *c_int, xoff: *c_int, yoff: *c_int, advance: *f32) callconv(.c) c_int;
 extern fn tg_glyph_free(p: ?[*]u8) callconv(.c) void;
 extern fn tg_svg_no_memory() callconv(.c) c_uint;
 extern fn tg_glyph_present(font: [*]const u8, font_len: c_int, cp: c_int) callconv(.c) c_int;
@@ -36,7 +37,7 @@ pub const GlyphInfo = struct {
 };
 
 pub const Atlas = struct {
-    rgba: []u8, // width*height*4, SDF replicated into RGBA
+    rgba: []u8, // width*height*4, SDF replicated into RGBA; empty from `layout`
     width: u32,
     height: u32,
     em_px: f32, // px one em was rasterized at
@@ -72,11 +73,21 @@ pub fn defaultCodepoints(a: Allocator) ![]u21 {
     return list.toOwnedSlice(a);
 }
 
-const Cell = struct { cp: u21, w: u32, h: u32, sdf: ?[*]u8, gi: GlyphInfo };
+const Cell = struct { cp: u21, w: u32, h: u32, ink: bool, sdf: ?[*]u8 = null, gi: GlyphInfo };
 
 /// Build an SDF atlas for `cps`. `em_px` sets the field resolution (px per em),
 /// `pad` the spread in px.
 pub fn build(a: Allocator, font: []const u8, cps: []const u21, em_px: f32, pad: u32) !Atlas {
+    return pack(a, font, cps, em_px, pad, true);
+}
+
+/// The atlas of `build` with no pixels: each glyph has the same place and the same
+/// measures. The fields are most of the work, and a scene needs only the places.
+pub fn layout(a: Allocator, font: []const u8, cps: []const u21, em_px: f32, pad: u32) !Atlas {
+    return pack(a, font, cps, em_px, pad, false);
+}
+
+fn pack(a: Allocator, font: []const u8, cps: []const u21, em_px: f32, pad: u32, pixels: bool) !Atlas {
     const atlas_w: u32 = 512;
 
     var cells = std.ArrayList(Cell).empty;
@@ -97,9 +108,10 @@ pub fn build(a: Allocator, font: []const u8, cps: []const u21, em_px: f32, pad: 
         var adv: f32 = 0;
         // GPU-atlas SDF encoding: edge at 128, a symmetric ±pad-px field (127/pad).
         const before = tg_svg_no_memory();
-        const sdf = tg_glyph_sdf(font.ptr, @intCast(font.len), @intCast(cp), em_px, @intCast(pad), 128, 127.0 / @as(f32, @floatFromInt(pad)), &w, &h, &xoff, &yoff, &adv);
+        const sdf = if (!pixels) null else tg_glyph_sdf(font.ptr, @intCast(font.len), @intCast(cp), em_px, @intCast(pad), 128, 127.0 / @as(f32, @floatFromInt(pad)), &w, &h, &xoff, &yoff, &adv);
         errdefer if (sdf) |p| tg_glyph_free(p); // until `cells` has it
         if (tg_svg_no_memory() != before) return error.OutOfMemory;
+        const ink = if (pixels) sdf != null else tg_glyph_box(font.ptr, @intCast(font.len), @intCast(cp), em_px, @intCast(pad), &w, &h, &xoff, &yoff, &adv) != 0;
         const gi = GlyphInfo{
             .off_x = @as(f32, @floatFromInt(xoff)) / em_px,
             .off_y = @as(f32, @floatFromInt(yoff)) / em_px,
@@ -111,8 +123,8 @@ pub fn build(a: Allocator, font: []const u8, cps: []const u21, em_px: f32, pad: 
         // UI faces carry `cidg` rather than glyf or CFF) yields neither ink nor an
         // advance, which a host would pack into its atlas and lay out as nothing —
         // a blank label that says the glyph arrived. A space advances, so it survives.
-        if (sdf == null and adv <= 0) continue;
-        try cells.append(a, .{ .cp = cp, .w = @intCast(@max(w, 0)), .h = @intCast(@max(h, 0)), .sdf = sdf, .gi = gi });
+        if (!ink and adv <= 0) continue;
+        try cells.append(a, .{ .cp = cp, .w = @intCast(@max(w, 0)), .h = @intCast(@max(h, 0)), .ink = ink, .sdf = sdf, .gi = gi });
     }
 
     // Shelf-pack: rows wrap at atlas_w; compute total height.
@@ -122,7 +134,7 @@ pub fn build(a: Allocator, font: []const u8, cps: []const u21, em_px: f32, pad: 
     var row_h: u32 = 0;
     var total_h: u32 = gp;
     for (cells.items) |c| {
-        if (c.sdf == null or c.w == 0) continue;
+        if (!c.ink or c.w == 0) continue;
         if (cx + c.w + gp > atlas_w) {
             cy += row_h + gp;
             cx = gp;
@@ -134,31 +146,35 @@ pub fn build(a: Allocator, font: []const u8, cps: []const u21, em_px: f32, pad: 
     }
     const atlas_h = total_h;
 
-    const rgba = try a.alloc(u8, atlas_w * atlas_h * 4);
+    const rgba = try a.alloc(u8, if (pixels) atlas_w * atlas_h * 4 else 0);
+    errdefer a.free(rgba);
     @memset(rgba, 0);
     var glyphs = std.AutoHashMapUnmanaged(u21, GlyphInfo){};
+    errdefer glyphs.deinit(a);
 
     cx = gp;
     cy = gp;
     row_h = 0;
     for (cells.items) |c| {
         var gi = c.gi;
-        if (c.sdf) |sdf| if (c.w != 0) {
+        if (c.ink and c.w != 0) {
             if (cx + c.w + gp > atlas_w) {
                 cy += row_h + gp;
                 cx = gp;
                 row_h = 0;
             }
-            var yy: u32 = 0;
-            while (yy < c.h) : (yy += 1) {
-                var xx: u32 = 0;
-                while (xx < c.w) : (xx += 1) {
-                    const v = sdf[yy * c.w + xx];
-                    const o = ((cy + yy) * atlas_w + (cx + xx)) * 4;
-                    rgba[o] = v;
-                    rgba[o + 1] = v;
-                    rgba[o + 2] = v;
-                    rgba[o + 3] = v;
+            if (c.sdf) |sdf| {
+                var yy: u32 = 0;
+                while (yy < c.h) : (yy += 1) {
+                    var xx: u32 = 0;
+                    while (xx < c.w) : (xx += 1) {
+                        const v = sdf[yy * c.w + xx];
+                        const o = ((cy + yy) * atlas_w + (cx + xx)) * 4;
+                        rgba[o] = v;
+                        rgba[o + 1] = v;
+                        rgba[o + 2] = v;
+                        rgba[o + 3] = v;
+                    }
                 }
             }
             const fw: f32 = @floatFromInt(atlas_w);
@@ -169,7 +185,7 @@ pub fn build(a: Allocator, font: []const u8, cps: []const u21, em_px: f32, pad: 
             gi.v1 = @as(f32, @floatFromInt(cy + c.h)) / fh;
             cx += c.w + gp;
             row_h = @max(row_h, c.h);
-        };
+        }
         try glyphs.put(a, c.cp, gi);
     }
 
@@ -220,6 +236,28 @@ pub fn covers(gpa: Allocator, font: []const u8, codepoint: u32) !bool {
     const one = [_]u21{@intCast(codepoint)};
     var atlas = try build(arena.allocator(), font, &one, 32.0, 6);
     return atlas.glyphs.count() > 0;
+}
+
+test "the layout with no pixels has the places and the measures of the atlas" {
+    const a = std.testing.allocator;
+    const fonts = @import("render").font;
+    const cps = try defaultCodepoints(a);
+    defer a.free(cps);
+    for ([_][]const u8{ fonts.notosans, fonts.notosans_bold, fonts.notosans_italic }) |font| {
+        for ([_]f32{ 32, 20.5 }) |em| {
+            var full = try build(a, font, cps, em, 6);
+            defer full.deinit(a);
+            var bare = try layout(a, font, cps, em, 6);
+            defer bare.deinit(a);
+            try std.testing.expectEqual(0, bare.rgba.len);
+            try std.testing.expectEqual(full.width, bare.width);
+            try std.testing.expectEqual(full.height, bare.height);
+            try std.testing.expectEqual(full.glyphs.count(), bare.glyphs.count());
+            try std.testing.expect(full.glyphs.count() > 150);
+            var it = full.glyphs.iterator();
+            while (it.next()) |e| try std.testing.expectEqual(e.value_ptr.*, bare.info(e.key_ptr.*).?);
+        }
+    }
 }
 
 test "a character that the font lacks is not in the atlas, and takes no memory for good" {
