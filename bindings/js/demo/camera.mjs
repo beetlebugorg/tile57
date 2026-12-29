@@ -62,7 +62,8 @@ export function turnNorth(ms, onStep, onEnd, frame = requestAnimationFrame) {
   const put = (rot) => { cam.rot = mine = rot; onStep(); };
   if (ms <= 0 || Math.abs(from) < 1e-4) { put(0); onEnd(); return; }
   const step = (now) => {
-    if (cam.rot !== mine) return;
+    // Two fingers that only pan change the angle by a rounding error: that is no turn.
+    if (Math.abs(cam.rot - mine) > 1e-12) return;
     at += last === null ? 0 : Math.min(33, now - last); // a late frame makes no jump
     last = now;
     const left = Math.max(0, 1 - at / ms);

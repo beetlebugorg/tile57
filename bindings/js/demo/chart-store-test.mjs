@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 globalThis.innerWidth = 800; globalThis.innerHeight = 600;
 const { ChartStore } = await import("./chart-store.mjs");
-const { cam, panBy, turnNorth } = await import("./camera.mjs");
+const { cam, panBy, pinchAt, turnNorth } = await import("./camera.mjs");
 const { lacking, countLine, lacksLine } = await import("./report.mjs");
 
 const good = { looked: true, complete: true, cancelled: false, missingRecords: 0, unused: [] };
@@ -216,6 +216,9 @@ const look = (store, lon, zoom) => { Object.assign(cam, { lon, lat: 0.5, zoom, r
   assert.deepEqual(turn(0), { seen: [0], ends: 1 });
   // A pan goes on with the turn. A turn by hand ends it, and stays.
   assert.equal(turn(1, 420, () => panBy(3, 0)).ends, 1);
+  // Two fingers that go down side by side, with the rounding error of the angle between them
+  assert.equal(turn(Math.PI / 4, 420, (n) => { if (n === 2) pinchAt(400, 308, 0, 1.2e-16 + 1e-16); }).ends, 1);
+  assert.equal(cam.rot, 0);
   assert.equal(turn(1, 420, (n) => { if (n === 5) cam.rot = 0.7; }).ends, 0);
   assert.equal(cam.rot, 0.7);
   cam.rot = 0;
