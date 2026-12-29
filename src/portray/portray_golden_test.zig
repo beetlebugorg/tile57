@@ -237,16 +237,14 @@ test "golden Part-9 stream: TidalStreamFloodEbb ebb (CAT_TS=2) renders its arrow
     }
 }
 
-test "golden Part-9 stream: SWPARE routes to HighConfidenceDepthArea (renamed from SweptArea), renders SWPARE51 not QUESMRK1" {
+test "golden Part-9 stream: SWPARE is a HighConfidenceDepthArea, renders SWPARE51 not QUESMRK1" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
 
-    // IHO renamed the S-101 feature Swept Area -> High Confidence Depth Area and removed
-    // SweptArea.lua; our older Feature Catalogue still names it "SweptArea" (a class with no
-    // rule), so a direct lookup would require() a missing module -> QUESMRK1. resolveClass routes
-    // SWPARE (objl 134) to HighConfidenceDepthArea, whose Surface branch draws SWPARE51 plus the
-    // swept depth ("swept to N") from DRVAL1 -> depthRangeMinimumValue.
+    // SWPARE (objl 134) is a HighConfidenceDepthArea, which S-101 2.0.0 called SweptArea. A
+    // catalogue with the old name has no rule for it, and the area becomes QUESMRK1. The
+    // Surface branch of the rule draws SWPARE51 plus the swept depth ("swept to N") from DRVAL1 -> depthRangeMinimumValue.
     const attrs = [_]s57.Attr{.{ .code = s57.ATTR_DRVAL1, .value = "12.3" }};
     const feats = [_]s57.Feature{
         .{ .rcnm = 100, .rcid = 1, .prim = 3, .objl = 134, .attrs = &attrs }, // SWPARE (area)

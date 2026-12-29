@@ -2274,7 +2274,7 @@ test "Gap E: SWPARE (HighConfidenceDepthArea) drops QUASOU/SOUACC/TECSOU, keeps 
 
     const adapted = try adaptCell(a, &cell);
     try std.testing.expectEqual(@as(usize, 1), adapted.len);
-    try std.testing.expectEqualStrings("HighConfidenceDepthArea", adapted[0].code); // IHO rename of SweptArea
+    try std.testing.expectEqualStrings("HighConfidenceDepthArea", adapted[0].code);
     const root = &adapted[0].root;
     try std.testing.expectEqualStrings("7", root.simpleValue("depthRangeMinimumValue").?);
     try std.testing.expect(root.simpleValue("qualityOfVerticalMeasurement") == null);
@@ -2862,8 +2862,8 @@ test "off-list enum values drop per the FC permitted-value list" {
     defer arena.deinit();
     const a = arena.allocator();
 
-    // CableArea (CBLARE) permits categoryOfCable in {1,7,10}; "2,7" -> "7".
-    const attrs = [_]s57.Attr{.{ .code = 11, .value = "2,7" }}; // 11 = CATCBL
+    // CableArea (CBLARE) permits categoryOfCable in {1,10}; "2,1" -> "1".
+    const attrs = [_]s57.Attr{.{ .code = 11, .value = "2,1" }}; // 11 = CATCBL
     const feats = [_]s57.Feature{
         .{ .rcnm = 100, .rcid = 1, .prim = 3, .objl = 20, .attrs = &attrs }, // CBLARE surface
     };
@@ -2881,8 +2881,8 @@ test "off-list enum values drop per the FC permitted-value list" {
     const adapted = try adaptCell(a, &cell);
     try std.testing.expectEqual(@as(usize, 1), adapted.len);
     try std.testing.expectEqualStrings("CableArea", adapted[0].code);
-    // 2 is off the CableArea permitted list and drops; 7 survives.
-    try std.testing.expectEqualStrings("7", adapted[0].root.resolve("").?.simpleValue("categoryOfCable").?);
+    // 2 is off the CableArea permitted list and drops; 1 survives.
+    try std.testing.expectEqualStrings("1", adapted[0].root.resolve("").?.simpleValue("categoryOfCable").?);
 }
 
 test "resolveLightClass routes by sector limits / CATLIT" {

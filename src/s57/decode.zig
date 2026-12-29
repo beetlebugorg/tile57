@@ -322,6 +322,7 @@ const class_leftovers = [_]catalog.AttrName{
     .{ .acronym = "CTNARE", .name = "Caution area" },
     .{ .acronym = "LIGHTS", .name = "Light" },
     .{ .acronym = "RESARE", .name = "Restricted area" },
+    .{ .acronym = "UNSARE", .name = "Unsurveyed area" },
     // The table of S-101 calls each one a virtual AIS aid, and only some are.
     .{ .acronym = "NEWOBJ", .name = "New object" },
     .{ .acronym = "M_NPUB", .name = "Nautical publication note" },

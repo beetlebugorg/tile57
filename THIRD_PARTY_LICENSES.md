@@ -111,9 +111,9 @@ instead. The IHO copyright and reproduction policy is at <https://iho.int>.
 
 ## Derived data
 
-`vendor/s101/catalogue.json` and `vendor/s101/s57codes.json` are distilled from the
-IHO Feature Catalogue and the **IHO S-57 Object & Attribute Catalogue** (the object
-and attribute acronyms — `ADMARE`, `DEPARE`, …). They carry the same IHO-origin
+`vendor/s101/catalogue.json`, `vendor/s101/permitted.json`, and
+`vendor/s101/s57codes.json` are distilled from the IHO Feature Catalogue and the
+**IHO S-57 Object & Attribute Catalogue** (the object and attribute acronyms — `ADMARE`, `DEPARE`, …). They carry the same IHO-origin
 caveat as the catalogue above. (The same S-57 acronym/code table is distributed in
 machine-readable form by the **GDAL** project under MIT/X11.)
 

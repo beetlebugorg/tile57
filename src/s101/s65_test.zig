@@ -1,9 +1,11 @@
 //! The points of S-65 Annex B, the guide that turns an S-57 chart into S-101. Each
-//! test names its clause. The edition is 2.1.0.
+//! test names its clause. The edition is 2.1.0, as the feature catalogue and the
+//! drawing rules are.
 
 const std = @import("std");
 const s57 = @import("s57");
 const adapter = @import("adapter.zig");
+const catalogue = @import("catalogue.zig");
 
 const t = std.testing;
 
@@ -18,6 +20,7 @@ const PIPSOL: u16 = 94;
 const SBDARE: u16 = 121;
 const TOPMAR: u16 = 144;
 const UWTROC: u16 = 153;
+const UNSARE: u16 = 154;
 const WRECKS: u16 = 159;
 
 const CATMOR: u16 = 40;
@@ -253,4 +256,53 @@ test "S-65 6.2.2 and 11.7.4: a fixed note gives the category that S-57 does not 
     // A foul area stays foul.
     const foul = try convertOne(arena.allocator(), 86, 3, &.{ .{ .code = CATOBS, .value = "6" }, .{ .code = INFORM, .value = "Underwater turbine" } });
     try t.expectEqualStrings("6", foul.root.simpleValue("categoryOfObstruction").?);
+}
+
+test "the feature catalogue is of the edition of the drawing rules" {
+    // Each of these has a rule, and S-101 2.0.0 has no such class.
+    try t.expect(catalogue.hasFeature("DepthDiscontinuity"));
+    try t.expect(catalogue.hasFeature("CollisionRegulations"));
+    try t.expect(!catalogue.hasFeature("CollisionRegulationsLimit"));
+    const topmark = for (catalogue.bindings("MooringBuoy")) |b| {
+        if (std.mem.eql(u8, b.ref, "topmark")) break true;
+    } else false;
+    try t.expect(topmark);
+}
+
+test "an unsurveyed area stays an area" {
+    // S-101 2.1.0 gives UNSARE two classes. The second one is a line only.
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const out = try convert(arena.allocator(), &.{.{ .objl = UNSARE, .prim = 3 }});
+    try t.expectEqual(1, out.len);
+    try t.expectEqualStrings("UnsurveyedArea", out[0].code);
+}
+
+test "S-65 6.1: a rock deeper than the water around it keeps that" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const out = try convert(arena.allocator(), &.{
+        .{ .objl = UWTROC, .attrs = &.{.{ .code = s57.ATTR_EXPSOU, .value = "3" }} },
+    });
+    try t.expectEqualStrings("3", out[0].root.simpleValue("expositionOfSounding").?);
+}
+
+test "each acronym with two classes has a choice" {
+    // A new edition of the catalogue can give an acronym to a second class, and the
+    // objects of it would change their class with no other sign. When this test
+    // fails, find the class of that acronym first (S-65 Annex B), and add it here.
+    const known = [_][]const u8{ "ADMARE", "BRIDGE", "CTNARE", "C_AGGR", "LIGHTS", "M_NSYS", "UNSARE", "FISHING ZONE" };
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var seen = std.StringHashMap(void).init(arena.allocator());
+    for (catalogue.featureCodes()) |code| for (catalogue.aliases("featureTypes", code)) |alias| {
+        const acronym = try std.ascii.allocUpperString(arena.allocator(), alias.string);
+        if (!(try seen.getOrPut(acronym)).found_existing) continue;
+        for (known) |k| {
+            if (std.mem.eql(u8, k, acronym)) break;
+        } else {
+            std.debug.print("two classes for {s}, and one of them is {s}\n", .{ acronym, code });
+            return error.TwoClasses;
+        }
+    };
 }
