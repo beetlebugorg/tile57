@@ -1,13 +1,15 @@
-//! The contours of a chart that NOAA draws in whole feet.
+//! The depths of a chart that NOAA draws in whole feet.
 //!
 //! The paper chart has a contour of 12 ft, which is 3.6576 m. The cell holds it as 3.6:
 //! meters, cut off after one decimal. A mariner who sets 12 ft then gets the next deeper
-//! contour, and the label reads 11. A chart that passes the test below gets the full foot
-//! back for its contours and its depth areas, so the lines, the shades, the labels, and the
-//! dangers on a way all use the contour of the paper chart.
+//! contour, and the label reads 11. A sounding of 12 ft reads 11 too. Depths that pass a
+//! test below get the full foot back, so the lines, the shades, the labels, the soundings,
+//! and the dangers on a way all have the depth of the paper chart.
 //!
 //! The producer alone does not say it: many cells of NOAA hold true meters. About one of
-//! three such values is a whole foot by chance, so each contour of the chart must be one.
+//! three such values is a whole foot by chance, so all depths of a group must be one. The
+//! contours of a chart are a group, and the soundings of each survey are one: a chart can
+//! have a new survey in meters beside an old one in feet.
 
 const std = @import("std");
 const s57 = @import("s57.zig");
@@ -15,8 +17,15 @@ const s57 = @import("s57.zig");
 const NOAA = 550;
 const DEPARE = 42;
 const DEPCNT = 43;
-/// With fewer contours, chance can make a chart in meters look like one in feet.
-const LEAST = 3;
+const SOUNDG = 129;
+const ATTR_SORDAT = 147;
+const ATTR_SORIND = 148;
+/// With fewer different depths, chance can make a chart in meters look like one in feet.
+const LEAST_CONTOURS = 3;
+/// There are thousands of surveys, so chance has more tries.
+const LEAST_SOUNDINGS = 8;
+/// Up to here a chart in feet can have half feet, which no test of whole feet passes.
+const HALF_FEET = 2;
 const FOOT = 0.3048;
 
 const contour_attrs = [_]u16{ s57.ATTR_DRVAL1, s57.ATTR_DRVAL2, s57.ATTR_VALDCO };
@@ -32,35 +41,37 @@ pub fn whole(metres: f64) ?f64 {
     return @round(foot * 10_000) / 10_000;
 }
 
-/// The contours of one chart, as they come.
-const Contours = struct {
-    seen: [LEAST]f64 = undefined,
-    n: usize = 0,
-    /// One contour is no whole foot.
-    other: bool = false,
-    /// One contour is no whole meter.
-    parted: bool = false,
+/// The depths of one group, as they come.
+fn Depths(comptime least: usize) type {
+    return struct {
+        const Self = @This();
+        seen: [least]f64 = undefined,
+        n: usize = 0,
+        /// One depth is no whole foot.
+        other: bool = false,
+        /// One depth is no whole meter.
+        parted: bool = false,
 
-    fn add(self: *Contours, metres: f64) void {
-        if (metres <= 0) return;
-        if (whole(metres) == null) self.other = true;
-        if (metres != @round(metres)) self.parted = true;
-        if (self.n < LEAST and std.mem.findScalar(f64, self.seen[0..self.n], metres) == null) {
-            self.seen[self.n] = metres;
-            self.n += 1;
+        fn add(self: *Self, metres: f64) void {
+            if (metres <= 0) return;
+            if (whole(metres) == null) self.other = true;
+            if (metres != @round(metres)) self.parted = true;
+            if (self.n < least and std.mem.findScalar(f64, self.seen[0..self.n], metres) == null) {
+                self.seen[self.n] = metres;
+                self.n += 1;
+            }
         }
-    }
 
-    /// Each one is a whole foot, and there are enough. With only whole meters the chart is
-    /// one in meters: 3, 6, and 10 m are 10, 20, and 33 ft by chance.
-    fn inFeet(self: Contours) bool {
-        return !self.other and self.parted and self.n == LEAST;
-    }
-};
+        /// Each one is a whole foot, and there are enough. With only whole meters the chart is
+        /// one in meters: 3, 6, and 10 m are 10, 20, and 33 ft by chance.
+        fn inFeet(self: Self) bool {
+            return !self.other and self.parted and self.n == least;
+        }
+    };
+}
 
-fn inFeet(cell: *const s57.Cell) bool {
-    if (cell.dsid.agen != NOAA) return false;
-    var contours: Contours = .{};
+fn contoursInFeet(cell: *const s57.Cell) bool {
+    var contours: Depths(LEAST_CONTOURS) = .{};
     for (cell.features) |f| {
         if (f.objl != DEPARE and f.objl != DEPCNT) continue;
         for (contour_attrs) |code| contours.add(f.attrFloat(code) orelse continue);
@@ -68,10 +79,58 @@ fn inFeet(cell: *const s57.Cell) bool {
     return contours.inFeet();
 }
 
-/// Gives the contours and the depth areas of a chart in feet their full foot. What the cell
-/// states stays in `Feature.stated`. Call it after the updates.
+/// Gives the depths of a chart of NOAA their full foot, where they were made in feet. Call
+/// it after the updates.
 pub fn restore(cell: *s57.Cell) !void {
-    if (!inFeet(cell)) return;
+    if (cell.dsid.agen != NOAA) return;
+    try restoreContours(cell);
+    try restoreSoundings(cell);
+}
+
+/// The source and its date name the survey. A sounding with neither has no survey.
+fn surveyOf(buf: *std.ArrayList(u8), a: std.mem.Allocator, f: s57.Feature) !?[]const u8 {
+    if (f.objl != SOUNDG) return null;
+    const date = f.attr(ATTR_SORDAT) orelse "";
+    const source = f.attr(ATTR_SORIND) orelse "";
+    if (date.len + source.len == 0) return null;
+    buf.clearRetainingCapacity();
+    try buf.print(a, "{s}\x1f{s}", .{ date, source });
+    return buf.items;
+}
+
+/// Gives each sounding of a survey in feet its full foot. The other surveys stay.
+fn restoreSoundings(cell: *s57.Cell) !void {
+    var scratch = std.heap.ArenaAllocator.init(cell.nodes.allocator);
+    defer scratch.deinit();
+    const a = scratch.allocator();
+    var surveys: std.StringHashMapUnmanaged(Depths(LEAST_SOUNDINGS)) = .empty;
+    var name: std.ArrayList(u8) = .empty;
+    for (cell.features) |f| {
+        const key = try surveyOf(&name, a, f) orelse continue;
+        const got = try surveys.getOrPut(a, key);
+        if (!got.found_existing) {
+            got.key_ptr.* = try a.dupe(u8, key);
+            got.value_ptr.* = .{};
+        }
+        for (f.refs) |ref| for (cell.soundingsAt(ref.name)) |s| {
+            // A height that dries is negative, and is cut off toward zero too.
+            if (@abs(s.depth) > HALF_FEET) got.value_ptr.add(@abs(s.depth));
+        };
+    }
+    for (cell.features) |f| {
+        const key = try surveyOf(&name, a, f) orelse continue;
+        if (!surveys.get(key).?.inFeet()) continue;
+        for (f.refs) |ref| for (cell.soundingsAt(ref.name)) |*s| {
+            const foot = whole(@abs(s.depth)) orelse continue;
+            s.depth = std.math.copysign(foot, s.depth);
+        };
+    }
+}
+
+/// Gives the contours and the depth areas of a chart in feet their full foot. What the cell
+/// states stays in `Feature.stated`.
+fn restoreContours(cell: *s57.Cell) !void {
+    if (!contoursInFeet(cell)) return;
     const a = cell.arena.allocator();
     const features = try a.dupe(s57.Feature, cell.features);
     for (features) |*f| {
@@ -120,7 +179,7 @@ test "a chart is in feet when each contour is a whole foot and one is no whole m
         .{ .contours = &.{ 1.8, 3.6, 3.6, 0 }, .feet = false },
         .{ .contours = &.{}, .feet = false },
     }) |c| {
-        var contours: Contours = .{};
+        var contours: Depths(LEAST_CONTOURS) = .{};
         for (c.contours) |v| contours.add(v);
         errdefer std.debug.print("contours {any}\n", .{c.contours});
         try std.testing.expectEqual(c.feet, contours.inFeet());

@@ -1112,13 +1112,14 @@ pub const Cell = struct {
     /// referenced VI vector records (SG3D). Used for SOUNDG portrayal.
     pub fn soundingsFor(self: Cell, a: Allocator, f: Feature) ![]Sounding {
         var out = std.ArrayList(Sounding).empty;
-        for (f.refs) |ref| {
-            const key = (@as(u64, ref.name.rcnm) << 32) | ref.name.rcid;
-            if (self.sounding_vecs.get(key)) |idx| {
-                try out.appendSlice(a, self.vectors[idx].soundings);
-            }
-        }
+        for (f.refs) |ref| try out.appendSlice(a, self.soundingsAt(ref.name));
         return out.items;
+    }
+
+    /// The soundings of one vector record, or none.
+    pub fn soundingsAt(self: *const Cell, name: Name) []Sounding {
+        const idx = self.sounding_vecs.get((@as(u64, name.rcnm) << 32) | name.rcid) orelse return &.{};
+        return self.vectors[idx].soundings;
     }
 
     fn nodeCoord(self: Cell, rcid: u32) ?LonLat {

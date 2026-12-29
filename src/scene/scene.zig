@@ -1588,7 +1588,8 @@ pub const ARCHIVE_NAME = "chartplotter";
 ///   the finer chart also named the note of the chart below.
 /// - 13: the contours of a chart that NOAA draws in whole feet. Before it, a safety
 ///   contour of 12 ft took the contour of 18 ft, and the one of 18 ft read 17.
-pub const BAKE_REVISION: u32 = 13;
+/// - 14: the soundings of a NOAA survey in whole feet. Before it, 18 ft read 17.
+pub const BAKE_REVISION: u32 = 14;
 
 /// What the text of the metadata says of the bake: null for an archive of
 /// another program, and 0 for a bake from before the first number. The two

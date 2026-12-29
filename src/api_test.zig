@@ -796,6 +796,82 @@ test "the contour of 360 ft has its number" {
     try testing.expectEqualStrings("SAFCON81,SAFCON00,SAFCON99", metres);
 }
 
+test "each survey of a NOAA chart in whole feet has the soundings of the paper chart" {
+    const a = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(a);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const Survey = struct { date: []const u8 = "", source: []const u8 = "", depths: []const f64, want: []const f64 };
+    const surveys = [_]Survey{
+        // 7, 8, 10 to 14, and 30 ft. A half foot of 1.5 stays, and a rock that dries 2 ft has them.
+        .{
+            .date = "2004",
+            .source = "US,US,graph,Chart A",
+            .depths = &.{ 2.1, 2.4, 3, 3.3, 3.6, 3.9, 4.2, 9.1, 0.4, -0.6 },
+            .want = &.{ 2.1336, 2.4384, 3.048, 3.3528, 3.6576, 3.9624, 4.2672, 9.144, 0.4, -0.6096 },
+        },
+        // The same source of another date, in meters: 5 m is no whole foot.
+        .{ .date = "2019", .source = "US,US,graph,Chart A", .depths = &.{ 5, 5.4, 5.7, 6, 6.4, 6.7, 7, 7.3, 7.6 }, .want = &.{ 5, 5.4, 5.7, 6, 6.4, 6.7, 7, 7.3, 7.6 } },
+        // Seven different depths are too few, also when one comes two times.
+        .{ .date = "2004", .source = "US,US,graph,H-1", .depths = &.{ 18.2, 18.5, 18.8, 19.2, 19.5, 19.8, 20.1, 20.1 }, .want = &.{ 18.2, 18.5, 18.8, 19.2, 19.5, 19.8, 20.1, 20.1 } },
+        // No source and no date: these can be of many surveys.
+        .{ .depths = &.{ 10, 10.3, 10.6, 10.9, 11.2, 11.5, 11.8, 12.1 }, .want = &.{ 10, 10.3, 10.6, 10.9, 11.2, 11.5, 11.8, 12.1 } },
+    };
+    for ([_]u16{ 550, 540 }) |agen| {
+        var b = try tile57.enc.Builder.init(a, .{ .dsnm = "FEET01.000", .agen = agen, .params = .{ .cscl = 12000 } });
+        defer b.deinit();
+        const all = [_]tile57.enc.Point{ .{ .lon = 10, .lat = 50 }, .{ .lon = 10.02, .lat = 50 }, .{ .lon = 10.02, .lat = 50.02 }, .{ .lon = 10, .lat = 50.02 }, .{ .lon = 10, .lat = 50 } };
+        _ = try b.area(try b.objectCode("M_COVR"), &.{&all}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+        var want: std.ArrayList(f64) = .empty;
+        for (surveys, 0..) |s, row| {
+            const attrs = [_]tile57.formats.s57.Attr{ .{ .code = try b.attributeCode("SORDAT"), .value = s.date }, .{ .code = try b.attributeCode("SORIND"), .value = s.source } };
+            // Two objects hold one survey.
+            for ([_][]const f64{ s.depths[0..4], s.depths[4..] }, 0..) |part, half| {
+                const at = try arena.alloc([3]f64, part.len);
+                for (part, at, 0..) |d, *q, i| q.* = .{ 10.001 + 0.001 * @as(f64, @floatFromInt(i + 6 * half)), 50.005 + 0.002 * @as(f64, @floatFromInt(row)), d };
+                _ = try b.soundings(at, if (s.source.len > 0) &attrs else &.{});
+            }
+            try want.appendSlice(arena, if (agen == 550) s.want else s.depths);
+        }
+        const bytes = try b.write(arena, null);
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const path = try std.fs.path.join(arena, &.{ try tmpPath(arena, &tmp), "FEET01.000" });
+        try std.Io.Dir.cwd().writeFile(testIo(), .{ .sub_path = path, .data = bytes });
+        const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+        defer tile57.freeBytes(pm);
+        var r = try tile57.pmtiles.Reader.init(a, pm);
+        defer r.deinit();
+
+        // One tile has the whole chart.
+        const z = 11;
+        const w = tile57.tile.lonLatToWorld(10.01, 50.01);
+        const n: f64 = 1 << z;
+        const raw = (try r.getTile(arena, z, @intFromFloat(w[0] * n), @intFromFloat(w[1] * n))) orelse return error.NoTile;
+        var got: std.ArrayList(f64) = .empty;
+        var thirty: []const u8 = "";
+        for (try tile57.mlt.decode(arena, raw)) |layer| {
+            if (!std.mem.eql(u8, layer.name, "soundings")) continue;
+            for (layer.features) |f| {
+                var depth: f64 = 0;
+                var label: []const u8 = "";
+                for (f.properties) |p| {
+                    if (std.mem.eql(u8, p.key, "depth")) depth = p.value.double;
+                    if (std.mem.eql(u8, p.key, "sym_s_ft")) label = p.value.string;
+                }
+                try got.append(arena, depth);
+                if (depth > 9 and depth < 9.5) thirty = label;
+            }
+        }
+        std.mem.sort(f64, got.items, {}, std.sort.asc(f64));
+        std.mem.sort(f64, want.items, {}, std.sort.asc(f64));
+        errdefer std.debug.print("producer {d}\n got {any}\nwant {any}\n", .{ agen, got.items, want.items });
+        try testing.expectEqual(want.items.len, got.items.len);
+        for (want.items, got.items) |x, y| try testing.expectApproxEqAbs(x, y, 1e-9);
+        try testing.expectEqualStrings(if (agen == 550) "SOUNDS13,SOUNDS00" else "SOUNDS12,SOUNDS09", thirty);
+    }
+}
+
 test "a chart of NOAA in feet and its neighbor in meters each keep their own contours" {
     const a = testing.allocator;
     var arena_state = std.heap.ArenaAllocator.init(a);
