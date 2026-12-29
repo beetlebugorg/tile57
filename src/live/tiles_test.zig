@@ -5,6 +5,7 @@
 const std = @import("std");
 const t = std.testing;
 const tile57 = @import("tile57");
+const zipsrc = @import("zipsrc"); // the test archive writer
 const Chart = tile57.Chart;
 const Compose = tile57.compose.ComposeSource;
 const s57 = tile57.formats.s57;
@@ -394,6 +395,201 @@ test "a chart that fails gives its reason and no empty tile" {
         x.deinit();
         return error.OpenedNoChart;
     } else |_| {}
+}
+
+fn openFromZip(set: *tile57.ZipSet, name: []const u8, out: *anyerror!*Chart) void {
+    out.* = Chart.openTilesZip(set, name);
+}
+
+test "the charts of a ZIP answer as their archives, also after the ZIP handle is closed" {
+    var l: Library = undefined;
+    try l.init();
+    defer l.deinit();
+    defer tile57.setTilesMemory(768 << 20);
+    const a = l.arena.allocator();
+    var entries: [2]zipsrc.TestFile = undefined;
+    for (Library.names, &entries) |name, *e| e.* = .{
+        .name = try std.fmt.allocPrint(a, "ENC_ROOT/{s}/{s}", .{ std.fs.path.stem(name), name }),
+        .data = try l.folder.dir.readFileAlloc(io, name, a, .unlimited),
+        .deflate = true,
+    };
+    const file = try l.path("set.zip");
+    try zipsrc.writeTestZip(a, io, file, &entries);
+    // Both charts at the same time from one handle, and no memory to keep one.
+    tile57.setTilesMemory(0);
+    const set = try tile57.ZipSet.open(io, file);
+    var opened: [2]anyerror!*Chart = @splat(error.NotRun);
+    var threads: [2]std.Thread = undefined;
+    for (&threads, &opened, entries) |*th, *o, e| th.* = try std.Thread.spawn(.{ .stack_size = 16 << 20 }, openFromZip, .{ set, e.name, o });
+    for (threads) |th| th.join();
+    try t.expectError(error.FileNotFound, Chart.openTilesZip(set, "ENC_ROOT/NONE.000"));
+    set.release();
+    const charts = [2]*Chart{ try opened[0], try opened[1] };
+    defer for (charts) |c| c.deinit();
+    const want = try compose(l.charts[1]);
+    defer want.deinit();
+    const got = try compose(charts);
+    defer got.deinit();
+    try t.expectEqualStrings(try answers(a, want), try answers(a, got));
+    try t.expect(try sameTiles(want, got) > 200);
+
+    // The ZIP goes, and another one comes to its place: no answer looks empty.
+    const at = tile57.tile.tileAt(middle[0], middle[1], 14);
+    try l.folder.dir.deleteFile(io, "set.zip");
+    try t.expectError(error.FileNotFound, got.tile(t.allocator, 14, at.x, at.y));
+    try t.expectEqual(error.FileNotFound, charts[1].tilesError().?);
+    var next = entries;
+    next[1].data = try chartData(a, Library.names[1], 12_000, 0.02, "2");
+    try zipsrc.writeTestZip(a, io, file, &next);
+    for (0..answer_count) |i| {
+        errdefer std.debug.print("answer {d}\n", .{i});
+        if (answer(a, i, charts[1], got)) return error.LooksEmpty else |_| {}
+    }
+    try l.folder.dir.writeFile(io, .{ .sub_path = "set.zip", .data = "no zip" });
+    if (got.tile(t.allocator, 14, at.x, at.y)) |_| return error.LooksEmpty else |_| {}
+    try zipsrc.writeTestZip(a, io, file, &entries);
+    for (0..answer_count) |i| try answer(a, i, charts[1], got);
+    try t.expect(charts[1].tilesError() == null);
+}
+
+test "a newer ZIP at the same path: an open chart gives an error, and a new one has the update" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    defer tile57.setTilesMemory(768 << 20);
+    tile57.setTilesMemory(0);
+    const file = try std.fs.path.join(a, &.{ ".zig-cache", "tmp", &tmp.sub_path, "set.zip" });
+    const next = [_]zipsrc.TestFile{
+        .{ .name = "A/TS5TEST1.000", .data = try tc.s57Base(a, .{}, true), .deflate = true },
+        .{ .name = "A/TS5TEST1.001", .data = try tc.s57Update(a, .{ .update = 1 }, .adds), .deflate = true },
+        .{ .name = "B/TS5TEST2.000", .data = try tc.s57Base(a, .{ .stem = "TS5TEST2" }, true), .deflate = true },
+        .{ .name = "A/TS5TEST1.002", .data = try tc.s57Update(a, .{ .update = 2 }, .adds), .deflate = true },
+    };
+    // Before, the ZIP has no update 2. Both ZIPs have the other entries at the same place.
+    try zipsrc.writeTestZip(a, io, file, next[0..3]);
+    const set = try tile57.ZipSet.open(io, file);
+    defer set.release();
+    const old = try Chart.openTilesZip(set, next[0].name);
+    defer old.deinit();
+    const other = try Chart.openTilesZip(set, next[2].name);
+    defer other.deinit();
+    const view = try compose(.{ other, old });
+    defer view.deinit();
+    try zipsrc.writeTestZip(a, io, file, &next);
+    if (answer(a, 0, old, view)) return error.OldAnswer else |_| {}
+    try t.expect(old.tilesError() != null);
+    // A chart with no change goes on, and the same handle opens the new files.
+    const alone = try compose(.{ other, other });
+    defer alone.deinit();
+    try answer(a, 0, other, alone);
+    const new = try Chart.openTilesZip(set, next[0].name);
+    defer new.deinit();
+    const r = (try new.report(a)).charts[0].source.?;
+    try t.expect(r.complete());
+    try t.expectEqual(@as(u32, 2), r.update);
+    const now = try compose(.{ other, new });
+    defer now.deinit();
+    try answer(a, 0, new, now);
+
+    // An update that is gone, with a later one: the report names it and does not count
+    // the later one.
+    try zipsrc.writeTestZip(a, io, file, &.{ next[0], next[3] });
+    const gap = try Chart.openTilesZip(set, next[0].name);
+    defer gap.deinit();
+    const g = (try gap.report(a)).charts[0].source.?;
+    try t.expect(!g.complete());
+    try t.expectEqual(@as(u32, 0), g.update);
+
+    try tmp.dir.deleteFile(io, "set.zip");
+    try t.expectError(error.FileNotFound, Chart.openTilesZip(set, next[0].name));
+}
+
+test "a chart in a ZIP that lacks an update opens and names it, and an update alone does not open" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const file = try std.fs.path.join(a, &.{ ".zig-cache", "tmp", &tmp.sub_path, "set.zip" });
+    try zipsrc.writeTestZip(a, io, file, &.{
+        .{ .name = "TS5TEST1/TS5TEST1.000", .data = try tc.s57Base(a, .{}, true), .deflate = true },
+        .{ .name = "TS5TEST1/TS5TEST1.002", .data = try tc.s57Update(a, .{ .update = 2 }, .adds), .deflate = true },
+        .{ .name = "TS5TEST2/TS5TEST2.000", .data = try tc.s57Base(a, .{ .stem = "TS5TEST2" }, true), .deflate = true },
+        .{ .name = "bad/TS5TEST3.000", .data = "no chart", .deflate = false },
+    });
+    const set = try tile57.ZipSet.open(io, file);
+    defer set.release();
+    const gap = try Chart.openTilesZip(set, "TS5TEST1/TS5TEST1.000");
+    defer gap.deinit();
+    const r = (try gap.report(a)).charts[0].source.?;
+    try t.expect(!r.complete());
+    try t.expectEqual(tile57.source.Reason.missing, r.unused[0].reason);
+    try t.expectEqual(@as(u32, 1), r.unused[0].number);
+    const whole = try Chart.openTilesZip(set, "TS5TEST2/TS5TEST2.000");
+    defer whole.deinit();
+    try t.expect((try whole.report(a)).charts[0].source.?.complete());
+    try t.expectError(error.UpdateAsBase, Chart.openTilesZip(set, "TS5TEST1/TS5TEST1.002"));
+    if (Chart.openTilesZip(set, "bad/TS5TEST3.000")) |x| {
+        x.deinit();
+        return error.OpenedNoChart;
+    } else |_| {}
+}
+
+test "the rows of a ZIP are the rows of its folder, and a damaged entry has a reason" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fs.path.join(a, &.{ ".zig-cache", "tmp", &tmp.sub_path });
+    const file = try std.fs.path.join(a, &.{ root, "set.zip" });
+    const entries = [_]zipsrc.TestFile{
+        .{ .name = "TS5TEST2.000", .data = try tc.s57Base(a, .{ .stem = "TS5TEST2", .edition = "7" }, true), .deflate = true },
+        .{ .name = "README.TXT", .data = "no chart", .deflate = false },
+        .{ .name = "TS5TEST1.002", .data = try tc.s57Update(a, .{ .update = 2 }, .adds), .deflate = true },
+        .{ .name = "TS5TEST1.000", .data = try tc.s57Base(a, .{}, true), .deflate = true },
+        .{ .name = "TS5TEST3.000", .data = "no chart, and it stands as it is", .deflate = false },
+    };
+    try zipsrc.writeTestZip(a, io, file, &entries);
+    for (entries) |e| try tmp.dir.writeFile(io, .{ .sub_path = e.name, .data = e.data });
+    const set = try tile57.ZipSet.open(io, file);
+    const inv = try tile57.inventory.ofZip(set);
+    set.release();
+    defer inv.deinit();
+    const folder = try tile57.inventory.open(io, root);
+    defer folder.deinit();
+    try t.expectEqual(@as(usize, 4), inv.rows.len);
+    try t.expectEqual(folder.rows.len, inv.rows.len);
+    for (folder.rows, inv.rows) |want, got| {
+        try t.expectEqualStrings(std.fs.path.basename(want.path), got.path);
+        var same = got;
+        same.path = want.path;
+        try t.expectEqualDeep(want, same);
+    }
+    try t.expectEqualStrings("7", inv.rows[2].edition);
+    try t.expectEqualStrings("2", inv.rows[1].update);
+    try t.expect(inv.rows[2].bounds != null);
+
+    // One wrong byte in an entry costs its own row and no other.
+    const bytes = try tmp.dir.readFileAlloc(io, "set.zip", a, .unlimited);
+    bytes[std.mem.indexOf(u8, bytes, "it stands").?] ^= 1;
+    try tmp.dir.writeFile(io, .{ .sub_path = "bad.zip", .data = bytes });
+    const at = try std.fs.path.join(a, &.{ root, "bad.zip" });
+    const bad = try tile57.ZipSet.open(io, at);
+    defer bad.release();
+    const rows = try tile57.inventory.ofZip(bad);
+    defer rows.deinit();
+    try t.expectEqualStrings("ChecksumMismatch", rows.rows[3].reason);
+    try t.expectEqualStrings("7", rows.rows[2].edition);
+
+    // The rows are those of the ZIP that is there now.
+    try zipsrc.writeTestZip(a, io, at, entries[2..4]);
+    const now = try tile57.inventory.ofZip(bad);
+    defer now.deinit();
+    try t.expectEqual(@as(usize, 2), now.rows.len);
+    try t.expectEqualStrings("2", now.rows[1].update);
 }
 
 test "a withdrawn chart from its files hides its older copy" {

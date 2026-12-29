@@ -816,6 +816,32 @@ export fn tile57_chart_open_tiles(path: ?[*:0]const u8, out: ?*?*Chart, err: ?*C
     return OK;
 }
 
+/// Open a ZIP to open its charts in place. See tile57.h.
+export fn tile57_zip_open(path: ?[*:0]const u8, out: ?*?*chart.ZipSet, err: ?*CError) callconv(.c) c_int {
+    const o = out orelse return failWith(err, .badarg, "out must not be null");
+    o.* = null;
+    const p = spanOpt(path) orelse return failWith(err, .badarg, "path must not be null");
+    if (p.len == 0) return failWith(err, .badarg, "path must not be empty");
+    o.* = chart.ZipSet.open(sharedIo(), p) catch |e| return failCtx(err, e, p);
+    return OK;
+}
+
+/// The charts that are open keep what they need. See tile57.h.
+export fn tile57_zip_close(zip: ?*chart.ZipSet) callconv(.c) void {
+    if (zip) |z| z.release();
+}
+
+/// tile57_chart_open_tiles for a chart in an open ZIP. See tile57.h.
+export fn tile57_zip_open_tiles(zip: ?*chart.ZipSet, name: ?[*:0]const u8, out: ?*?*Chart, err: ?*CError) callconv(.c) c_int {
+    const o = out orelse return failWith(err, .badarg, "out must not be null");
+    o.* = null;
+    const z = zip orelse return failWith(err, .badarg, "zip must not be null");
+    const n = spanOpt(name) orelse return failWith(err, .badarg, "name must not be null");
+    if (n.len == 0) return failWith(err, .badarg, "name must not be empty");
+    o.* = Chart.openTilesZip(z, n) catch |e| return failCtx(err, e, n);
+    return OK;
+}
+
 /// Why the last tile of the chart failed. See tile57.h.
 export fn tile57_chart_tiles_status(handle: ?*const Chart, err: ?*CError) callconv(.c) c_int {
     const c = handle orelse return failWith(err, .badarg, "chart must not be null");
@@ -3251,8 +3277,24 @@ export fn tile57_inventory_open(path: ?[*:0]const u8, out: ?*?*Inventory, err: ?
     o.* = null;
     const p = spanOpt(path) orelse return failWith(err, .badarg, "path must not be null");
     const inv = api.inventory.open(sharedIo(), p) catch |e| return failCtx(err, e, p);
+    o.* = inventoryHandle(inv) catch |e| return fail(err, e);
+    return OK;
+}
+
+/// The same rows for an open ZIP. See tile57.h.
+export fn tile57_zip_inventory(zip: ?*chart.ZipSet, out: ?*?*Inventory, err: ?*CError) callconv(.c) c_int {
+    const o = out orelse return failWith(err, .badarg, "out must not be null");
+    o.* = null;
+    const z = zip orelse return failWith(err, .badarg, "zip must not be null");
+    const inv = api.inventory.ofZip(z) catch |e| return fail(err, e);
+    o.* = inventoryHandle(inv) catch |e| return fail(err, e);
+    return OK;
+}
+
+/// The C handle of `inv`, which it takes, also when it fails.
+fn inventoryHandle(inv: *chart.Inventory) !*Inventory {
     errdefer inv.deinit();
-    const rows = gpa.alloc(CInventoryRow, inv.rows.len) catch |e| return fail(err, e);
+    const rows = try gpa.alloc(CInventoryRow, inv.rows.len);
     errdefer gpa.free(rows);
     for (inv.rows, rows) |src, *dst| {
         dst.* = .{
@@ -3276,10 +3318,9 @@ export fn tile57_inventory_open(path: ?[*:0]const u8, out: ?*?*Inventory, err: ?
             .incomplete = src.incomplete,
         };
     }
-    const handle = gpa.create(Inventory) catch |e| return fail(err, e);
+    const handle = try gpa.create(Inventory);
     handle.* = .{ .inv = inv, .rows = rows };
-    o.* = handle;
-    return OK;
+    return handle;
 }
 
 export fn tile57_inventory_close(handle: ?*Inventory) callconv(.c) void {

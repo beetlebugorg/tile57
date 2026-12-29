@@ -8,7 +8,7 @@ command tile57_inventory_open {
     description {
         PATH is one file, or a folder that the call walks to the bottom. The extension selects the files to open: `.000` to `.999`, `.pmtiles`, `.mbtiles`, `.kap`, and `.bsb`. The call then reads each selected file. A dataset states its standard in its leading record, its cell name and edition in DSID, and its scale in the dataset parameters. A selected file that is not a chart gets the kind `TILE57_FILE_OTHER` and a reason.
 
-        The call does not read a `.zip` file. The handle holds no file open. Read the rows with `tile57_inventory_rows`, and release the handle with `tile57_inventory_close`.
+        The call does not read a `.zip` file: `tile57_zip_inventory` does that. The handle holds no file open. Read the rows with `tile57_inventory_rows`, and release the handle with `tile57_inventory_close`.
     }
     argument path { summary {A file or a folder.} }
     argument out { summary {Gets the handle on `TILE57_OK`, and NULL on a failure.} }

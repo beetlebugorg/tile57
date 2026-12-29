@@ -770,6 +770,66 @@ pub const CellFiles = source.Files;
 /// after. The zip reads and the on-disk reads share it.
 pub const MAX_CELL_BYTES: u64 = source.max_file_bytes;
 
+/// An open ZIP that charts share. It lives until its owner and each chart from it let
+/// go, in any order. Only the list of the entries is in memory. When another ZIP comes to
+/// the path, a chart that opens or reads its files again gets those of the new ZIP.
+pub const ZipSet = struct {
+    io: std.Io,
+    arc: zipsrc.Archive,
+    users: std.atomic.Value(usize) = .init(1),
+
+    pub fn open(io: std.Io, path: []const u8) !*ZipSet {
+        const set = try gpa.create(ZipSet);
+        errdefer gpa.destroy(set);
+        set.* = .{ .io = io, .arc = try zipsrc.Archive.open(gpa, io, path) };
+        return set;
+    }
+
+    fn retain(set: *ZipSet) void {
+        _ = set.users.fetchAdd(1, .monotonic);
+    }
+
+    pub fn release(set: *ZipSet) void {
+        if (set.users.fetchSub(1, .acq_rel) != 1) return;
+        set.arc.deinit();
+        gpa.destroy(set);
+    }
+
+    /// The files of a chart as the ZIP at the path has them now. A newer ZIP can stand
+    /// there since `open`, with one more update, so the list of the entries is compared
+    /// after the read. With another list the read goes again, as for a folder.
+    fn files(set: *ZipSet, entry: []const u8) !source.Files {
+        const first = readIn(set.io, &set.arc, entry);
+        const other = set.arc.changed(set.io) catch |e| {
+            discard(first);
+            return e;
+        };
+        if (!other) return first;
+        discard(first);
+        var arc = try zipsrc.Archive.open(gpa, set.io, set.arc.path);
+        defer arc.deinit();
+        return readIn(set.io, &arc, entry);
+    }
+
+    fn readIn(io: std.Io, arc: *const zipsrc.Archive, entry: []const u8) !source.Files {
+        return readCellFromZip(io, arc, arc.find(entry) orelse return error.FileNotFound);
+    }
+
+    fn discard(got: anyerror!source.Files) void {
+        var f = got catch return;
+        f.deinit(gpa);
+    }
+
+    fn read(ctx: *anyopaque, entry: []const u8) anyerror!source.Files {
+        const set: *ZipSet = @ptrCast(@alignCast(ctx));
+        return set.files(entry);
+    }
+
+    fn drop(ctx: *anyopaque) void {
+        release(@ptrCast(@alignCast(ctx)));
+    }
+};
+
 /// `source.read` out of a zip: the base entry plus its updates, each
 /// inflated on its own. Nothing is written to disk and nothing larger than one
 /// cell is held.
@@ -792,13 +852,15 @@ pub fn readCellFromZip(io: std.Io, arc: *const zipsrc.Archive, idx: usize) !Cell
         }
         gpa.free(updates);
     }
+    // One bound for the chart: small entries can expand to a thousand big updates.
+    var left = MAX_CELL_BYTES - base.len;
     for (up_idx) |ui| {
         const un = try gpa.dupe(u8, std.fs.path.basename(arc.entries[ui].name));
         updates[n] = .{ .name = un, .number = source.fileNumber(un) orelse 0, .bytes = null, .fault = .unreadable };
         n += 1;
         // An entry with a wrong CRC does not read. The chart stays, and its
         // report names the file.
-        updates[n - 1].bytes = arc.readAlloc(gpa, io, ui, MAX_CELL_BYTES) catch |e| switch (e) {
+        updates[n - 1].bytes = arc.readAlloc(gpa, io, ui, left) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             error.ChecksumMismatch => blk: {
                 updates[n - 1].fault = .wrong_crc;
@@ -806,6 +868,7 @@ pub fn readCellFromZip(io: std.Io, arc: *const zipsrc.Archive, idx: usize) !Cell
             },
             else => null,
         };
+        if (updates[n - 1].bytes) |b| left -= b.len;
     }
     return .{ .name = name, .base = base, .updates = updates, .looked = source.fileNumber(name) == 0 };
 }
@@ -822,7 +885,7 @@ fn filesInZip(io: std.Io, arc: *const zipsrc.Archive, idx: usize, base: []const 
     for (files) |k| {
         const at = arc.entries[k].name;
         if (k == idx or !std.mem.eql(u8, path.basename(at), name)) continue;
-        const bytes = arc.readAlloc(gpa, io, k, MAX_CELL_BYTES) catch "";
+        const bytes = arc.readAlloc(gpa, io, k, MAX_CELL_BYTES) catch |e| if (e == error.OutOfMemory) return e else "";
         defer gpa.free(bytes);
         if (!source.sameEdition(base, bytes)) try others.put(gpa, path.dirname(at) orelse "", {});
     }
@@ -3122,6 +3185,21 @@ pub const Chart = struct {
         defer files.deinit(gpa);
         const src = try openOutline(&files, .{ .file = .{ .io = io, .path = own } });
         src.source_path = gpa.dupe(u8, path) catch null;
+        return src;
+    }
+
+    /// `openTiles` for the base file `entry` of a ZIP that stays open. Threads can open
+    /// charts of one ZIP at the same time. Nothing goes to the disk.
+    pub fn openTilesZip(set: *ZipSet, entry: []const u8) !*Chart {
+        if ((source.fileNumber(entry) orelse 0) != 0) return error.UpdateAsBase;
+        const own = try gpa.dupe(u8, entry);
+        errdefer gpa.free(own);
+        var files = try set.files(entry);
+        defer files.deinit(gpa);
+        set.retain();
+        errdefer set.release();
+        const src = try openOutline(&files, .{ .archive = .{ .ctx = set, .name = own, .read = ZipSet.read, .release = ZipSet.drop } });
+        src.source_path = gpa.dupe(u8, entry) catch null;
         return src;
     }
 
@@ -6026,6 +6104,26 @@ fn dupeZ(a: std.mem.Allocator, s: []const u8) [:0]const u8 {
     return a.dupeSentinel(u8, s, 0) catch "";
 }
 
+/// What the bytes of a dataset say, in `row`. `number` is the number of its extension.
+fn datasetRow(a: std.mem.Allocator, raw: []const u8, number: u16, row: *InventoryRow) void {
+    // A dataset states its own name in DSID. No name means the file is
+    // not one, whatever its extension suggested.
+    const info = peekAnyInfo(a, raw) orelse s57.CellInfo{};
+    if (info.name.len == 0) {
+        row.reason = dupeZ(a, "not a chart dataset");
+        return;
+    }
+    row.standard = if (s101.dataset.detect(raw)) .s101 else .s57;
+    row.kind = if (number == 0) .source else .update;
+    row.name = dupeZ(a, info.name);
+    row.edition = dupeZ(a, info.edition);
+    row.update = dupeZ(a, info.update);
+    row.issue_date = dupeZ(a, info.issue_date);
+    row.agency = info.agency;
+    row.scale = info.scale;
+    row.bounds = info.bounds;
+}
+
 /// Read one shortlisted file and say what it is.
 fn inventoryRow(a: std.mem.Allocator, io: std.Io, path: []const u8) InventoryRow {
     const basename = std.fs.path.basename(path);
@@ -6037,27 +6135,7 @@ fn inventoryRow(a: std.mem.Allocator, io: std.Io, path: []const u8) InventoryRow
             return row;
         };
         defer gpa.free(raw);
-        row.standard = if (s101.dataset.detect(raw)) .s101 else .s57;
-        // A dataset states its own name in DSID. No name means the file is
-        // not one, whatever its extension suggested.
-        const info = peekAnyInfo(a, raw) orelse {
-            row.standard = .none;
-            row.reason = dupeZ(a, "not a chart dataset");
-            return row;
-        };
-        if (info.name.len == 0) {
-            row.standard = .none;
-            row.reason = dupeZ(a, "not a chart dataset");
-            return row;
-        }
-        row.kind = if (number == 0) .source else .update;
-        row.name = dupeZ(a, info.name);
-        row.edition = dupeZ(a, info.edition);
-        row.update = dupeZ(a, info.update);
-        row.issue_date = dupeZ(a, info.issue_date);
-        row.agency = info.agency;
-        row.scale = info.scale;
-        row.bounds = info.bounds;
+        datasetRow(a, raw, number, &row);
         return row;
     }
 
@@ -6136,13 +6214,64 @@ pub fn inventoryOpen(io: std.Io, path: []const u8) !*Inventory {
         }
     }.lt);
     inv.rows = try a.alloc(InventoryRow, paths.items.len);
-    readRows(a, io, paths.items, inv.rows);
+    var ctx: InventoryCtx = .{ .a = a, .io = io, .paths = paths.items, .rows = inv.rows };
+    ctx.runAll(MAX_INVENTORY_WORKERS);
     return inv;
+}
+
+/// The rows of the datasets in an open ZIP, as `inventoryOpen` gives them for a folder.
+/// The path of a row is the name of its entry. The ZIP can close before the inventory.
+/// When another ZIP comes to the path, the rows are those of the new one.
+pub fn inventoryOfZip(set: *ZipSet) !*Inventory {
+    const inv = try gpa.create(Inventory);
+    errdefer gpa.destroy(inv);
+    inv.* = .{ .arena = std.heap.ArenaAllocator.init(gpa), .rows = &.{} };
+    errdefer inv.arena.deinit();
+    inv.rows = try zipRows(inv.arena.allocator(), set.io, &set.arc);
+    if (try set.arc.changed(set.io)) {
+        var arc = try zipsrc.Archive.open(gpa, set.io, set.arc.path);
+        defer arc.deinit();
+        _ = inv.arena.reset(.free_all);
+        inv.rows = try zipRows(inv.arena.allocator(), set.io, &arc);
+    }
+    return inv;
+}
+
+fn zipRows(a: std.mem.Allocator, io: std.Io, arc: *const zipsrc.Archive) ![]InventoryRow {
+    var names = std.ArrayList([]const u8).empty;
+    defer names.deinit(gpa);
+    for (arc.entries) |e| {
+        if (datasetNumber(std.fs.path.basename(e.name)) != null) try names.append(gpa, e.name);
+    }
+    std.mem.sort([]const u8, names.items, {}, struct {
+        fn lt(_: void, x: []const u8, y: []const u8) bool {
+            return std.mem.lessThan(u8, x, y);
+        }
+    }.lt);
+    const rows = try a.alloc(InventoryRow, names.items.len);
+    var ctx: InventoryCtx = .{ .a = a, .io = io, .paths = names.items, .rows = rows, .zip = arc };
+    ctx.runAll(MAX_ZIP_WORKERS);
+    return rows;
+}
+
+fn zipRow(a: std.mem.Allocator, io: std.Io, arc: *const zipsrc.Archive, name: []const u8) InventoryRow {
+    const i = arc.find(name).?;
+    var row: InventoryRow = .{ .path = dupeZ(a, name), .bytes = arc.entries[i].uncompressed_size };
+    const raw = arc.readAlloc(gpa, io, i, MAX_CELL_BYTES) catch |e| {
+        row.reason = dupeZ(a, @errorName(e));
+        return row;
+    };
+    defer gpa.free(raw);
+    datasetRow(a, raw, datasetNumber(std.fs.path.basename(name)).?, &row);
+    return row;
 }
 
 /// The most threads that read files for one inventory. Each one holds a whole
 /// dataset in memory, so this limits the memory too.
 const MAX_INVENTORY_WORKERS = 8;
+
+/// The same for a ZIP, where a small file can hold large entries: at most 1 GB.
+const MAX_ZIP_WORKERS = 4;
 
 const InventoryCtx = struct {
     next: std.atomic.Value(usize) = .init(0),
@@ -6150,34 +6279,35 @@ const InventoryCtx = struct {
     io: std.Io,
     paths: []const []const u8,
     rows: []InventoryRow,
+    /// Set when the paths are entries of a ZIP.
+    zip: ?*const zipsrc.Archive = null,
 
     fn run(ctx: *InventoryCtx) void {
         while (true) {
             const i = ctx.next.fetchAdd(1, .monotonic);
             if (i >= ctx.paths.len) return;
-            ctx.rows[i] = inventoryRow(ctx.a, ctx.io, ctx.paths[i]);
+            ctx.rows[i] = if (ctx.zip) |z| zipRow(ctx.a, ctx.io, z, ctx.paths[i]) else inventoryRow(ctx.a, ctx.io, ctx.paths[i]);
         }
+    }
+
+    /// Read the file of each path into the row with the same index, on all cores up to
+    /// `most`. `a` is the arena of the inventory, and an arena takes calls from several
+    /// threads.
+    fn runAll(ctx: *InventoryCtx, most: usize) void {
+        var threads: [MAX_INVENTORY_WORKERS - 1]std.Thread = undefined;
+        var spawned: usize = 0;
+        // A build with one thread (wasm) has no spawn.
+        if (!@import("builtin").single_threaded) {
+            const cpus = std.Thread.getCpuCount() catch 1;
+            const want = @min(cpus, ctx.paths.len, most);
+            while (spawned + 1 < want) : (spawned += 1) {
+                threads[spawned] = rank.spawn(.{}, InventoryCtx.run, .{ctx}) catch break;
+            }
+        }
+        ctx.run();
+        for (threads[0..spawned]) |t| t.join();
     }
 };
-
-/// Read the file of each path into the row with the same index, on all cores.
-/// `a` is the arena of the inventory, and an arena takes calls from several
-/// threads.
-fn readRows(a: std.mem.Allocator, io: std.Io, paths: []const []const u8, rows: []InventoryRow) void {
-    var ctx: InventoryCtx = .{ .a = a, .io = io, .paths = paths, .rows = rows };
-    var threads: [MAX_INVENTORY_WORKERS - 1]std.Thread = undefined;
-    var spawned: usize = 0;
-    // A build with one thread (wasm) has no spawn.
-    if (!@import("builtin").single_threaded) {
-        const cpus = std.Thread.getCpuCount() catch 1;
-        const want = @min(cpus, paths.len, MAX_INVENTORY_WORKERS);
-        while (spawned + 1 < want) : (spawned += 1) {
-            threads[spawned] = rank.spawn(.{}, InventoryCtx.run, .{&ctx}) catch break;
-        }
-    }
-    ctx.run();
-    for (threads[0..spawned]) |t| t.join();
-}
 
 fn fileBytes(io: std.Io, path: []const u8) u64 {
     var f = std.Io.Dir.cwd().openFile(io, path, .{}) catch return 0;
