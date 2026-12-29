@@ -3645,6 +3645,7 @@ pub const Chart = struct {
     /// closes.
     /// A stored tile that does not read is null. A chart from its files that fails gives
     /// its error: with "no tile" it would look empty.
+    /// A level past the deepest one of the archive gives a part of the deepest tile.
     fn viewTileLayers(self: *Chart, rd: *pmtiles.Reader, z: u8, x: u32, y: u32, far: bool) !?[]tiles_mvt.DecodedLayer {
         return self.readTileLayers(rd, z, x, y, far) catch |e| if (rd.maker != null) e else null;
     }
@@ -3658,18 +3659,25 @@ pub const Chart = struct {
             ep.*.gen = self.view_gen;
             return ep.*.layers;
         }
+        const last = rd.header.max_zoom;
+        const shift: u5 = @intCast(@min(z -| last, 31));
+        const deepest = if (shift == 0) null else try self.readTileLayers(rd, last, x >> shift, y >> shift, far) orelse return null;
         const e = try gpa.create(DecodedTile);
         errdefer gpa.destroy(e);
         e.* = .{ .arena = std.heap.ArenaAllocator.init(gpa), .layers = &.{}, .gen = self.view_gen };
         errdefer e.arena.deinit();
         const ea = e.arena.allocator();
-        const is_mlt = rd.header.tile_type == .mlt;
-        const bytes = try rd.getTile(ea, z, x, y) orelse {
-            e.arena.deinit();
-            gpa.destroy(e);
-            return null;
-        };
-        e.layers = if (is_mlt) try mlt.decodeFor(ea, bytes, far) else try tiles_mvt.decode(ea, bytes);
+        if (deepest) |layers| {
+            e.layers = try compose_mod.descendantTile(ea, layers, shift, x, y);
+        } else {
+            const is_mlt = rd.header.tile_type == .mlt;
+            const bytes = try rd.getTile(ea, z, x, y) orelse {
+                e.arena.deinit();
+                gpa.destroy(e);
+                return null;
+            };
+            e.layers = if (is_mlt) try mlt.decodeFor(ea, bytes, far) else try tiles_mvt.decode(ea, bytes);
+        }
         try memory.check(); // the next view reads the tile again
         if (self.view_tiles.count() >= self.view_tiles_max) {
             // Evict the least-recently-touched entry (linear scan; the map is small).
@@ -3974,7 +3982,8 @@ pub const Chart = struct {
         stretch: f32,
 
         /// The most levels between the view and its tiles: a tile of the
-        /// widest view stays below the limit of scene.ViewTiles.
+        /// widest view stays below the limit of scene.ViewTiles. A view further past
+        /// the deepest level takes parts of the deepest tiles (readTileLayers).
         const max_levels = 6;
 
         pub fn of(zoom: f64, max_zoom: u8) ViewLevel {
@@ -4265,7 +4274,9 @@ pub const Chart = struct {
         try surf.beginScene(z);
         switch (self.backend) {
             .reader => |*rd| {
-                if (try self.viewTileLayers(rd, z, x, y, surf.wantsFar())) |layers| scene.replayTile(sa, surf, layers) catch |err| reportTileLost(z, x, y, err);
+                // One tile by itself is a stored one: its host draws it larger.
+                const stored = stretch > 1 or z <= rd.header.max_zoom;
+                if (if (stored) try self.viewTileLayers(rd, z, x, y, surf.wantsFar()) else null) |layers| scene.replayTile(sa, surf, layers) catch |err| reportTileLost(z, x, y, err);
             },
             .cell => |*cb2| {
                 const one = [_]scene.CellRef{cellRef(cb2)};
@@ -4386,7 +4397,7 @@ pub const Chart = struct {
         try surf.beginScene(z);
         switch (self.backend) {
             .reader => |*rd| {
-                if (try self.viewTileLayers(rd, z, x, y, surf.wantsFar())) |layers| {
+                if (if (z <= rd.header.max_zoom) try self.viewTileLayers(rd, z, x, y, surf.wantsFar()) else null) |layers| {
                     vs.setTile(z, x, y);
                     scene.replayTile(a, surf, layers) catch |err| reportTileLost(z, x, y, err);
                 }
@@ -6684,14 +6695,15 @@ test "a view past the deepest zoom of an archive draws the deepest tiles larger"
     try std.testing.expectEqual(@as(usize, 0), landPixels(east));
     // The edge of the land is at longitude 0 at each zoom, so the view keeps
     // its picture. A view with no tile has the picture of the east half.
-    for ([_]f64{ 1, 3, 7 }) |z| {
+    for ([_]f64{ 1, 3, 7, 8, 12, 20, 24 }) |z| {
         const png = try c.renderView(0, 0, z, 64, 64, .day, &.{}, .ppm, null);
         defer freeBytes(png);
         try expectSameLand(at_max, png);
     }
-    const past = try c.renderView(0, 0, 9, 64, 64, .day, &.{}, .ppm, null);
-    defer freeBytes(past);
-    try expectSameLand(east, past);
+    // One tile by itself past that zoom has nothing: its host draws the stored one larger.
+    const alone = try c.renderTileGpuScene(8, 127, 127, .day, &.{}, 1);
+    defer alone.deinit();
+    try std.testing.expectEqual(@as(usize, 0), alone.scene.vertices.len);
 
     // A scene for the graphics card and a stream of calls have the same tile.
     const Fills = struct {
@@ -6702,14 +6714,14 @@ test "a view past the deepest zoom of an archive draws the deepest tiles larger"
             self.n += 1;
         }
     };
-    for ([_]f64{ 0, 1, 3, 7, 9 }) |z| {
+    for ([_]f64{ 0, 1, 3, 7, 9, 12, 20 }) |z| {
         const g = try c.renderGpuScene(0, 0, z, 64, 64, .day, &.{}, 1);
         defer g.deinit();
-        try std.testing.expectEqual(z < 9, g.scene.vertices.len > 0);
-        for (g.scene.vertices) |v| try std.testing.expect(v.x >= 0 and v.x <= 0.5);
+        try std.testing.expect(g.scene.vertices.len > 0);
+        for (g.scene.vertices) |v| try std.testing.expect(v.x >= 0 and v.x <= 0.5 + 1e-6);
         var fills = Fills{};
         try c.renderSurfaceView(0, 0, z, 0, 64, 64, .day, &.{}, &.{ .ctx = &fills, .fill_area = Fills.fill, .stroke_line = undefined, .draw_symbol = undefined, .draw_text = undefined });
-        try std.testing.expectEqual(z < 9, fills.n > 0);
+        try std.testing.expect(fills.n > 0);
     }
 }
 
