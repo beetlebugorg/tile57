@@ -91,6 +91,17 @@ pub fn save(io: Io, arena: Allocator, folder: []const u8, name: []const u8, file
     try Io.Dir.rename(dir, part, dir, name, io);
 }
 
+/// An error for each answer that has no zip. A harbor or hotel network can
+/// answer in the place of NOAA with the page of its login.
+fn judge(status: std.http.Status, content_type: ?[]const u8) !void {
+    switch (status) {
+        .ok => {},
+        .not_found, .forbidden => return error.NoChart,
+        else => return error.BadAnswer,
+    }
+    if (std.ascii.startsWithIgnoreCase(content_type orelse "", "text/html")) return error.WebPage;
+}
+
 pub const Job = struct {
     pub const Kind = enum { size, load };
     pub const State = enum(u8) { run, done, fail };
@@ -160,11 +171,7 @@ pub const Job = struct {
         if (req.connection.?.protocol != .tls) return error.TlsInitializationFailed;
         try req.sendBodiless();
         var resp = try req.receiveHead(&.{});
-        switch (resp.head.status) {
-            .ok => {},
-            .not_found, .forbidden => return error.NoChart,
-            else => return error.BadAnswer,
-        }
+        try judge(resp.head.status, resp.head.content_type);
         const total = resp.head.content_length orelse 0;
         if (total > max_zip) return error.TooLarge;
         j.total.store(total, .release);
@@ -195,6 +202,7 @@ pub fn reason(e: anyerror) []const u8 {
         error.PathAlreadyExists => "the folder already has something with this name",
         error.TooLarge => "the file is larger than a chart can be",
         error.NotZip, error.BadZip, error.NotChart => "the file of NOAA has a fault",
+        error.WebPage => "a web page came in place of the chart, so this network may need a login",
         error.TooManyHttpRedirects, error.BadAnswer => "NOAA did not give the file",
         error.AccessDenied, error.PermissionDenied, error.ReadOnlyFileSystem => "the app cannot write in the folder",
         error.NoSpaceLeft, error.DiskQuota => "the disk is full",
@@ -253,6 +261,15 @@ test "unpack takes no file with another form" {
     try testing.expectError(error.NoChart, unpack(a, "US5MD1MC", try testZip(a, &.{.{ update, cell }})));
     try testing.expectError(error.NotChart, unpack(a, "US5MD1MC", try testZip(a, &.{.{ chart, "#!/bin/sh\nexit 0\n# and more" }})));
     try testing.expectError(error.NotChart, unpack(a, "US5MD1MC", try testZip(a, &.{ .{ chart, cell }, .{ update, "short" } })));
+}
+
+test "a web page in place of the zip is an error before the app shows a size" {
+    try judge(.ok, "application/zip");
+    try judge(.ok, null);
+    try testing.expectError(error.WebPage, judge(.ok, "text/html"));
+    try testing.expectError(error.WebPage, judge(.ok, "Text/HTML; charset=utf-8"));
+    try testing.expectError(error.NoChart, judge(.not_found, "text/html"));
+    try testing.expectError(error.BadAnswer, judge(.found, "text/html"));
 }
 
 test "save writes a complete folder, and leaves one that is there" {

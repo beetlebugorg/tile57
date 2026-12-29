@@ -112,7 +112,12 @@ proc symbology::placepage::mount {f} {
     ztk::accessible $v.offer.row.folder -name "Choose the folder for the charts of NOAA"
     ttk::button $v.offer.row.stop -text "Cancel" -command symbology::placepage::Forget
     bind $v.offer <Key-Escape> {symbology::placepage::Forget; break}
-    foreach b {load folder stop} {bind $v.offer.row.$b <Key-Escape> {symbology::placepage::Forget; break}}
+    foreach b {load folder stop} {
+        bind $v.offer.row.$b <Key-Escape> {symbology::placepage::Forget; break}
+        # The choice of a line with Return puts the focus on the button, and
+        # the next Return presses it.
+        foreach e {Return KP_Enter} {bind $v.offer.row.$b <Key-$e> {%W invoke; break}}
+    }
 
     frame $v.list -borderwidth 0
     ztk::class $v.list add wlist

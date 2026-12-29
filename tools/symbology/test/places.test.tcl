@@ -322,6 +322,28 @@ test places-3.3.4 {Escape and another item stop the load and take the question a
     set out
 } -result {0 1 {} 0 1 {}}
 
+test places-3.3.4.1 {the keyboard alone: Return on the line, then Return on the button} -body {
+    placetest::offer
+    set placetest::choice [string range [app::file US5MD1MC.000] 0 end-13]
+    set placetest::folder $placetest::choice
+    set out {}
+    foreach key {Return KP_Enter space} {
+        set placetest::did {}
+        set placetest::answer {state done}
+        symbology::placepage::Forget
+        focus -force $paths::where.list.tree
+        symbology::placepage::open US5CHS
+        symbology::placepage::Heard
+        update
+        lappend out [string range [focus] end-3 end]
+        set placetest::answer {state run got 5}
+        ztk::inject [focus] key $key
+        update
+        lappend out [llength [lsearch -all -index 0 $placetest::did load]]
+    }
+    set out
+} -cleanup {symbology::placepage::Forget; set placetest::folder {}} -result {load 1 load 1 load 1}
+
 test places-3.3.5 {after the load the chart opens at the place} -body {
     placetest::offer
     # The sample chart stands for the new one.
