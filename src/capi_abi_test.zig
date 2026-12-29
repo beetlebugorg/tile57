@@ -410,6 +410,8 @@ test "a compositor keeps its partition in the file that the host names" {
             try eq(0, c.tile57_compose_step(null, 38.97, 15));
             try eq(0, c.tile57_compose_step(comp, std.math.nan(f64), 15));
             try eq(0, c.tile57_compose_coarsest_scale_at_step(null, -76.5, 38.95, -76.4, 39, 0));
+            try eq(0, c.tile57_compose_finest_scale(null, -76.5, 38.95, -76.4, 39));
+            try testing.expect(c.tile57_compose_finest_scale(comp, -76.47, 38.95, -76.43, 38.99) > 0);
             {
                 const step = c.tile57_compose_step(comp, 38.97, 14);
                 try eq(c.tile57_compose_coarsest_scale(comp, -76.47, 38.95, -76.43, 38.99, 13), c.tile57_compose_coarsest_scale_at_step(comp, -76.47, 38.95, -76.43, 38.99, step));

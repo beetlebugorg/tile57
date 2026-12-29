@@ -129,6 +129,34 @@ test "a much finer chart shows from where the wide chart around it ends" {
     }
 }
 
+test "the finest scale of a view counts a chart that waits, and ends at its edge" {
+    tile57.portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const src = try library(arena.allocator(), &.{
+        .{ .cscl = 90_000, .half = 0.2, .depth = "20" },
+        .{ .cscl = 12_000, .half = 0.05, .depth = "2" },
+    });
+    defer src.deinit();
+    for ([_]struct { box: [4]f64, want: i32 }{
+        // The whole view in the fine chart, and a wide view where the fine one waits.
+        .{ .box = .{ LON - 0.001, LAT - 0.001, LON + 0.001, LAT + 0.001 }, .want = 12_000 },
+        .{ .box = .{ LON - 0.15, LAT - 0.15, LON + 0.15, LAT + 0.15 }, .want = 12_000 },
+        // A quarter of the view, and then none of it.
+        .{ .box = .{ LON + 0.04, LAT + 0.04, LON + 0.06, LAT + 0.06 }, .want = 12_000 },
+        .{ .box = .{ LON + 0.10, LAT - 0.01, LON + 0.12, LAT + 0.01 }, .want = 90_000 },
+        .{ .box = .{ LON + 0.5, LAT + 0.5, LON + 0.6, LAT + 0.6 }, .want = 0 },
+        // The same view, another turn of the world.
+        .{ .box = .{ LON - 0.001 - 360, LAT - 0.001, LON + 0.001 - 360, LAT + 0.001 }, .want = 12_000 },
+        // No view.
+        .{ .box = .{ LON, LAT + 0.1, LON, LAT }, .want = 0 },
+        .{ .box = .{ std.math.nan(f64), LAT, LON, LAT }, .want = 0 },
+    }) |c| {
+        errdefer std.debug.print("view {any}\n", .{c.box});
+        try testing.expectEqual(c.want, src.finestScale(c.box[0], c.box[1], c.box[2], c.box[3]));
+    }
+}
+
 // The change is at the scale of the display, and not at a zoom of the tiles. What a map draws
 // and what it answers change at the same place.
 test "a finer chart comes on the screen at its smallest scale to the percent" {

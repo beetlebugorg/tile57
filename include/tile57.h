@@ -2206,6 +2206,19 @@ int32_t tile57_compose_coarsest_scale(tile57_compose *c, double west, double sou
 int32_t tile57_compose_coarsest_scale_at_step(tile57_compose *c, double west, double south,
                                               double east, double north, uint8_t step);
 
+/* The compilation scale of the most detailed chart in a view, as its denominator:
+ * 12000 for 1:12,000. 0 where no chart has ground, for a view that is not one, and for
+ * a NULL handle.
+ *
+ * A map can end its zoom here, for example at four times this scale. A chart that waits
+ * behind a wider one counts too (tile57_compose_held), so the end never comes before it,
+ * and the answer is the same at each zoom.
+ *
+ * The view is as in tile57_compose_coarsest_scale, and the call looks at the same
+ * 16 by 16 places of it: ask when the view has moved, and not for each frame. */
+int32_t tile57_compose_finest_scale(tile57_compose *c, double west, double south,
+                                    double east, double north);
+
 /* A finer chart that waits, while a wider one is on the screen. */
 typedef struct {
     double lon, lat; /* a place that it covers, the nearest one to the middle of the view */
