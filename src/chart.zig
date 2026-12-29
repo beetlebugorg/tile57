@@ -1703,8 +1703,31 @@ test "an archive's own root directory is not part of the output path" {
     try std.testing.expectEqualStrings("ENC_ROOT/US5MD12M", archiveRootPrefix(&one));
 }
 
+test "the cells of the symbols are the same with and without their pixels" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const srcs = try a.alloc(sprite.SvgSrc, embedded_assets.symbols.len);
+    for (embedded_assets.symbols, srcs) |e, *s| s.* = .{ .id = e.name, .svg = e.bytes };
+    const css = embedded_assets.css[0].bytes;
+    const stacks = [_][]const u8{ "SOUNDS12,SOUNDS54", "SOUNDSC3,SOUNDS11", "NO_SUCH_SYMBOL" };
+    for ([_]f64{ 1, 1.37, 2 }) |ratio| {
+        const drawn = try sprite.spriteMlnOpts(a, srcs, css, &stacks, ratio, true);
+        const sized = try sprite.spriteMlnOpts(a, srcs, css, &stacks, ratio, false);
+        try t.expectEqual(drawn.width, sized.width);
+        try t.expectEqual(drawn.height, sized.height);
+        try t.expectEqual(drawn.cells.count(), sized.cells.count());
+        try t.expect(drawn.cells.count() > srcs.len / 2);
+        var it = drawn.cells.iterator();
+        while (it.next()) |e| try t.expectEqual(e.value_ptr.*, sized.cells.get(e.key_ptr.*).?);
+        try t.expect(drawn.png.len > 0 and sized.png.len == 0);
+        try t.expect(drawn.json.len > 0 and sized.json.len == 0);
+    }
+}
+
 test "the GPU atlas declares the scale its cells were baked at" {
-    // A sprite quad is sized cell px x scale/ppm, so the ppm buildGpuAtlases
+    // A sprite quad is sized cell px x scale/ppm, so the ppm buildSpriteAtlas
     // declares must be the one spriteMlnOpts rasterized the cells at.
     for ([_]f64{ 1.0, 2.0, 3.0 }) |ratio| {
         try std.testing.expectApproxEqRel(
@@ -1780,10 +1803,6 @@ fn viewSymbolStore(a: std.mem.Allocator, palette: render.resolve.PaletteId) !*sp
     return store;
 }
 
-/// Build the GPU-scene atlases into `a`: the sprite-symbol cell map (same
-/// deterministic pack the host uploads) and the SDF glyph map. Cell SIZES are
-/// geometry, palette-independent, so the day stylesheet gives UVs that index the
-/// host's atlas PNG whichever palette the host baked it under.
 /// One SDF glyph atlas from a face, at the em_px/pad tile57_bake_glyph_sdf(_face)
 /// bakes — so the internal metrics match the texture the host uploads.
 fn buildGlyphAtlas(a: std.mem.Allocator, font: []const u8, cps: []const u21) !render.gpu.GlyphAtlas {
@@ -1808,16 +1827,29 @@ fn buildGlyphAtlas(a: std.mem.Allocator, font: []const u8, cps: []const u21) !re
     return glyphs;
 }
 
-fn buildGpuAtlases(a: std.mem.Allocator, ratio: f64) !struct { sprites: render.gpu.SpriteAtlas, glyphs: render.gpu.GlyphAtlas, glyphs_bold: render.gpu.GlyphAtlas, glyphs_italic: render.gpu.GlyphAtlas } {
+/// The places of the symbols in the sheet for `ratio`, in memory of its own.
+/// Cell SIZES are geometry, palette-independent, so the day stylesheet gives UVs that
+/// index the host's atlas PNG whichever palette the host baked it under.
+fn buildSpriteAtlas(ratio: f64) !*SymbolPlaces {
     const memory = heap.Watch.start();
+    const out = try gpa.create(SymbolPlaces);
+    errdefer gpa.destroy(out);
+    out.* = .{ .ratio = ratio, .arena = .init(gpa), .sprites = undefined };
+    errdefer out.arena.deinit();
+    const a = out.arena.allocator();
+
+    // What the builder needs goes again; the places stay.
+    var scratch = std.heap.ArenaAllocator.init(gpa);
+    defer scratch.deinit();
+    const sa = scratch.allocator();
     var css_data: []const u8 = "";
     for (embedded_assets.css) |e| {
         if (std.mem.eql(u8, e.name, "daySvgStyle")) css_data = e.bytes;
     }
-    const sym_srcs = try a.alloc(sprite.SvgSrc, embedded_assets.symbols.len);
+    const sym_srcs = try sa.alloc(sprite.SvgSrc, embedded_assets.symbols.len);
     for (embedded_assets.symbols, 0..) |e, i| sym_srcs[i] = .{ .id = e.name, .svg = e.bytes };
 
-    // sprite atlas: reuse the same builder tile57_bake_sprite_mln does at the
+    // Reuse the same builder tile57_bake_sprite_mln does at the
     // SAME display ratio, so the cell rects are byte-for-byte the layout the
     // host's uploaded PNG carries (the normalized UVs must index that texture).
     // Layout only: the scene consumer reads cells + dims, never the pixels —
@@ -1826,22 +1858,33 @@ fn buildGpuAtlases(a: std.mem.Allocator, ratio: f64) !struct { sprites: render.g
     // The ppm must be the one the cells were rasterized at: render/gpu.zig
     // sizes a sprite quad as cell px x scale/ppm, so a mismatch draws every
     // symbol, sounding and linestyle brick at the ratio between the two.
-    var atlas = try sprite.spriteMlnOpts(a, sym_srcs, css_data, &[_][]const u8{}, ratio, false);
-    var sprites = render.gpu.SpriteAtlas{ .width = atlas.width, .height = atlas.height, .ppm = @floatCast(sprite.mlnPpm(ratio)) };
+    var atlas = try sprite.spriteMlnOpts(sa, sym_srcs, css_data, &[_][]const u8{}, ratio, false);
+    out.sprites = .{ .width = atlas.width, .height = atlas.height, .ppm = @floatCast(sprite.mlnPpm(ratio)) };
+    try out.sprites.cells.ensureTotalCapacity(a, atlas.cells.count());
     var cit = atlas.cells.iterator();
     while (cit.next()) |e| {
         const r = e.value_ptr.*;
-        try sprites.cells.put(a, e.key_ptr.*, .{ .x = r.x, .y = r.y, .w = r.w, .h = r.h });
+        out.sprites.cells.putAssumeCapacity(try a.dupe(u8, e.key_ptr.*), .{ .x = r.x, .y = r.y, .w = r.w, .h = r.h });
     }
-
-    // SDF glyph atlases, one per label-tier face (regular / bold / italic) — the
-    // same faces + em_px/pad tile57_bake_glyph_sdf(_face) bakes for the host.
-    const cps = try sprite.glyph.defaultCodepoints(a);
-    const glyphs = try buildGlyphAtlas(a, render.font.notosans, cps);
-    const glyphs_bold = try buildGlyphAtlas(a, render.font.notosans_bold, cps);
-    const glyphs_italic = try buildGlyphAtlas(a, render.font.notosans_italic, cps);
     try memory.check(); // a symbol too few would be missing for as long as the process
-    return .{ .sprites = sprites, .glyphs = glyphs, .glyphs_bold = glyphs_bold, .glyphs_italic = glyphs_italic };
+    return out;
+}
+
+/// The SDF glyph places, one map per label-tier face (regular / bold / italic): the
+/// same faces + em_px/pad tile57_bake_glyph_sdf(_face) bakes for the host.
+fn buildFaces() !Faces {
+    const memory = heap.Watch.start();
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    errdefer arena.deinit();
+    const a = arena.allocator();
+    const cps = try sprite.glyph.defaultCodepoints(a);
+    const faces: Faces = .{
+        .regular = try buildGlyphAtlas(a, render.font.notosans, cps),
+        .bold = try buildGlyphAtlas(a, render.font.notosans_bold, cps),
+        .italic = try buildGlyphAtlas(a, render.font.notosans_italic, cps),
+    };
+    try memory.check();
+    return faces; // for as long as the process, so the arena has no other owner
 }
 
 // ---- per-tile GEOMETRY cache (internal; the host never sees tiles) ----------
@@ -1861,8 +1904,28 @@ var g_geom_gen: u64 = 0;
 var g_geom_bytes: usize = 0;
 /// Entries at/after this generation belong to the walk in progress — its parts
 /// still reference their arenas, so eviction never crosses it (set by
-/// renderComposeGpuScene; engine calls are single-threaded per the contract).
+/// renderComposeGpuScene).
 var g_geom_floor: u64 = 0;
+/// The kept tiles are of all handles, and two handles may draw on two threads. So a
+/// walk has them alone from its first look to the end of its assembly.
+var g_geom_lock: pmtiles.Lock = .{};
+threadlocal var g_geom_mine: bool = false;
+
+/// The kept tiles for one thread. A take inside a take of the same thread does nothing.
+const GeomHold = struct {
+    first: bool,
+    fn take() GeomHold {
+        if (g_geom_mine) return .{ .first = false };
+        g_geom_lock.lock();
+        g_geom_mine = true;
+        return .{ .first = true };
+    }
+    fn release(h: GeomHold) void {
+        if (!h.first) return;
+        g_geom_mine = false;
+        g_geom_lock.unlock();
+    }
+};
 var g_geom_hash: u64 = 0;
 var g_geom_hash_set = false;
 const GEOM_CACHE_MAX = 1024;
@@ -1898,9 +1961,10 @@ fn hashVal(h: *std.hash.Wyhash, v: anytype) void {
 }
 
 /// Drop the whole geometry cache when the geometry-affecting settings change —
-/// contours, units, size scales, palette (via scheme) all rebake a tile.
-fn geomInvalidate(s: *const render.resolve.Settings) void {
-    const hh = settingsHash(s);
+/// contours, units, size scales, palette (via scheme) all rebake a tile. So does the
+/// pixel ratio: a tile has the places of its symbols in the sheet for one ratio.
+fn geomInvalidate(s: *const render.resolve.Settings, pixel_ratio: f64) void {
+    const hh = std.hash.Wyhash.hash(settingsHash(s), std.mem.asBytes(&pixel_ratio));
     if (g_geom_hash_set and hh == g_geom_hash) return;
     var it = g_geom.valueIterator();
     while (it.next()) |e| e.scene.deinit();
@@ -1915,6 +1979,8 @@ fn geomInvalidate(s: *const render.resolve.Settings) void {
 /// a build that fails identically every frame forever. ONLY safe between
 /// walks: a walk's parts reference cached arenas until assemble copies out.
 pub fn geomDropAll() void {
+    const hold = GeomHold.take();
+    defer hold.release();
     var it = g_geom.valueIterator();
     while (it.next()) |e| e.scene.deinit();
     g_geom.clearRetainingCapacity();
@@ -1931,7 +1997,9 @@ pub fn dropAll() void {
 /// progress's own (gen >= g_geom_floor) — those arenas are still referenced
 /// by the walk's parts, and freeing them is a use-after-free in assemble
 /// (crashed in memcpy on device).
-pub fn geomDropCold() void {
+fn geomDropCold() void {
+    const hold = GeomHold.take();
+    defer hold.release();
     // It runs when there is no memory, so it takes none.
     var it = g_geom.iterator();
     while (it.next()) |kv| if (kv.value_ptr.gen < g_geom_floor) {
@@ -1944,6 +2012,8 @@ pub fn geomDropCold() void {
 /// Drop every cached tile belonging to a handle — called when it closes, so a
 /// later handle reusing the address never reads its geometry.
 pub fn geomDropHandle(handle: usize) void {
+    const hold = GeomHold.take();
+    defer hold.release();
     // A removal moves no other entry, so this needs no memory for a list.
     var it = g_geom.iterator();
     while (it.next()) |kv| if (kv.key_ptr.handle == handle) {
@@ -1992,73 +2062,91 @@ fn geomPut(key: GeomKey, sc: *GpuScene) void {
     }
 }
 
-// The GPU-scene atlases are static (per catalogue + font), so they build ONCE per
-// process and every render — single chart or composed — shares them, rather than
-// each Chart rasterizing its own. Process-lifetime; never freed.
-var g_atlas_state: std.atomic.Value(u8) = .init(0);
-var g_atlas_sprites: render.gpu.SpriteAtlas = .{ .width = 0, .height = 0 };
-var g_atlas_glyphs: render.gpu.GlyphAtlas = .{};
-var g_atlas_glyphs_bold: render.gpu.GlyphAtlas = .{};
-var g_atlas_glyphs_italic: render.gpu.GlyphAtlas = .{};
-var g_atlas_ok = false;
-// Display pixel ratio the sprite cell-map was last built at — carried by the
-// GPU-scene build so its normalized UVs match a texture the host uploaded at the
-// same ratio (tile57_bake_sprite_mln). 1 until a scene asks for another.
-var g_atlas_ratio: f64 = 1;
+// The GPU-scene atlases are static (per catalogue + font), so every render, single
+// chart or composed, shares them. The letters are the same on each display, and are
+// made once. The places of the symbols follow the pixel ratio, which must be that of
+// the texture the host uploaded (tile57_bake_sprite_mln).
+const Faces = struct { regular: render.gpu.GlyphAtlas, bold: render.gpu.GlyphAtlas, italic: render.gpu.GlyphAtlas };
+const SymbolPlaces = struct {
+    ratio: f64,
+    arena: std.heap.ArenaAllocator,
+    sprites: render.gpu.SpriteAtlas,
+    /// The drawings that read it now, and whether it is still in `g_places`. Both only
+    /// with g_atlas_lock.
+    uses: usize = 0,
+    kept: bool = true,
+
+    fn destroy(p: *SymbolPlaces) void {
+        p.arena.deinit();
+        gpa.destroy(p);
+    }
+};
+var g_faces: ?Faces = null;
+/// The last ratios, the newest first. A window between two displays asks for the same
+/// two again and again. One that a drawing still reads when it leaves this list goes
+/// with the last `SharedAtlases.release`.
+var g_places: [4]?*SymbolPlaces = @splat(null);
+var g_atlas_lock: pmtiles.Lock = .{};
 
 const SharedAtlases = struct {
-    sprites: ?*const render.gpu.SpriteAtlas,
-    glyphs: ?*const render.gpu.GlyphAtlas,
-    glyphs_bold: ?*const render.gpu.GlyphAtlas,
-    glyphs_italic: ?*const render.gpu.GlyphAtlas,
+    sprites: ?*const render.gpu.SpriteAtlas = null,
+    glyphs: ?*const render.gpu.GlyphAtlas = null,
+    glyphs_bold: ?*const render.gpu.GlyphAtlas = null,
+    glyphs_italic: ?*const render.gpu.GlyphAtlas = null,
+    places: ?*SymbolPlaces = null,
+
+    /// After the last use of `sprites`. A scene and its labels have copies.
+    fn release(s: SharedAtlases) void {
+        const p = s.places orelse return;
+        g_atlas_lock.lock();
+        defer g_atlas_lock.unlock();
+        p.uses -= 1;
+        if (p.uses == 0 and !p.kept) p.destroy();
+    }
 };
 
+/// The caller must `release` them.
 fn sharedGpuAtlases(ratio: f64) SharedAtlases {
-    // The sprite cell-map is keyed on the display ratio it was built at: a scene
-    // asking for a new ratio (a HiDPI display, or the window moved to one)
-    // rebuilds it so its normalized UVs match a texture baked at the same ratio.
-    const r = if (ratio > 0) ratio else 1;
-    if (r != g_atlas_ratio) {
-        g_atlas_ratio = r;
-        g_atlas_ok = false;
-        g_atlas_state.store(0, .release);
-    }
-    while (g_atlas_state.load(.acquire) != 2) {
-        if (g_atlas_state.cmpxchgStrong(@as(u8, 0), @as(u8, 1), .acquire, .monotonic) == null) {
-            const aa = gpa.create(std.heap.ArenaAllocator) catch {
-                g_atlas_state.store(2, .release);
-                break;
-            };
-            aa.* = std.heap.ArenaAllocator.init(gpa);
-            const bt0 = std.Io.Clock.awake.now(std.Io.Threaded.global_single_threaded.io());
-            if (buildGpuAtlases(aa.allocator(), g_atlas_ratio)) |built| {
-                const bt1 = std.Io.Clock.awake.now(std.Io.Threaded.global_single_threaded.io());
-                note("gpu atlases built @ {d:.2}x in {d} ms\n", .{ g_atlas_ratio, @divTrunc(bt1.nanoseconds - bt0.nanoseconds, 1_000_000) });
-                g_atlas_sprites = built.sprites;
-                g_atlas_glyphs = built.glyphs;
-                g_atlas_glyphs_bold = built.glyphs_bold;
-                g_atlas_glyphs_italic = built.glyphs_italic;
-                g_atlas_ok = true;
-                g_atlas_state.store(2, .release);
-            } else |err| {
-                aa.deinit();
-                gpa.destroy(aa);
-                // A FAILED build must not latch: one transient OutOfMemory here
-                // must not null the atlases for the rest of the process — every
-                // symbol would then TESSELLATE (the no-atlas fallback): black-blob
-                // symbols, quads=0, and 5-10x the vertices, whose memory
-                // pressure feeds the very OOM that started it. Reset to 0 so
-                // the next scene retries; report every failure.
-                note("gpu atlases: build FAILED ({s}) — will retry next scene; symbols tessellate until then\n", .{@errorName(err)});
-                geomDropCold(); // reclaim (walk-safe: never the in-flight walk's tiles)
-                g_atlas_state.store(0, .release);
-            }
-            break;
+    g_atlas_lock.lock();
+    defer g_atlas_lock.unlock();
+    const places = symbolPlaces(if (ratio > 0) ratio else 1) catch |err| return atlasesFailed(err);
+    if (g_faces == null) g_faces = buildFaces() catch |err| return atlasesFailed(err);
+    const faces = &g_faces.?;
+    places.uses += 1;
+    return .{ .places = places, .sprites = &places.sprites, .glyphs = &faces.regular, .glyphs_bold = &faces.bold, .glyphs_italic = &faces.italic };
+}
+
+/// A FAILED build must not latch: one transient OutOfMemory here must not null the
+/// atlases for the rest of the process. Every symbol would then TESSELLATE (the
+/// no-atlas fallback): black-blob symbols, quads=0, and 5-10x the vertices, whose
+/// memory pressure feeds the very OOM that started it. Nothing is kept, so the next
+/// scene tries again; report every failure.
+fn atlasesFailed(err: anyerror) SharedAtlases {
+    note("gpu atlases: build FAILED ({s}) — will retry next scene; symbols tessellate until then\n", .{@errorName(err)});
+    // Reclaim. A worker of a walk leaves it to the walk, which has the kept tiles.
+    if (g_geom_mine) geomDropCold();
+    return .{};
+}
+
+/// Call it with g_atlas_lock.
+fn symbolPlaces(ratio: f64) !*SymbolPlaces {
+    var at: usize = 0;
+    while (at < g_places.len) : (at += 1) if (g_places[at]) |p| if (p.ratio == ratio) break;
+    const found = if (at < g_places.len) g_places[at].? else new: {
+        const io = std.Io.Threaded.global_single_threaded.io();
+        const start = std.Io.Clock.awake.now(io);
+        const made = try buildSpriteAtlas(ratio);
+        note("gpu atlases built @ {d:.2}x in {d} ms\n", .{ ratio, @divTrunc(std.Io.Clock.awake.now(io).nanoseconds - start.nanoseconds, 1_000_000) });
+        at = g_places.len - 1;
+        if (g_places[at]) |old| {
+            old.kept = false;
+            if (old.uses == 0) old.destroy();
         }
-        std.atomic.spinLoopHint();
-    }
-    if (!g_atlas_ok) return .{ .sprites = null, .glyphs = null, .glyphs_bold = null, .glyphs_italic = null };
-    return .{ .sprites = &g_atlas_sprites, .glyphs = &g_atlas_glyphs, .glyphs_bold = &g_atlas_glyphs_bold, .glyphs_italic = &g_atlas_glyphs_italic };
+        break :new made;
+    };
+    std.mem.copyBackwards(?*SymbolPlaces, g_places[1 .. at + 1], g_places[0..at]);
+    g_places[0] = found;
+    return found;
 }
 
 // ---- compose-backed view renders --------------------------------------------
@@ -2319,6 +2407,8 @@ pub fn renderComposeGpuScene(src: *compose_mod.ComposeSource, lon: f64, lat: f64
     // jetsam pressure): reclaim the biggest pool and retry ONCE. Without
     // this the host retries the identical failing build every frame,
     // forever, displaying a stale band's scene — "cells at the wrong zooms".
+    const hold = GeomHold.take();
+    defer hold.release();
     return renderComposeGpuSceneInner(src, lon, lat, zoom, w, h, palette, settings, pixel_ratio) catch |err| {
         note("gpu scene: build failed ({s}) — dropping tile geometry cache and retrying\n", .{@errorName(err)});
         geomDropAll();
@@ -2396,17 +2486,15 @@ fn runComposeTileWorkers(ctx: *ComposeTileCtx, n: usize) void {
 }
 
 /// Populate the process-wide lazies a portrayal reads, on THIS thread, before any
-/// worker touches them. sharedColors/sharedGpuAtlases guard their own init with an
-/// atomic state machine, but sharedGpuAtlases' ratio-change reset is plain stores —
-/// warming at the ratio the workers will ask for keeps them all on the read path.
+/// worker touches them, so that no worker waits for another at their guards.
 fn warmSharedForCompose(a: std.mem.Allocator, palette: render.resolve.PaletteId, pixel_ratio: f64) void {
     _ = sharedColors() catch {};
-    _ = sharedGpuAtlases(pixel_ratio);
+    sharedGpuAtlases(pixel_ratio).release();
     if (viewSymbolStore(a, palette)) |st| st.deinit() else |_| {}
 }
 
 fn renderComposeGpuSceneInner(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, w: u32, h: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, pixel_ratio: f64) !*GpuScene {
-    geomInvalidate(settings);
+    geomInvalidate(settings, pixel_ratio);
     g_geom_floor = g_geom_gen + 1; // eviction never touches this walk's tiles
     const out = try gpa.create(GpuScene);
     errdefer gpa.destroy(out);
@@ -2549,6 +2637,7 @@ fn composeTileGpuScene(src: *compose_mod.ComposeSource, step: u8, z: u8, x: u32,
     defer gs.deinit();
     gs.store = store.asStore();
     const atl = sharedGpuAtlases(pixel_ratio);
+    defer atl.release();
     gs.sprites = atl.sprites;
     gs.glyphs = atl.glyphs;
     gs.glyphs_bold = atl.glyphs_bold;
@@ -2627,6 +2716,7 @@ fn signScene(a: std.mem.Allocator, signs: []const compose_mod.TileSigns, z: u8, 
     const kept = &sign_stores[@backingInt(palette)];
     if (kept.* == null) kept.* = try viewSymbolStore(gpa, palette);
     const atl = sharedGpuAtlases(pixel_ratio);
+    defer atl.release();
     for (signs) |s| {
         var gs = try render.gpu.GpuSurface.init(a, try sharedColors(), palette, settings, @floatFromInt(z));
         gs.store = kept.*.?.asStore();
@@ -4189,7 +4279,10 @@ pub const Chart = struct {
         try tile.checkPicture(lon, lat, zoom, w, h);
         if (!std.math.isFinite(pixel_ratio) or pixel_ratio <= 0 or pixel_ratio > 16) return error.InvalidView;
         try self.prepareView(settings);
-        geomInvalidate(settings);
+        const hold = GeomHold.take();
+        defer hold.release();
+        geomInvalidate(settings, pixel_ratio);
+        g_geom_floor = g_geom_gen + 1; // as in renderComposeGpuSceneInner
         const memory = heap.Watch.start();
         const out = try gpa.create(GpuScene);
         errdefer gpa.destroy(out);
@@ -4273,6 +4366,7 @@ pub const Chart = struct {
         defer gs.deinit();
         gs.store = store.asStore();
         const atl = sharedGpuAtlases(pixel_ratio);
+        defer atl.release();
         gs.sprites = atl.sprites;
         gs.glyphs = atl.glyphs;
         gs.glyphs_bold = atl.glyphs_bold;

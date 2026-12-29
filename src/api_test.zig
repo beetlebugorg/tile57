@@ -377,6 +377,105 @@ test "trimCaches runs with no scene built" {
     tile57.trimCaches();
 }
 
+test "a scene follows the display: 1x, 2x, and 1x again give the scene of a fresh start" {
+    const a = testing.allocator;
+    const chart = try tile57.Chart.openFile(testIo(), sample, null);
+    defer chart.deinit();
+    const pm = (try tile57.bake.chartBytes(sample, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    const baked = try tile57.Chart.openBytes(pm, .pmtiles, null);
+    defer baked.deinit();
+    const src = (try tile57.compose.ComposeSource.open(a, &.{.{ .reader = baked.pmtilesReader().?, .cov = baked.decodedCoverage().? }}, null)) orelse return error.NoCoverage;
+    defer src.deinit();
+    const settings: tile57.render.resolve.Settings = .{};
+    const Quads = struct {
+        fn of(c: ?*tile57.Chart, s: *tile57.compose.ComposeSource, m: *const tile57.render.resolve.Settings, ratio: f64) ![]u8 {
+            const made = if (c) |one|
+                try one.renderGpuScene(-76.4828, 38.9764, 15.25, 640, 420, .day, m, ratio)
+            else
+                try tile57.compose.renderGpuScene(s, -76.4828, 38.9764, 15.25, 640, 420, .day, m, ratio);
+            defer made.deinit();
+            return testing.allocator.dupe(u8, std.mem.sliceAsBytes(made.scene.quads));
+        }
+    };
+    for ([_]?*tile57.Chart{ chart, null }) |one| {
+        var fresh: [2][]u8 = .{ &.{}, &.{} };
+        defer for (fresh) |f| a.free(f);
+        for (&fresh, [_]f64{ 1, 2 }) |*f, ratio| {
+            tile57.trimCaches();
+            f.* = try Quads.of(one, src, &settings, ratio);
+            try testing.expect(f.len > 0);
+        }
+        // The control: the two sheets have the symbols at different places.
+        try testing.expect(!std.mem.eql(u8, fresh[0], fresh[1]));
+        tile57.trimCaches();
+        for ([_]usize{ 0, 1, 1, 0, 1 }) |i| {
+            const got = try Quads.of(one, src, &settings, @floatFromInt(i + 1));
+            defer a.free(got);
+            try testing.expectEqualSlices(u8, fresh[i], got);
+        }
+    }
+}
+
+test "charts and compositions on threads of their own, at more ratios than are kept, give the scenes of one thread" {
+    const a = testing.allocator;
+    const ratios = [_]f64{ 1, 1.25, 1.5, 1.75, 2, 2.5, 3 };
+    const Want = [ratios.len][]u8;
+    const Draw = struct {
+        composed: bool,
+        want: *Want,
+        /// The first ratio of a comparison, or null to write `want`.
+        first: ?usize = null,
+        fault: ?anyerror = null,
+
+        fn all(d: *@This()) void {
+            d.run() catch |err| {
+                d.fault = err;
+            };
+        }
+        fn run(d: *@This()) !void {
+            const gpa = testing.allocator;
+            const pm = (try tile57.bake.chartBytes(sample, null)) orelse return error.NoArchive;
+            defer tile57.freeBytes(pm);
+            const chart = try tile57.Chart.openBytes(pm, .pmtiles, null);
+            defer chart.deinit();
+            const src = (try tile57.compose.ComposeSource.open(gpa, &.{.{ .reader = chart.pmtilesReader().?, .cov = chart.decodedCoverage().? }}, null)) orelse return error.NoCoverage;
+            defer src.deinit();
+            for (0..if (d.first == null) ratios.len else 2 * ratios.len) |n| {
+                const i = ((d.first orelse 0) + n) % ratios.len;
+                const made = if (d.composed)
+                    try tile57.compose.renderGpuScene(src, -76.4828, 38.9764, 15.25, 320, 240, .day, &.{}, ratios[i])
+                else
+                    try chart.renderGpuScene(-76.4828, 38.9764, 15.25, 320, 240, .day, &.{}, ratios[i]);
+                defer made.deinit();
+                const got = std.mem.sliceAsBytes(made.scene.quads);
+                if (d.first == null) {
+                    if (got.len == 0) return error.EmptyScene;
+                    d.want[i] = try gpa.dupe(u8, got);
+                } else if (!std.mem.eql(u8, d.want[i], got)) return error.AnotherScene;
+            }
+        }
+    };
+    var want: [2]Want = @splat(@splat(&.{}));
+    defer for (want) |w| for (w) |one| a.free(one);
+    for (&want, 0..) |*w, k| {
+        var d: Draw = .{ .composed = k == 1, .want = w };
+        try d.run();
+    }
+    var draws: [4]Draw = undefined;
+    var threads: [draws.len]std.Thread = undefined;
+    var started: usize = 0;
+    {
+        defer for (threads[0..started]) |t| t.join();
+        for (&draws, &threads, 0..) |*d, *t, i| {
+            d.* = .{ .composed = i % 2 == 1, .want = &want[i % 2], .first = i * 2 };
+            t.* = try std.Thread.spawn(.{}, Draw.all, .{d});
+            started += 1;
+        }
+    }
+    for (draws) |d| if (d.fault) |err| return err;
+}
+
 const QueryClasses = struct {
     var seen: [8][16]u8 = undefined;
     var n: usize = 0;

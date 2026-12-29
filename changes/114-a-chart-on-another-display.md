@@ -1,0 +1,2 @@
+<!-- area: Fixes -->
+- **The symbols stay right when a window moves to a display with another density.** A graphics card draws the symbols from one sheet, and each density has a sheet of its own. For the tiles that it had already, tile57 kept the places of the old sheet, so wrong parts of symbols came on the chart. This was in `tile57_chart_gpu_scene` and `tile57_compose_gpu_scene`. The memory no longer grows with each such move.

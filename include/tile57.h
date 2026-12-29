@@ -1573,7 +1573,8 @@ typedef struct {
  * pass the SAME pixel_ratio to tile57_bake_sprite_mln for the texture you upload
  * — otherwise the UVs will not index it. It does NOT change any on-screen size
  * (a sprite quad is sized from its reference-px offsets); it only selects how
- * dense the atlas texels are, so symbols stay sharp on a HiDPI display. 0 => 1.
+ * dense the atlas texels are, so symbols stay sharp on a HiDPI display. It is above
+ * 0 and at most 16; another value gives TILE57_ERR_BADARG.
  *
  * On OK the caller owns the scene and MUST release it with
  * tile57_gpu_scene_free. On failure *out is zeroed and nothing needs freeing. */
