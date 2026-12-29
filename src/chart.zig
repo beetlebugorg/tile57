@@ -2512,7 +2512,7 @@ fn renderComposeGpuSceneInner(src: *compose_mod.ComposeSource, lon: f64, lat: f6
 
     const memory = heap.Watch.start(); // each tile above has its own
     const signs = try src.viewSigns(sa, groundOf(vt, lon, lat, w, h, 0, settings), step, vt.z, settings.ignore_scamin, true);
-    try signScene(sa, signs, vt.z, palette, settings, pixel_ratio, &parts, &cands);
+    try signScene(sa, signs, vt.z, 1, palette, settings, pixel_ratio, &parts, &cands);
     turnLabels(cands.items, lon);
     try parts.append(sa, try render.gpu.assembleLabels(sa, sa, cands.items, zoom, lat, settings.ignore_scamin));
 
@@ -2619,7 +2619,7 @@ var sign_stores: [3]?*sprite.CatalogStore = .{ null, null, null };
 var sign_lock: pmtiles.Lock = .{};
 
 /// A scene with the signs of areas that the view cuts, in the memory of `a`.
-fn signScene(a: std.mem.Allocator, signs: []const compose_mod.TileSigns, z: u8, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, pixel_ratio: f64, parts: *std.ArrayList(render.gpu.Scene), cands: *std.ArrayList(render.gpu.LabelCandidate)) !void {
+fn signScene(a: std.mem.Allocator, signs: []const compose_mod.TileSigns, z: u8, stretch: f64, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, pixel_ratio: f64, parts: *std.ArrayList(render.gpu.Scene), cands: *std.ArrayList(render.gpu.LabelCandidate)) !void {
     if (signs.len == 0) return;
     sign_lock.lock();
     defer sign_lock.unlock();
@@ -2633,7 +2633,7 @@ fn signScene(a: std.mem.Allocator, signs: []const compose_mod.TileSigns, z: u8, 
         gs.glyphs = atl.glyphs;
         gs.glyphs_bold = atl.glyphs_bold;
         gs.glyphs_italic = atl.glyphs_italic;
-        gs.stretch = render.gpu.VIEW_STRETCH;
+        gs.stretch = render.gpu.VIEW_STRETCH * stretch;
         gs.setTile(z, s.x, s.y);
         const surf = gs.asSurface();
         try surf.beginScene(z);
@@ -3983,6 +3983,19 @@ pub const Chart = struct {
         }
     };
 
+    /// The level that a view of this chart reads. A cell draws each level, and an archive
+    /// has a deepest one.
+    fn viewLevel(self: *const Chart, zoom: f64) ViewLevel {
+        return switch (self.backend) {
+            .reader => |*rd| .of(zoom, rd.header.max_zoom),
+            else => .{ .z = tile.viewLevel(zoom), .stretch = 1 },
+        };
+    }
+
+    fn levelTiles(level: ViewLevel, lon: f64, lat: f64, zoom: f64, w: u32, h: u32) scene.ViewTiles {
+        return scene.ViewTiles.initAt(lon, lat, level.z, w, h, @as(f32, @floatCast(tile.viewTilePx(zoom))) * level.stretch);
+    }
+
     /// Render a VIEW of the chart — centre + fractional zoom + pixel size —
     /// through the native S-52 pixel path: real portrayal, vector symbols,
     /// labels + declutter over the whole canvas. Returns PNG bytes (gpa-owned;
@@ -4094,7 +4107,7 @@ pub const Chart = struct {
         vs.view_rotation = rotation_rad; // contour-label uprightness + screen-frame declutter
         const surf = vs.asSurface();
 
-        var vt = viewTiles(lon, lat, zoom, w, h);
+        var vt = levelTiles(self.viewLevel(zoom), lon, lat, zoom, w, h);
         try surf.beginScene(vt.z);
         vs.tile_px = vt.pt;
         switch (self.backend) {
@@ -4172,15 +4185,16 @@ pub const Chart = struct {
         var parts = std.ArrayList(render.gpu.Scene).empty;
         var cands = std.ArrayList(render.gpu.LabelCandidate).empty;
 
-        var vt = viewTiles(lon, lat, zoom, w, h);
+        const level = self.viewLevel(zoom);
+        var vt = levelTiles(level, lon, lat, zoom, w, h);
         var failed: usize = 0;
         var total: usize = 0;
         var last_err: []const u8 = "";
         while (vt.next()) |t| {
             total += 1;
-            const key = GeomKey{ .handle = @intFromPtr(self), .z = t.z, .x = t.x, .y = t.y };
+            const key = GeomKey{ .handle = @intFromPtr(self), .step = @intFromFloat(level.stretch), .z = t.z, .x = t.x, .y = t.y };
             if (geomGet(key) == null) {
-                const built = self.renderTileGpuScene(t.z, t.x, t.y, palette, settings, pixel_ratio) catch |err| {
+                const built = self.tileGpuScene(level.stretch, t.z, t.x, t.y, palette, settings, pixel_ratio) catch |err| {
                     if (err == error.OutOfMemory or self.isSourceView() or self.tiles != null) return err;
                     failed += 1;
                     last_err = @errorName(err);
@@ -4200,7 +4214,7 @@ pub const Chart = struct {
         // re-shaping (that was cached per tile).
         if (self.backend == .reader) {
             const signs = try self.viewSigns(sa, &self.backend.reader, groundOf(vt, lon, lat, w, h, 0, settings), vt.z, settings.ignore_scamin, true);
-            try signScene(sa, signs, vt.z, palette, settings, pixel_ratio, &parts, &cands);
+            try signScene(sa, signs, vt.z, level.stretch, palette, settings, pixel_ratio, &parts, &cands);
         }
         turnLabels(cands.items, lon);
         try parts.append(sa, try render.gpu.assembleLabels(sa, sa, cands.items, zoom, lat, settings.ignore_scamin));
@@ -4218,6 +4232,11 @@ pub const Chart = struct {
     /// label may repeat across a seam — a host wanting cross-tile text runs the
     /// view-level label pass on top. Result owns its arena (GpuScene.deinit).
     pub fn renderTileGpuScene(self: *Chart, z: u8, x: u32, y: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, pixel_ratio: f64) !*GpuScene {
+        return self.tileGpuScene(1, z, x, y, palette, settings, pixel_ratio);
+    }
+
+    /// `stretch` is how many times wider than usual the view draws the tile.
+    fn tileGpuScene(self: *Chart, stretch: f64, z: u8, x: u32, y: u32, palette: render.resolve.PaletteId, settings: *const render.resolve.Settings, pixel_ratio: f64) !*GpuScene {
         const memory = heap.Watch.start();
         try self.prepareView(settings);
         const out = try gpa.create(GpuScene);
@@ -4239,7 +4258,7 @@ pub const Chart = struct {
         gs.glyphs = atl.glyphs;
         gs.glyphs_bold = atl.glyphs_bold;
         gs.glyphs_italic = atl.glyphs_italic;
-        gs.stretch = render.gpu.VIEW_STRETCH;
+        gs.stretch = render.gpu.VIEW_STRETCH * stretch;
         gs.setTile(z, x, y);
         const surf = gs.asSurface();
         try surf.beginScene(z);
@@ -4299,7 +4318,7 @@ pub const Chart = struct {
 
         self.label_cache.retarget(gpa, render.labelcache.epochOf(palette, settings));
 
-        var vt = viewTiles(lon, lat, zoom, w, h);
+        var vt = levelTiles(self.viewLevel(zoom), lon, lat, zoom, w, h);
         try surf.beginScene(vt.z);
         switch (self.backend) {
             .reader => |*rd| {
@@ -6672,6 +6691,25 @@ test "a view past the deepest zoom of an archive draws the deepest tiles larger"
     const past = try c.renderView(0, 0, 9, 64, 64, .day, &.{}, .ppm, null);
     defer freeBytes(past);
     try expectSameLand(east, past);
+
+    // A scene for the graphics card and a stream of calls have the same tile.
+    const Fills = struct {
+        n: usize = 0,
+        const V = render.vector;
+        fn fill(ctx: ?*anyopaque, _: *const V.CFeature, _: *const V.CWorldRings, _: V.CColor, _: c_int) callconv(.c) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            self.n += 1;
+        }
+    };
+    for ([_]f64{ 0, 1, 3, 7, 9 }) |z| {
+        const g = try c.renderGpuScene(0, 0, z, 64, 64, .day, &.{}, 1);
+        defer g.deinit();
+        try std.testing.expectEqual(z < 9, g.scene.vertices.len > 0);
+        for (g.scene.vertices) |v| try std.testing.expect(v.x >= 0 and v.x <= 0.5);
+        var fills = Fills{};
+        try c.renderSurfaceView(0, 0, z, 0, 64, 64, .day, &.{}, &.{ .ctx = &fills, .fill_area = Fills.fill, .stroke_line = undefined, .draw_symbol = undefined, .draw_text = undefined });
+        try std.testing.expectEqual(z < 9, fills.n > 0);
+    }
 }
 
 test "a view past the deepest zoom of a library draws the deepest tiles larger" {
