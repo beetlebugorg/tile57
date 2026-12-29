@@ -2234,10 +2234,9 @@ fn decodeTile(a: std.mem.Allocator, tt: pmtiles.TileType, raw: []const u8, far: 
 /// `deep_overscale` widens the ancestor window from the band fill-up (+1 zoom)
 /// to DEEP_OVERSCALE_DZ — the cross-BAND compose fallback: where the governing
 /// band has no data at all, the best coarser chart serves scaled up (the
-/// paper-chart / ECDIS overscale behaviour) instead of a void. An overview chart ends at
-/// level 7, and a berth chart of 1:1,000 begins at level 17 or 18. So the window goes from
-/// the one past the other, else the levels between them are empty.
-const DEEP_OVERSCALE_DZ: u8 = 12;
+/// paper-chart / ECDIS overscale behaviour) instead of a void. So the window goes from the
+/// last level of an overview chart to the deepest one that a view has.
+const DEEP_OVERSCALE_DZ: u8 = tile.MAX_VIEW_LEVEL - band.bandZooms(.overview).max;
 
 fn ownerTile(a: std.mem.Allocator, r: *pmtiles.Reader, cscl: i32, z: u8, tx: u32, ty: u32, deep_overscale: bool, far: bool) !?[]mvt.DecodedLayer {
     const tt = r.header.tile_type;
