@@ -30,3 +30,30 @@ export function lackingCharts(catalog) {
   return catalog.map(({ name, info }) => [name, info?.lacks ?? lacking(null)])
     .filter(([, lacks]) => lacks).map(([name, lacks]) => `${name}: ${lacks}`);
 }
+
+/** The count of the library. A withdrawn chart is never one of the charts. */
+export function countLine(catalog) {
+  const gone = catalog.filter((c) => isWithdrawn(c.info)).length, n = catalog.length - gone;
+  return `${n} chart${n === 1 ? "" : "s"} in the library` + (gone ? `, and ${gone} withdrawn` : "");
+}
+
+/** What a person must know of the places with no chart on the screen, as
+ * sentences. It takes what ChartStore.viewLacks returns. A withdrawn chart
+ * often has a new one with another name, so the sentence about it goes on with
+ * where to look: { noaa: "…" } is a link to the charts of NOAA. */
+export function lacksParts({ gray, withdrawn, broken, left }) {
+  const n = withdrawn.length, out = [];
+  if (gray) out.push("Your library has no chart where you see dashes.");
+  if (n) {
+    out.push(n === 1 ? "An old chart here is withdrawn." : `${n} old charts here are withdrawn.`);
+    const look = `Look for ${n === 1 ? "a new one" : "new ones"}`;
+    // The names of NOAA's charts begin with US.
+    out.push(withdrawn.every((name) => name.startsWith("US")) ? { noaa: `${look} at NOAA.` } : `${look}.`);
+  }
+  if (broken.length) out.push(`${shortList(broken)} did not open.`);
+  if (left) out.push(`Zoom in to see ${left} more chart${left === 1 ? "" : "s"}.`);
+  return out;
+}
+
+/** The same as one line of text, or "". */
+export const lacksLine = (lacks) => lacksParts(lacks).map((p) => p.noaa ?? p).join(" ");

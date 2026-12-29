@@ -38,6 +38,7 @@ pub const SCHEMA_VERSION = "tile57/4";
 // MapLibre style.json generation lives in maplibre.zig.
 pub const Options = @import("maplibre.zig").Options;
 pub const json = @import("maplibre.zig").json;
+pub const BEARING_CLASSES = @import("maplibre.zig").BEARING_CLASSES;
 pub const displayDenom = @import("maplibre.zig").displayDenom;
 pub const displayDenomZ = @import("maplibre.zig").displayDenomZ;
 pub const scaminDisplayZoom = @import("maplibre.zig").scaminDisplayZoom;

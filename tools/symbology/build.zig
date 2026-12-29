@@ -117,12 +117,14 @@ fn web(b: *std.Build, step: *std.Build.Step, ztk_dep: *std.Build.Dependency, opt
     // The small ztcl of the app, in place of the full one of ztk: the page
     // loads less.
     base.ztcl = smallZtcl(b, ztk_dep, base.target, base.optimize, true);
-    // The engine draws the picture of the Inspector at each move. For speed it is a
-    // little larger than with the small build that ztk and ztcl have.
+    // The engine draws the picture of the Inspector at each move. The parts that draw
+    // are built for speed, and the others are small, as ztk and ztcl are. The page has
+    // a limit of its size (test/web-smoke.mjs).
     const engine: std.builtin.OptimizeMode = if (base.optimize == .debug) .debug else .fast;
     const wasi = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .wasi, .abi = .musl });
 
     const tcl_mod = b.dependency("tile57_tcl", .{ .target = wasi, .optimize = engine, .@"lua-rules" = true }).module("tile57_tcl");
+    if (engine != .debug) small(b, tcl_mod, base.optimize);
     tcl_mod.addImport("ztcl", base.ztcl);
     const commands = b.createModule(.{
         .root_source_file = b.path("web.zig"),
@@ -137,7 +139,7 @@ fn web(b: *std.Build, step: *std.Build.Step, ztk_dep: *std.Build.Dependency, opt
     const wasm = b.addExecutable(.{ .name = "ztk", .root_module = b.createModule(.{
         .root_source_file = b.path("web_root.zig"),
         .target = wasi,
-        .optimize = engine,
+        .optimize = base.optimize,
         .strip = true,
         .link_libc = true,
         .imports = &.{.{ .name = "ztk_web", .module = ztk.webWasm(b, base, .{ .extensions = commands, .drop = "terminal,webview" }).root_module }},
@@ -178,6 +180,25 @@ fn web(b: *std.Build, step: *std.Build.Step, ztk_dep: *std.Build.Dependency, opt
         step.dependOn(&b.addInstallFileWithDir(b.path(b.fmt("../../docs/catalogue/{s}", .{name})), into, b.fmt("data/{s}", .{name})).step);
     // The chart that the Inspector shows in a build with no chart cases.
     step.dependOn(&b.addInstallFileWithDir(b.path("../../bindings/go/testdata/US5MD1MC.000"), into, "data/US5MD1MC.000").step);
+}
+
+/// Sets the build mode of the binding, and of the modules of the engine that a move
+/// of the picture does not wait for: they read a file or run once for a chart.
+fn small(b: *std.Build, mod: *std.Build.Module, mode: std.builtin.OptimizeMode) void {
+    const once = [_][]const u8{ "portray", "s101", "s57", "iso8211", "style", "sprite", "compose", "bundle", "zipsrc", "auxfiles", "catalog", "errors", "jsonlimit", "tile57", "engine", "buildinfo" };
+    mod.optimize = mode;
+    var seen: std.AutoArrayHashMapUnmanaged(*std.Build.Module, void) = .empty;
+    seen.put(b.allocator, mod, {}) catch @panic("OOM");
+    var i: usize = 0;
+    while (i < seen.count()) : (i += 1) {
+        var it = seen.keys()[i].import_table.iterator();
+        while (it.next()) |e| {
+            for (once) |name| if (std.mem.eql(u8, name, e.key_ptr.*)) {
+                e.value_ptr.*.optimize = mode;
+            };
+            seen.put(b.allocator, e.value_ptr.*, {}) catch @panic("OOM");
+        }
+    }
 }
 
 /// The names of the files of app/, sorted.

@@ -191,8 +191,8 @@ typedef struct {
 typedef struct tile57_inventory tile57_inventory;
 
 /* Report the files under `path` that look like charts. `path` is one file, or
- * a directory walked to the bottom. An exchange set still in its .zip is out
- * of scope: an entry inflates before it can be read.
+ * a directory walked to the bottom. For an exchange set
+ * still in its .zip, see tile57_zip_inventory.
  *
  * An extension shortlists the files to open (.000 through .999, .pmtiles,
  * .mbtiles, .kap, .bsb). The file then states what it is: a dataset states its
@@ -462,7 +462,8 @@ tile57_status tile57_bake_rasters(const char *const *in_paths, const char *const
  *
  * Every call opens the archive, works, and closes it. Walking the central
  * directory of that 27,680-entry archive costs about 8 ms, so there is no
- * handle to hold, close, or keep off another thread.
+ * handle to hold, close, or keep off another thread. tile57_zip_open is for an app
+ * that opens the charts themselves, with no bake.
  *
  * `names` are entry names exactly as tile57_zip_list reports them. Destinations
  * are always the CALLER's `out_paths`, never a name from the archive, so an
@@ -605,6 +606,31 @@ tile57_status tile57_chart_open_source(const char *path, tile57_chart **out, til
  * The chart file is read again when the rules run. A file that changed since the open
  * gives TILE57_ERR_IO: close the chart and open it again. */
 tile57_status tile57_chart_open_tiles(const char *path, tile57_chart **out, tile57_error *err);
+
+/* A ZIP whose charts open in place, with nothing unpacked to the disk. The handle has
+ * the list of the entries and no chart data, and it keeps no file open. */
+typedef struct tile57_zip tile57_zip;
+tile57_status tile57_zip_open(const char *path, tile57_zip **out, tile57_error *err);
+
+/* Charts from the ZIP can stay open longer than the handle. NULL is a no-op. */
+void tile57_zip_close(tile57_zip *zip);
+
+/* tile57_chart_open_tiles for the entry `name` of an open ZIP: a base file (.000), with
+ * the name that tile57_zip_list gives. Its updates come from the same ZIP. Some threads
+ * can open charts of one handle at the same time.
+ *
+ * The rules read the chart in the ZIP again. A ZIP that is gone or has other data
+ * then gives an error from that call and in tile57_chart_tiles_status, and never an
+ * empty tile. */
+tile57_status tile57_zip_open_tiles(tile57_zip *zip, const char *name, tile57_chart **out,
+                                    tile57_error *err);
+
+/* The rows of tile57_inventory_open for the charts and updates in an open ZIP, in the
+ * order of their names. `path` is the name of the entry, and `bytes` its size when it is
+ * unpacked. An entry that is damaged or is no chart has a reason. The ZIP can close
+ * before the inventory. The call reads each entry once, so keep it off the thread of the
+ * window. Read and close the result as each other inventory. */
+tile57_status tile57_zip_inventory(tile57_zip *zip, tile57_inventory **out, tile57_error *err);
 
 /* What happened when a chart from tile57_chart_open_tiles last had to be made ready or
  * to make a tile: TILE57_OK, or the error with its reason in err. A call of the

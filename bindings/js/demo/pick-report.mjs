@@ -10,6 +10,7 @@
 // op); this module only ranks the set (pick-model.mjs) and renders it.
 
 import { rankPick } from "./pick-model.mjs";
+import { SMALL_SCREEN } from "./view.mjs";
 
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
 
@@ -260,6 +261,35 @@ export const PICK_STYLE = `
   @media (max-width:560px) {
     #pick { flex-direction:column; width:min(400px, calc(100vw - 24px)); }
     #pick-list { flex:0 0 auto; max-height:160px; border-right:none; border-bottom:1px solid var(--ui-border-2); }
+  }
+  /* Under the label "Not for navigation", where the two would meet. */
+  @media (max-width:1240px) { #pick { top:calc(52px + env(safe-area-inset-top,0px)); } }
+  /* A small screen: the report comes up from below, as the settings do, and
+     the chart stays in sight. The objects are one row to push sideways. */
+  @media ${SMALL_SCREEN} {
+    #pick, #pick.solo { left:0; right:0; top:auto; bottom:0; width:auto; max-height:58%; flex-direction:column;
+      border-width:1px 0 0; border-radius:18px 18px 0 0; }
+    #pick-list { flex:none; flex-direction:row; max-height:none; overflow:auto hidden; padding:8px 10px;
+      border-right:none; border-bottom:1px solid var(--ui-border-2); }
+    .pl-head { display:none; }
+    .pl-rows, .pl-notes { flex:none; display:flex; padding:0; border:0; }
+    .pl-row { flex:none; justify-content:center; width:auto; max-width:200px; min-height:44px; margin:0 2px; padding:5px 12px; }
+    .pl-row .pl-title { font-size:15px; }
+    .pl-row .pl-sub { font-size:13px; }
+    .pd-head { align-items:center; padding:6px 6px 6px 20px; }
+    .pd-title { font-size:18px; }
+    .pd-sub, .pd-foot { font-size:14px; }
+    #pick-copy, #pick-close { width:44px; height:44px; padding:0; font-size:18px; }
+    .pd-scroll { padding:8px 20px 10px; }
+    .pd-row, .pd-note, .pd-empty { font-size:15px; }
+    .pd-raw { font-size:13px; }
+    .pd-foot { padding-left:20px; }
+    .pd-fold { min-height:44px; padding:0 20px; font-size:15px; }
+    .pd-floor { padding-bottom:env(safe-area-inset-bottom,0px); }
+  }
+  @media (max-height:500px) and (orientation:landscape) {
+    #pick, #pick.solo { left:auto; top:0; width:min(400px, 56%); max-height:none; border-width:0 0 0 1px; border-radius:0;
+      padding-right:env(safe-area-inset-right,0px); }
   }
 `;
 

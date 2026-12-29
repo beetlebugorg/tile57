@@ -6,7 +6,8 @@
 
 import { GpuRenderer } from "../gpu-renderer.mjs";
 import { makeRpc } from "../worker-rpc.mjs";
-import { STYLE, CHROME } from "./view.mjs";
+import { withEngine } from "../bake-pool.mjs";
+import { STYLE, CHROME, SMALL_SCREEN, NOAA_ENC_URL } from "./view.mjs";
 import { PICK_STYLE, PICK_CHROME, PickReport } from "./pick-report.mjs";
 import {
   cam, viewW, viewH, screenToWorld, worldToScreen, worldToLonLat, lonLatToWorld,
@@ -16,17 +17,20 @@ import { wireGestures } from "./gestures.mjs";
 import { keepGpu } from "./keep-gpu.mjs";
 import { ChartStore } from "./chart-store.mjs";
 import { ChartImporter } from "./import.mjs";
-import { isWithdrawn, lackingCharts, shortList } from "./report.mjs";
+import { countLine, isWithdrawn, lackingCharts, lacksParts, shortList } from "./report.mjs";
 import { loadStored, saveStored, SCHEMES } from "./mariner.mjs";
 import { renderSettings } from "./settings-panel.mjs";
+import { askAgreement, AGREEMENT_STYLE, AGREEMENT_CHROME } from "./agreement.mjs";
+import { findSample, fetchSample } from "./sample.mjs";
 
 const q = new URLSearchParams(location.search);
 
 // ---- chrome ---------------------------------------------------------------
 const root = document.getElementById("root");
-root.innerHTML = `<style>${STYLE}${PICK_STYLE}</style>${CHROME}${PICK_CHROME}`;
+root.innerHTML = `<style>${STYLE}${PICK_STYLE}${AGREEMENT_STYLE}</style>${CHROME}${PICK_CHROME}${AGREEMENT_CHROME}`;
 const $ = (id) => root.querySelector(`#${id}`);
 const canvas = $("map"), img = $("mapimg");
+const small = matchMedia(SMALL_SCREEN);
 
 function toast(msg, error = false) {
   const el = document.createElement("div");
@@ -59,12 +63,23 @@ const dpr = Math.min(devicePixelRatio || 1, 2);
 const SCENE_MARGIN = Math.min(3, Math.max(1, parseFloat(q.get("margin")) || 1.6));
 const store = new ChartStore(rpc, {
   margin: SCENE_MARGIN,
-  maxOpen: Math.min(128, Math.max(4, parseInt(q.get("open")) || 64)),
+  maxOpen: Math.min(256, Math.max(4, parseInt(q.get("open")) || 128)),
 });
 const importer = new ChartImporter(rpc, store, {
   workerUrl, wasmUrl,
-  workers: Math.min(8, Math.max(1, parseInt(q.get("workers")) || Math.min(4, (navigator.hardwareConcurrency || 2) - 1))),
+  // A phone closes a page that takes too much memory, so it bakes one chart at a time.
+  workers: Math.min(8, Math.max(1, parseInt(q.get("workers")) || (small.matches ? 1 : Math.min(4, (navigator.hardwareConcurrency || 2) - 1)))),
 });
+// The pictures of the symbols and letters come from an engine that ends after
+// them, or from the page's own when no second one starts.
+// One at a time, so the last choice of colors is also the last to arrive.
+let lastPictures = Promise.resolve();
+const pictures = (work) => lastPictures = lastPictures.catch(() => {})
+  .then(() => withEngine(workerUrl, wasmUrl, work))
+  .catch((e) => {
+    console.warn("pictures of the symbols:", e);
+    return work(rpc);
+  });
 
 const initPromise = rpc("init", { wasmUrl }); // engine downloads while we set up
 await store.openLibrary();
@@ -89,7 +104,7 @@ applySchemeChrome();
 
 let gpu = null, gpuWhy = "";
 const createGpu = async () =>
-  GpuRenderer.create(canvas, dpr, await rpc("gpuAssets", { pixelRatio: dpr, scheme: schemeIdx() }));
+  GpuRenderer.create(canvas, dpr, await pictures((ask) => ask("gpuAssets", { pixelRatio: dpr, scheme: schemeIdx() })));
 if (q.get("png")) gpuWhy = "?png=1";
 else if (!isSecureContext) gpuWhy = "insecure context - WebGPU needs https or localhost";
 else if (!GpuRenderer.supported()) gpuWhy = "navigator.gpu is not exposed";
@@ -108,7 +123,9 @@ if (!gpu) {
   img.style.display = "block";
   if (gpuWhy !== "?png=1") toast(`PNG fallback: ${gpuWhy}`, false);
 }
-const showEngine = () => { $("attr-engine").textContent = `tile57 ${version} · ${gpu ? "WebGPU" : "PNG"}`; };
+const showEngine = () => {
+  for (const el of root.querySelectorAll(".engine")) el.textContent = `tile57 ${version} · ${gpu ? "WebGPU" : "PNG"}`;
+};
 showEngine();
 
 function sizeCanvas() {
@@ -178,14 +195,13 @@ async function rebuild() {
   rebuilding = true;
   const t0 = performance.now();
   const [w, h] = renderDims();
+  let set = null;
   try {
-    const set = await store.ensureView();
+    set = await store.ensureView();
     lastSet = set;
     if (!set.compose && !set.chart) {
       if (gpu) { gpu.disposeScene(); gpu.draw(cam); } else img.removeAttribute("src");
       sceneCam = { ...cam };
-      const withdrawn = store.chartsInView().some((c) => isWithdrawn(c.info));
-      sub(withdrawn ? "no charts cover this view: the producer withdrew the chart" : "no charts cover this view");
     } else {
       const view = { compose: set.compose, chart: set.chart, lon: cam.lon, lat: cam.lat, zoom: cam.zoom, w, h, mariner };
       if (gpu) {
@@ -204,13 +220,14 @@ async function rebuild() {
       }
       sceneCam = { ...cam };
       if (!gpu) pngPlace();
-      const el = $("db-sub"); // the view is drawn: an earlier fault is past
-      if (el.classList.contains("bad") || el.textContent.startsWith("no charts")) sub("");
       saveView();
     }
+    if ($("db-sub").classList.contains("bad")) sub(""); // an earlier fault is past
+    showLacks(store.viewLacks());
   } catch (e) {
     console.error(e);
-    sub(`render failed: ${e.message}`, true);
+    if (/memory/i.test(e.message) && set?.compose && store.takeLess()) rebuildAgain = true; // with fewer charts
+    else sub(`render failed: ${e.message}`, true);
     lastSet = { compose: store.compose, chart: 0 }; // a tap asks no closed set
   }
   rebuilding = false;
@@ -220,7 +237,20 @@ async function rebuild() {
 }
 
 // ---- the data card --------------------------------------------------------
+function showLacks(lacks) {
+  $("db-lacks").replaceChildren(...lacksParts(lacks).flatMap((part) => {
+    if (typeof part === "string") return [part, " "];
+    const a = document.createElement("a");
+    Object.assign(a, { href: NOAA_ENC_URL, target: "_blank", rel: "noopener", textContent: part.noaa });
+    return [a, " "];
+  }));
+}
 let cursorLL = null;
+// 38.974 as 38°58.4′N, which is short enough for a phone
+const degMin = (v, plus, minus) => {
+  const m = Math.round(Math.abs(v) * 600);
+  return `${Math.floor(m / 600)}°${((m % 600) / 10).toFixed(1).padStart(4, "0")}′${v < 0 ? minus : plus}`;
+};
 function hud() {
   const on = store.catalog.length > 0;
   $("databox").hidden = !on;
@@ -228,8 +258,9 @@ function hud() {
   if (!on) return;
   $("hud-scale").textContent = `1:${Math.round(scaleDenom(cam.zoom, cam.lat)).toLocaleString()}`;
   $("hud-z").textContent = `z${cam.zoom.toFixed(1)}`;
-  const [lon, lat] = cursorLL ?? [cam.lon, cam.lat];
-  $("hud-coord").textContent = `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+  // A small screen has no cursor: a finger leaves none, so it is the middle of the view.
+  const [lon, lat] = (!small.matches && cursorLL) || [cam.lon, cam.lat];
+  $("hud-coord").textContent = small.matches ? `${degMin(lat, "N", "S")} ${degMin(lon, "E", "W")}` : `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
   const hdg = Math.round((((-cam.rot * 180) / Math.PI) % 360 + 360) % 360);
   $("hud-hdg").textContent = hdg ? ` ↑${String(hdg).padStart(3, "0")}°` : "";
   $("needle").style.transform = `rotate(${cam.rot}rad)`;
@@ -249,7 +280,12 @@ function progress(done, total, label) {
 }
 
 // ---- importing ------------------------------------------------------------
+let importing = 0;
 async function importFiles(files, { view = null, keep = true } = {}) {
+  importing++;
+  try { return await importCharts(files, view, keep); } finally { importing--; hud(); }
+}
+async function importCharts(files, view, keep) {
   const { added, failed, warned, skipped } = await importer.loadFiles(files, {
     progress,
     onChart: () => hud(),
@@ -262,11 +298,13 @@ async function importFiles(files, { view = null, keep = true } = {}) {
   if (!added.length) { hud(); return { added, skipped }; }
   if (view) Object.assign(cam, view, { rot: 0 });
   else fitTo(added);
-  sub(`${store.catalog.length} chart${store.catalog.length > 1 ? "s" : ""} in the library`);
+  sub(countLine(store.catalog));
   await rebuild();
   return { added, skipped };
 }
-window.tile57Drops.handler = (files) => importFiles(files);
+// A person who brings charts has answered the question about the sample.
+const openOwn = (files) => { if ($("agreement").open) $("agreement").close(); return importFiles(files); };
+window.tile57Drops.handler = openOwn;
 // The charts of the page with what their files report, for a check of the page.
 window.tile57Drops.charts = () => store.catalog;
 if (window.tile57Drops.pending.length) importFiles(window.tile57Drops.pending.splice(0));
@@ -280,25 +318,35 @@ const start = (() => {
   return Math.abs(lat) < 85 && Math.abs(lon) <= 180 && zoom >= 0 && zoom <= 20 ? { lat, lon, zoom } : null;
 })();
 
-// The bundled sample (staged by the docs workflow; absent locally is fine).
-fetch("./sample.zip", { method: "HEAD" }).then((r) => {
-  if (!r.ok) return;
-  const btn = document.createElement("button");
-  btn.className = "cta";
-  btn.textContent = "⛵ Or try a sample harbor";
-  btn.style.marginTop = "8px";
-  btn.addEventListener("click", async () => {
-    btn.disabled = true;
-    const blob = await (await fetch("./sample.zip")).blob();
+// The sample harbor: the page asks for NOAA's agreement, and then the charts are there.
+let sample = null;
+async function openSample() {
+  if (!sample || !(await askAgreement(root, sample.agreement, sample.day))) return;
+  try {
     // The page offers the sample of the day on each visit, so none is saved: a
     // saved chart would stay after its producer withdrew it.
-    const { added, skipped } = await importFiles([new File([blob], "sample.zip")], { view: start, keep: false });
-    const day = await fetch("./charts.json").then((r) => r.json()).then((j) => j.fetched).catch(() => null);
+    progress(0, 0, "Loading the sample charts");
+    const { added, skipped } = await importFiles(await fetchSample(), { view: start, keep: false });
     // Only the charts of the sample are of that day. One that a person had before stays.
-    if (day) sub(`${added.length} charts, as NOAA had them on ${day}` + (skipped ? `, and ${skipped} of your own that you had before` : ""));
-  });
-  root.querySelector("#welcome .card .cta").after(document.createElement("br"), btn);
-}).catch(() => {});
+    if (sample.day) sub(`${added.length} chart${added.length === 1 ? "" : "s"}, as NOAA had them on ${sample.day}` + (skipped ? `, and ${skipped} of your own that you had before` : ""));
+  } catch (e) {
+    console.error(e);
+    progress(0, -1);
+    hud();
+    toast(e.message, true);
+  }
+}
+$("sample").addEventListener("click", openSample);
+
+// A phone and a tablet can drop nothing on a page, so they pick a file.
+const picker = $("picker");
+for (const b of root.querySelectorAll(".open-chart")) b.addEventListener("click", () => picker.click());
+picker.addEventListener("change", () => {
+  const files = [...picker.files];
+  picker.value = ""; // the same file can come again
+  drawer.classList.remove("open");
+  if (files.length) openOwn(files);
+});
 
 // ---- gestures + controls --------------------------------------------------
 wireGestures(surface, root, {
@@ -330,11 +378,13 @@ $("fs").addEventListener("click", () =>
   document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen());
 addEventListener("resize", () => { sizeCanvas(); if (gpu) redraw(); scheduleRebuild(200); });
 
-$("lib").addEventListener("click", async () => {
+async function clearLibrary() {
   if (!confirm("Clear the chart library and reload the page?")) return;
   await store.clear();
   location.reload();
-});
+}
+$("lib").addEventListener("click", clearLibrary);
+$("remove").addEventListener("click", clearLibrary);
 
 // ---- scheme + settings ----------------------------------------------------
 async function applyMariner(patch) {
@@ -348,7 +398,9 @@ async function applyMariner(patch) {
         // Await the swap: the rebuild below reads gpu.halo for the SDF text
         // pass and the clear colour, and an un-awaited swap left them one
         // scheme behind until the next camera move rebuilt again.
-        await gpu.setScheme(mariner.scheme, await rpc("spriteAtlas", { pixelRatio: dpr, scheme: schemeIdx() }));
+        const { scheme } = mariner, look = { pixelRatio: dpr, scheme: schemeIdx() };
+        const [sprites, noData] = await pictures(async (ask) => [await ask("spriteAtlas", look), await ask("noDataCell", look)]);
+        await gpu.setScheme(scheme, sprites, noData);
       } catch (e) {
         console.warn("scheme atlas:", e);
       }
@@ -360,9 +412,21 @@ $("scheme").addEventListener("click", () =>
   applyMariner({ scheme: SCHEMES[(schemeIdx() + 1) % SCHEMES.length] }));
 
 const drawer = $("drawer");
-const renderPanel = () => renderSettings($("settings-body"), mariner, (key, value) => {
-  applyMariner({ [key]: value });
-  renderPanel(); // groups are unit-aware; re-render keeps rows current
+const renderPanel = () => {
+  renderSettings($("settings-body"), mariner, (key, value) => {
+    applyMariner({ [key]: value });
+    renderPanel(); // groups are unit-aware; re-render keeps rows current
+  });
+  for (const b of $("light").children) {
+    b.classList.toggle("sel", b.value === mariner.scheme);
+    b.setAttribute("aria-pressed", b.value === mariner.scheme);
+  }
+  $("remove").hidden = !store.catalog.some((c) => !c.visit); // the sample is not saved
+};
+$("light").addEventListener("click", (e) => {
+  if (!e.target.value) return;
+  applyMariner({ scheme: e.target.value });
+  renderPanel();
 });
 $("settings").addEventListener("click", () => {
   drawer.classList.toggle("open");
@@ -383,10 +447,14 @@ await store.loadSaved((n, total) => splash(`Indexing the library - ${n} of ${tot
 hud();
 if (store.catalog.length) {
   if (!restoreView()) fitTo(store.catalog);
-  sub(`${store.catalog.length} chart${store.catalog.length > 1 ? "s" : ""} in the library`);
+  sub(countLine(store.catalog));
   await rebuild();
-  const lacks = lackingCharts(store.catalog);
+  // The line about the view names the withdrawn charts.
+  const lacks = lackingCharts(store.catalog.filter((c) => !isWithdrawn(c.info)));
   if (lacks.length) toast(shortList(lacks), true);
 } else {
+  sample = await findSample();
+  $("sample").hidden = !sample;
   splashDone();
+  if (sample && !store.catalog.length && !importing) openSample();
 }

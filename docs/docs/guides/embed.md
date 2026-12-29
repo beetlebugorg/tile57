@@ -36,6 +36,8 @@ tile57_compose_open(charts, count, partition_path, &c, &err);
 - When a call of the compositor fails, `tile57_chart_tiles_status` tells which chart failed and why.
 - When a chart file changes, close its handle and open it again.
 
+The charts can also stay in the ZIP of the download. Open the ZIP once with `tile57_zip_open`, and each chart with `tile57_zip_open_tiles`, with the name that `tile57_zip_list` gives. Keep the ZIP file at its place while its charts are open.
+
 The next section makes archives of the charts. They open faster and need less memory. A library can have both kinds.
 
 ## Bake the charts of the user

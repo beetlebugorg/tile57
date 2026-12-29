@@ -18,7 +18,7 @@ export { Tile57 } from "./tile57.mjs";
 export { MemFS, WasiShim } from "./wasi-shim.mjs";
 export { GpuRenderer, ATLAS, lonLatToWorld, worldToLonLat, scaleDenom } from "./gpu-renderer.mjs";
 export { makeRpc } from "./worker-rpc.mjs";
-export { BakePool } from "./bake-pool.mjs";
+export { BakePool, withEngine } from "./bake-pool.mjs";
 export { ChartLibrary } from "./chart-library.mjs";
 
 import { Tile57 } from "./tile57.mjs";

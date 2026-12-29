@@ -139,6 +139,20 @@ pub fn writeWhole(io: std.Io, path: []const u8, bytes: []const u8) !void {
 
 /// A zip opened for reading charts. Read-only once opened, so any number of
 /// threads may `readAlloc`/`extractTo` from one `Archive` at the same time.
+/// The hash of the file from byte `at` to its end, and of `at`.
+fn hashFrom(fr: *std.Io.File.Reader, at: u64) !u64 {
+    try fr.seekTo(at);
+    var h = std.hash.Wyhash.init(at);
+    while (true) {
+        const part = fr.interface.peekGreedy(1) catch |e| switch (e) {
+            error.EndOfStream => return h.final(),
+            error.ReadFailed => return fr.err orelse e,
+        };
+        h.update(part);
+        fr.interface.toss(part.len);
+    }
+}
+
 pub const Archive = struct {
     gpa: Allocator,
     arena: std.heap.ArenaAllocator,
@@ -153,6 +167,8 @@ pub const Archive = struct {
     /// Entries `open` dropped because their name was unusable: unsafe as a
     /// relative path (`isSafeEntryName`), or longer than the name buffer.
     rejected: usize,
+    /// The hash of the central directory and of all after it: see `changed`.
+    directory: u64,
 
     /// Walk the central directory. Directory entries (trailing '/') are left
     /// out, because they are never charts. Entries whose name is unusable as a
@@ -182,6 +198,7 @@ pub const Archive = struct {
         const cd_end = std.math.add(u64, it.cd_zip_offset, it.cd_size) catch return Error.BadCentralDirectory;
         if (cd_end > file_size) return Error.BadCentralDirectory;
         if (it.cd_record_count > it.cd_size / @sizeOf(zip.CentralDirectoryFileHeader)) return Error.BadCentralDirectory;
+        const directory = try hashFrom(&fr, it.cd_zip_offset);
 
         var entries: std.ArrayList(Entry) = .empty;
         errdefer entries.deinit(gpa);
@@ -279,7 +296,20 @@ pub const Archive = struct {
             .by_name = by_name,
             .by_dir = by_dir,
             .rejected = rejected,
+            .directory = directory,
         };
+    }
+
+    /// True when the file at the path has another list of entries now than `open` saw.
+    /// The list has the size and the CRC of each entry, so another entry, a new one, or
+    /// one that is gone changes it. An error when the file is gone or is no ZIP.
+    pub fn changed(self: *const Archive, io: std.Io) !bool {
+        const f = try std.Io.Dir.cwd().openFile(io, self.path, .{});
+        defer f.close(io);
+        var rbuf: [64 * 1024]u8 = undefined;
+        var fr = f.reader(io, &rbuf);
+        const it = try zip.Iterator.init(&fr);
+        return try hashFrom(&fr, it.cd_zip_offset) != self.directory;
     }
 
     pub fn deinit(self: *Archive) void {

@@ -1,6 +1,6 @@
 // The tests of report.mjs: node bindings/js/demo/report-test.mjs
 import assert from "node:assert/strict";
-import { lacking, lackingCharts, shortList } from "./report.mjs";
+import { lacking, lackingCharts, lacksLine, lacksParts, shortList } from "./report.mjs";
 
 const report = (source, complete = source?.complete) => ({ complete, charts: [{ name: "US5X", source }], lost: [] });
 const good = { looked: true, complete: true, cancelled: false, missingRecords: 0, unused: [] };
@@ -26,4 +26,12 @@ assert.deepEqual(lackingCharts([
 ["B: x", "C: the archive does not say which updates are in it"]);
 assert.equal(shortList(["a", "b", "c"]), "a; b (+1 more)");
 assert.equal(shortList(["a"]), "a");
+
+// A withdrawn chart often has a new one with another name: the page says where
+// to look, with a link when all of them are NOAA's.
+const gone = (...withdrawn) => ({ gray: false, withdrawn, broken: [], left: 0 });
+assert.deepEqual(lacksParts(gone("US2EC03M")), ["An old chart here is withdrawn.", { noaa: "Look for a new one at NOAA." }]);
+assert.equal(lacksLine(gone("US2EC03M", "US4CN22M")), "2 old charts here are withdrawn. Look for new ones at NOAA.");
+assert.deepEqual(lacksParts(gone("US2EC03M", "GB4X0000")), ["2 old charts here are withdrawn.", "Look for new ones."]);
+assert.deepEqual(lacksParts(gone()), []);
 console.log("report-test: ok");

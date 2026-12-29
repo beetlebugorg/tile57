@@ -32,6 +32,8 @@ pub const Chart = chart.Chart;
 /// The checked S-57 record and point cache for live views.
 pub const SourceCache = chart.SourceCache;
 pub const retainSources = chart.retainSources;
+/// A ZIP with charts that `Chart.openTilesZip` opens in place.
+pub const ZipSet = chart.ZipSet;
 pub const Format = chart.Format;
 pub const ChartInput = chart.ChartInput;
 /// The open of one source chart (.000), S-57 or native S-101, with its updates:
@@ -217,6 +219,7 @@ fn bakeAssets(io: std.Io, gpa: std.mem.Allocator, catalog_dir: []const u8) !Bake
 pub const Inventory = chart.Inventory;
 pub const inventory = struct {
     pub const open = chart.inventoryOpen;
+    pub const ofZip = chart.inventoryOfZip;
     pub const Row = chart.InventoryRow;
     pub const FileKind = chart.FileKind;
     pub const Standard = chart.Standard;
@@ -289,6 +292,8 @@ pub const style = struct {
     pub const SCHEMA_VERSION = mod.SCHEMA_VERSION;
     pub const Options = mod.Options;
     pub const json = mod.json;
+    /// The lines whose important text is their bearing: it gives way to the text of a light.
+    pub const BEARING_CLASSES = mod.BEARING_CLASSES;
     pub const displayDenom = mod.displayDenom;
     pub const displayDenomZ = mod.displayDenomZ;
     /// CSS px in one mm: the scale of the lines and of the symbols.
