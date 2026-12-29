@@ -2,9 +2,8 @@
 //! module self-tests via `zig build test`. The scene baker and the tile
 //! compositor use it to decide which cell owns each tile.
 //!
-//!   * `boolean`   — a Martinez–Rueda–Feito polygon boolean (union / intersection
-//!     / difference / symmetric-difference) on integer coordinates, with
-//!     overlap-edge typing and a deterministic total order, plus `unionAll`.
+//!   * `boolean`   — the union, the common part, and the difference of polygons on
+//!     integer coordinates, with snap rounding, plus `unionAll`.
 //!   * `faces`     — one outer ring for each part of an area whose parts touch.
 //!   * `plane`     — the per-tier coverage partition (`ownedAtTier`), the FULL /
 //!     EMPTY / SEAM tile classifier (`EdgeGrid`), and `clipLineOutsidePolys`.

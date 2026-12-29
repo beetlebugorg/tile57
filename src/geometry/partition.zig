@@ -397,11 +397,12 @@ pub const MAGIC = [4]u8{ 'T', '5', '7', 'P' };
 // 4: per-face input digests + (name,date) identity — incremental adoption
 // 5: the checksum at the end
 // 6: a map from zoom 0 on
-pub const FORMAT_VERSION: u32 = 6;
+// 7: the ownership by snap rounding (boolean.zig): no piece of a chart is missing
+pub const FORMAT_VERSION: u32 = 7;
 
 pub const LoadError = error{
     BadMagic,
-    UnsupportedVersion, // v4 and earlier: no checksum; rebuild fresh
+    UnsupportedVersion, // an older generation: rebuild fresh
     /// The bytes are not the ones that `serialize` wrote.
     BadChecksum,
     Truncated,

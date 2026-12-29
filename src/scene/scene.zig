@@ -19,7 +19,7 @@ const mvt = @import("tiles").mvt;
 const mlt = @import("tiles").mlt;
 const render = @import("render");
 const style = @import("style");
-const geometry = @import("geometry"); // Martinez boolean; `geo` is a common param name here
+const geometry = @import("geometry"); // `geo` is a common param name here
 const rs = render.surface;
 
 /// The banded multi-cell ENC_ROOT -> PMTiles baker (folded in: it is the
@@ -298,7 +298,14 @@ fn dangerShape(a: Allocator, prim: u8, geo: []const []s57.LonLat, z: u8, x: u32,
                 if (p.x == q.x and p.y == q.y) continue;
                 try bands.append(a, try a.dupe([]const geometry.boolean.Pt, &.{try a.dupe(geometry.boolean.Pt, &bandOf(p, q))}));
             }
-            for (try geometry.boolean.unionAll(a, bands.items)) |ring| {
+            const joined = geometry.boolean.unionAll(a, bands.items) catch |e| switch (e) {
+                error.TooComplex => {
+                    try out.append(a, part);
+                    continue;
+                },
+                else => return e,
+            };
+            for (joined) |ring| {
                 if (ring.len < 3) continue;
                 const closed = try a.alloc(mvt.Point, ring.len + 1);
                 for (ring, closed[0..ring.len]) |p, *q| q.* = .{ .x = @intCast(p.x), .y = @intCast(p.y) };
@@ -483,7 +490,7 @@ fn clipSimplifyPoly(a: Allocator, proj: []const mvt.Point, box: tile.Box, detail
 // fully-covered tile clips to
 // nothing (= suppression), a partial seam tile keeps only the coarse remnant (no
 // double-draw), and an interior finer no-data hole keeps the coarse fill (no blank).
-// Exact integer geometry via the Martinez boolean; `orientAreaRings` re-derives winding.
+// Exact integer geometry with geometry.boolean; `orientAreaRings` re-derives winding.
 fn subtractCoverage(a: Allocator, rings: []const []const mvt.Point, clip: []const []const mvt.Point) []const []const mvt.Point {
     if (clip.len == 0 or rings.len == 0) return rings;
     const subj = mvtToGeo(a, rings) catch return rings;
@@ -1591,7 +1598,9 @@ pub const ARCHIVE_NAME = "chartplotter";
 /// - 14: the soundings of a NOAA survey in whole feet. Before it, 18 ft read 17.
 /// - 15: the attributes of such a contour or depth area name the foot (`DRVAL1_FT`).
 ///   Before it, a host that converted 3.6 m for a tap showed 11 ft beside a label of 12.
-pub const BAKE_REVISION: u32 = 15;
+/// - 16: the whole shape of an area where two borders lie very close together. Before it,
+///   a piece of a danger or of a chart could be missing, with no word about it.
+pub const BAKE_REVISION: u32 = 16;
 
 /// What the text of the metadata says of the bake: null for an archive of
 /// another program, and 0 for a bake from before the first number. The two
@@ -2838,9 +2847,9 @@ fn coveredPart(a: Allocator, covered: []const []const []const s57.LonLat, pivot:
         const ground = try pointRings(a, rings);
         if (!geometry.boolean.pointInEvenOdd(ground, pivot.lon_e7, pivot.lat_e7)) continue;
         const all = try pointRings(a, area);
-        const past = try geometry.boolean.compute(a, all, ground, .diff);
+        const past = try geometry.boolean.computeOr(a, all, ground, .diff, all);
         if (past.len == 0) return null;
-        const part = try geometry.boolean.compute(a, all, ground, .intersect);
+        const part = try geometry.boolean.computeOr(a, all, ground, .intersect, all);
         const out = try a.alloc([]const s57.LonLat, part.len);
         for (part, out) |ring, *q| {
             const points = try a.alloc(s57.LonLat, ring.len);

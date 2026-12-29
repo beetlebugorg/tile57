@@ -712,3 +712,44 @@ test "questions from some threads at one time" {
     for (threads) |x| x.join();
     try t.expectEqual(0, bad.load(.monotonic));
 }
+
+test "a tile that does not read is an error for each question and picture, and never open water" {
+    var l: Library = undefined;
+    try l.init();
+    defer l.deinit();
+    const good = l.charts[1];
+    var bad: [2]*Chart = undefined;
+    for (good, &bad) |g, *b| {
+        const r = g.pmtilesReader().?;
+        const bytes = try l.arena.allocator().dupe(u8, r.bytes);
+        // The directories and the coverage stay whole, only the tiles are damaged.
+        @memset(bytes[@intCast(r.header.tile_data_offset)..][0..@intCast(r.header.tile_data_length)], 0xaa);
+        b.* = try Chart.openBytes(bytes, .pmtiles, null);
+    }
+    defer for (bad) |b| b.deinit();
+    var silent: usize = 0;
+    for ([_][2]*Chart{ good, bad }, 0..) |both, damaged| {
+        const c = try compose(both);
+        defer c.deinit();
+        for (0..answer_count + 2) |i| {
+            var arena: std.heap.ArenaAllocator = .init(t.allocator);
+            defer arena.deinit();
+            const a = arena.allocator();
+            var h: Hits = .{ .a = a };
+            var free: [4]f32 = @splat(-1);
+            const s: Settings = .{};
+            const got: anyerror!void = switch (i) {
+                answer_count => tile57.compose.queryPoint(c, middle[0], middle[1], 15, &s, &.{ .ctx = &h, .feature = Hits.add }),
+                answer_count + 1 => tile57.compose.waterAround(c, middle[0], middle[1], 15, 300, 0, &free),
+                else => answer(a, i, both[1], c),
+            };
+            if (damaged == 0) {
+                try got;
+            } else if (got) |_| {
+                silent += 1;
+                std.debug.print("way {d} of answer: no error, water {any}, {d} bytes of report\n", .{ i, free, h.text.items.len });
+            } else |_| {}
+        }
+    }
+    try t.expectEqual(0, silent);
+}

@@ -258,6 +258,27 @@ pub fn s101Pile(a: Allocator, scale_minimum: []const u8) ![]u8 {
     return out.toOwnedSlice(a);
 }
 
+/// The base chart with an area whose surface has `rings` rings. Each ring is one composite
+/// of 160 times one curve with 120 points, so few bytes ask for many points.
+pub fn s101Repeated(a: Allocator, rings: usize) ![]u8 {
+    const base = try s101Base(a, .{ .edition = "2.0" });
+    defer a.free(base);
+    var out = std.ArrayList(u8).empty;
+    errdefer out.deinit(a);
+    try out.appendSlice(a, base);
+    var line: [120][8]u8 = undefined;
+    for (&line, 0..) |*p, i| p.* = e7(south + 0.0005 * @as(f64, @floatFromInt(i))) ++ e7(east);
+    const curve = [_]u8{120} ++ le(u32, 500);
+    try iso.writeRecord(a, &out, 'D', &.{ .{ .tag = "CRID", .data = &(curve ++ .{ 1, 0, 1 }) }, .{ .tag = "C2IL", .data = @ptrCast(&line) } });
+    const members: [160][6]u8 = @splat(curve ++ .{1});
+    const composite = [_]u8{125} ++ le(u32, 501);
+    try iso.writeRecord(a, &out, 'D', &.{ .{ .tag = "CCID", .data = &(composite ++ .{ 1, 0, 1 }) }, .{ .tag = "CUCO", .data = @ptrCast(&members) } });
+    const ring: [120][8]u8 = @splat(composite ++ .{ 1, 1, 1 });
+    try iso.writeRecord(a, &out, 'D', &.{ .{ .tag = "SRID", .data = &([_]u8{130} ++ le(u32, 502) ++ .{ 1, 0, 1 }) }, .{ .tag = "RIAS", .data = @ptrCast(ring[0..rings]) } });
+    try s101Feature(a, &out, 9000, 2, 130, 502, &.{});
+    return out.toOwnedSlice(a);
+}
+
 /// Update `id.update` of a native chart.
 pub fn s101Update(a: Allocator, id: Id, body: Body) ![]u8 {
     var out = std.ArrayList(u8).empty;

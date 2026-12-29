@@ -118,7 +118,7 @@ pub fn toPlaneCells(a: std.mem.Allocator, loaded: []const LoadedCov) ![]geometry
                         .{ .x = w0, .y = -900_000_000 },
                     };
                     const rect_rings = [_][]const geometry.plane.Pt{&rect};
-                    const part = geometry.boolean.compute(a, rings, &rect_rings, .intersect) catch continue;
+                    const part = try geometry.boolean.computeOr(a, rings, &rect_rings, .intersect, try geometry.plane.rectClipRings(a, rings, .{ .min_x = w0, .min_y = -900_000_000, .max_x = w1, .max_y = 900_000_000 }));
                     if (part.len == 0) continue;
                     for (part) |ring| for (ring) |*p| {
                         p.x -= win * FULL;
@@ -128,6 +128,7 @@ pub fn toPlaneCells(a: std.mem.Allocator, loaded: []const LoadedCov) ![]geometry
             }
         }
         cells[i] = .{
+            .name = lc.name,
             .cscl = lc.cscl,
             .band_floor = band.firstStep(lc.cscl),
             .last = band.lastStep(lc.cscl),
@@ -269,7 +270,7 @@ fn faceInBox(a: std.mem.Allocator, face: []const []const geometry.plane.Pt, box:
         for (more) |ring| for (ring) |*p| {
             p.x -= turn;
         };
-        out = if (out.len == 0) more else try geometry.boolean.compute(a, out, more, .unite);
+        out = if (out.len == 0) more else try geometry.boolean.computeOr(a, out, more, .unite, try std.mem.concat(a, []const geometry.plane.Pt, &.{ out, more }));
     }
     return out;
 }
@@ -1090,7 +1091,7 @@ fn composeContent(a: std.mem.Allocator, part: *const geometry.partition.Partitio
         // classify, projection, booleans, memory — is bounded by the tile,
         // never by the face (whole-cell faces at coarse tiers OOM'd a
         // memory-limited device tile by tile).
-        const clipped = faceInBox(ta, face.owned, cb0) catch continue;
+        const clipped = try faceInBox(ta, face.owned, cb0);
         if (dbg) note("cmp z{d}/{d}/{d} tier{d} ci{d} cscl{d} clippedRings={d} hasTile={}\n", .{ z, tx, ty, map.tier, ci, cscl, clipped.len, ownerHasTile(readers[ci], cscl, z, tx, ty) catch false });
         if (clipped.len == 0) continue; // owns none of this tile
         owned = true;
@@ -1224,18 +1225,18 @@ fn composeContent(a: std.mem.Allocator, part: *const geometry.partition.Partitio
             const wa = arenas[cur_a].allocator();
             var nrings: usize = beside.items.len;
             for (contribs.items) |c| nrings += c.region.len;
-            const all = wa.alloc([]const geometry.plane.Pt, nrings) catch break :fill;
+            const all = try wa.alloc([]const geometry.plane.Pt, nrings);
             var ri: usize = 0;
             for (contribs.items) |c| for (c.region) |ring| {
                 all[ri] = ring;
                 ri += 1;
             };
             @memcpy(all[ri..], beside.items);
-            residual = geometry.boolean.compute(wa, residual, all, .diff) catch break :fill;
+            residual = try geometry.boolean.computeOr(wa, residual, all, .diff, residual);
             if (residual.len == 0) break :fill; // governing band covers the whole tile
         }
         var ci_map = mi + 1;
-        bands: while (ci_map < part.maps.len and residual.len > 0) : (ci_map += 1) {
+        while (ci_map < part.maps.len and residual.len > 0) : (ci_map += 1) {
             // One band at a time: its faces are disjoint, so every face
             // intersects the SAME band-entry residual (no face can own ground
             // a sibling already took), and the band's regions then leave the
@@ -1247,28 +1248,28 @@ fn composeContent(a: std.mem.Allocator, part: *const geometry.partition.Partitio
                 const ci = face.index;
                 const bb = faceTileBBox(part.maps[ci_map].bbox[fslot], scale);
                 if (!inCover(bb, scale, tx, ty)) continue;
-                const clipped = faceInBox(wa, face.owned, cb) catch continue;
+                const clipped = try faceInBox(wa, face.owned, cb);
                 if (clipped.len == 0) continue;
                 if (!(try ownerHasTileDeep(readers[ci], part.cells[ci].cscl, z, tx, ty, true))) {
                     if ((try faceInBox(wa, face.owned, inner)).len == 0) try band_rings.appendSlice(wa, clipped);
                     continue;
                 }
-                const region = geometry.boolean.compute(wa, clipped, residual, .intersect) catch continue;
+                const region = try geometry.boolean.computeOr(wa, clipped, residual, .intersect, clipped);
                 if (region.len == 0) continue;
-                band_rings.appendSlice(wa, region) catch break;
+                try band_rings.appendSlice(wa, region);
                 // Copy the surviving region OUT of the throwaway arenas.
                 const kept = try ta.alloc([]geometry.plane.Pt, region.len);
                 for (region, 0..) |ring, ri| kept[ri] = try ta.dupe(geometry.plane.Pt, ring);
                 try contribs.append(ta, .{ .ci = @intCast(ci), .region = kept, .deep = true });
             }
             if (band_rings.items.len == 0) continue;
-            const next = geometry.boolean.compute(wa, residual, band_rings.items, .diff) catch continue;
+            const next = try geometry.boolean.computeOr(wa, residual, band_rings.items, .diff, residual);
             // Move the surviving residual to the drained arena and drop the
             // band's scratch with this side's reset.
             const other = 1 - cur_a;
             const oa = arenas[other].allocator();
-            const moved = oa.alloc([]geometry.plane.Pt, next.len) catch break :bands;
-            for (next, 0..) |ring, ri| moved[ri] = oa.dupe(geometry.plane.Pt, ring) catch break :bands;
+            const moved = try oa.alloc([]geometry.plane.Pt, next.len);
+            for (next, 0..) |ring, ri| moved[ri] = try oa.dupe(geometry.plane.Pt, ring);
             _ = arenas[cur_a].reset(.retain_capacity);
             residual = moved;
             cur_a = other;
@@ -1402,13 +1403,6 @@ pub const ComposeSource = struct {
     /// path and cannot name what does the walking; the C entry point reads
     /// this and does the work.
     draw_px_per_tile: u32 = 256,
-
-    /// True with a chart that makes its tiles from its files. Such a chart can fail for a
-    /// moment, and a call then fails too: with a hole, a chart looks whole.
-    pub fn makesTiles(self: *const ComposeSource) bool {
-        for (self.readers) |r| if (r.maker != null) return true;
-        return false;
-    }
 
     /// Compose one tile → raw (decompressed) MLT + the ownership flag (gpa-owned bytes; null when
     /// nothing rendered — `owned` then says whether a cell SHOULD have). This is what a live tile
