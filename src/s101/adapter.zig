@@ -1139,6 +1139,11 @@ fn allNumbers(value: []const u8) bool {
     return true;
 }
 
+/// True when S-57 has the value `n` for COLOUR or COLPAT.
+fn inS57(attr: []const u8, n: i64) bool {
+    return n >= 1 and n <= @as(i64, if (std.mem.eql(u8, attr, "colour")) 13 else 6);
+}
+
 fn bindingOf(bindings: []const catalogue.Binding, name: []const u8) ?catalogue.Binding {
     for (bindings) |b| if (std.mem.eql(u8, b.ref, name)) return b;
     return null;
@@ -1163,8 +1168,10 @@ fn filterPermitted(a: std.mem.Allocator, class: []const u8, attr: []const u8, v:
             continue;
         };
         if (std.mem.indexOfScalar(i64, allowed, n) == null) {
-            // One colour less is another mark (see allNumbers).
-            if (isOfColours(attr)) return "";
+            // With a colour that S-57 does not have, nobody knows the mark (see
+            // allNumbers). One that only this class lacks goes alone, as S-65 has it: a
+            // light of white and black is a white light.
+            if (isOfColours(attr) and !inS57(attr, n)) return "";
             continue; // off-list -> drop
         }
         if (out.items.len > 0) try out.append(a, ',');
@@ -2090,7 +2097,9 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
             const subs = try a.alloc(NameVal, 1);
             subs[0] = .{ .name = m.sub, .value = v };
             // GATCON has VERCLR and no VERCOP. Gate has verticalClearanceOpen
-            // only, so the height is of the open passage, as HORCLR is below.
+            // only, so the height is of the open passage, as HORCLR is below. A chart
+            // that has both all the same gives one height, that of VERCLR.
+            if (m.code == s57.ATTR_VERCOP and std.mem.eql(u8, code, "Gate") and attrTrim(f, s57.ATTR_VERCLR).len > 0) continue;
             const open_gate = m.code == s57.ATTR_VERCLR and std.mem.eql(u8, code, "Gate");
             try appendChild(a, &children, if (open_gate) "verticalClearanceOpen" else m.complex, .{ .simple = subs });
         }
@@ -2473,6 +2482,9 @@ test "a feature keeps only what its class has, with one value where S-101 has on
     try std.testing.expectEqualStrings("8,18", buoy.simple[0].value);
     try std.testing.expectEqualStrings("", try filterPermitted(a, "LateralBuoy", "colour", "3,99,1"));
     try std.testing.expectEqualStrings("3,1", try filterPermitted(a, "LateralBuoy", "colour", "3,1"));
+    // A light has no black in S-101, and S-57 has black.
+    try std.testing.expectEqualStrings("1", try filterPermitted(a, "LightAllAround", "colour", "1,2"));
+    try std.testing.expectEqualStrings("", try filterPermitted(a, "LightAllAround", "colour", "1,99"));
     try std.testing.expectEqual(0, (try ofClass(a, "LateralBuoy", &.{.{ .name = "topmarkDaymarkShape", .value = "1" }}, &.{})).simple.len);
     const good = try ofClass(a, "LateralBuoy", &.{.{ .name = "colour", .value = "3, 1" }}, &.{});
     try std.testing.expectEqualStrings("3,1", good.simple[0].value);
@@ -2924,15 +2936,17 @@ test "CTRPNT routes to Landmark with categoryOfLandmark synthesized from CATCTR 
     try std.testing.expectEqual(@as(?[]const u8, null), adapted[1].root.resolve("").?.simpleValue("categoryOfLandmark"));
 }
 
-test "Gate routes HORCLR to horizontalClearanceOpen, not horizontalClearanceFixed" {
+test "Gate has its clearances as open ones, and one height" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
 
     const node_ref = [_]s57.SpatialRef{.{ .name = .{ .rcnm = s57.RCNM_VI, .rcid = 1 }, .ornt = 255 }};
-    const attrs = [_]s57.Attr{.{ .code = s57.ATTR_HORCLR, .value = "12.5" }};
+    // S-57 has no VERCOP for GATCON. A chart that has it all the same keeps one height.
+    const both = [_]s57.Attr{ .{ .code = s57.ATTR_HORCLR, .value = "12.5" }, .{ .code = s57.ATTR_VERCOP, .value = "20" }, .{ .code = s57.ATTR_VERCLR, .value = "8" } };
     const feats = [_]s57.Feature{
-        .{ .rcnm = 100, .rcid = 1, .prim = 1, .objl = 61, .refs = &node_ref, .attrs = &attrs }, // GATCON -> Gate
+        .{ .rcnm = 100, .rcid = 1, .prim = 1, .objl = 61, .refs = &node_ref, .attrs = &both }, // GATCON -> Gate
+        .{ .rcnm = 100, .rcid = 2, .prim = 1, .objl = 61, .refs = &node_ref, .attrs = both[0..2] },
     };
     var cell = s57.Cell{
         .params = .{},
@@ -2947,8 +2961,12 @@ test "Gate routes HORCLR to horizontalClearanceOpen, not horizontalClearanceFixe
     try cell.nodes.put((@as(u64, s57.RCNM_VI) << 32) | 1, s57.LonLat.init(-76.5, 39.0));
 
     const adapted = try adaptCell(a, &cell);
-    try std.testing.expectEqual(@as(usize, 1), adapted.len);
+    try std.testing.expectEqual(@as(usize, 2), adapted.len);
     try std.testing.expectEqualStrings("Gate", adapted[0].code);
+    for (adapted, [_][]const u8{ "8", "20" }) |gate, height| {
+        try std.testing.expectEqual(1, gate.root.childCount("verticalClearanceOpen"));
+        try std.testing.expectEqualStrings(height, gate.root.resolve("verticalClearanceOpen:1").?.simpleValue("verticalClearanceValue").?);
+    }
     const root = &adapted[0].root;
     // HORCLR -> horizontalClearanceOpen[1].horizontalClearanceValue (the bound attr)…
     try std.testing.expectEqual(@as(usize, 1), root.childCount("horizontalClearanceOpen"));
@@ -3253,7 +3271,7 @@ test "sectored LIGHTS adapts to LightSectored + nested sectorCharacteristics tre
     try std.testing.expectEqualStrings("6", rol.simpleValue("signalPeriod").?);
 }
 
-test "a topmark and a light sector have no colours when S-101 does not know one of them" {
+test "a topmark and a light sector have no colours when S-57 does not know one of them" {
     for ([_][2][]const u8{ .{ "3,1", "3,1" }, .{ "3,99", "" }, .{ "3,x", "" } }) |case| {
         var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
         defer arena.deinit();
