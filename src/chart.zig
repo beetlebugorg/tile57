@@ -1703,6 +1703,28 @@ test "an archive's own root directory is not part of the output path" {
     try std.testing.expectEqualStrings("ENC_ROOT/US5MD12M", archiveRootPrefix(&one));
 }
 
+test "the cells of the symbols are the same with and without their pixels" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const srcs = try a.alloc(sprite.SvgSrc, embedded_assets.symbols.len);
+    for (embedded_assets.symbols, srcs) |e, *s| s.* = .{ .id = e.name, .svg = e.bytes };
+    const css = embedded_assets.css[0].bytes;
+    const stacks = [_][]const u8{ "SOUNDS12,SOUNDS54", "SOUNDSC3,SOUNDS11", "NO_SUCH_SYMBOL" };
+    for ([_]f64{ 1, 1.37, 2 }) |ratio| {
+        const drawn = try sprite.spriteMlnOpts(a, srcs, css, &stacks, ratio, true);
+        const sized = try sprite.spriteMlnOpts(a, srcs, css, &stacks, ratio, false);
+        try t.expectEqual(drawn.width, sized.width);
+        try t.expectEqual(drawn.height, sized.height);
+        try t.expectEqual(drawn.cells.count(), sized.cells.count());
+        try t.expect(drawn.cells.count() > srcs.len / 2);
+        var it = drawn.cells.iterator();
+        while (it.next()) |e| try t.expectEqual(e.value_ptr.*, sized.cells.get(e.key_ptr.*).?);
+        try t.expect(drawn.png.len > 0 and sized.png.len == 0);
+    }
+}
+
 test "the GPU atlas declares the scale its cells were baked at" {
     // A sprite quad is sized cell px x scale/ppm, so the ppm buildGpuAtlases
     // declares must be the one spriteMlnOpts rasterized the cells at.

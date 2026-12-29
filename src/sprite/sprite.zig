@@ -13,6 +13,7 @@
 const std = @import("std");
 const heap = @import("heap");
 
+extern fn tg_svg_size(svg: [*:0]u8, scale: f32, out_w: *c_int, out_h: *c_int) c_int;
 extern fn tg_svg_rasterize(svg: [*:0]u8, scale: f32, out_w: *c_int, out_h: *c_int) ?[*]u8;
 extern fn tg_png_encode(rgba: [*]const u8, w: c_int, h: c_int, out_len: *c_int) ?[*]u8;
 extern fn tg_svg_free(p: ?*anyopaque) void;
@@ -342,6 +343,7 @@ fn lessByHeightDesc(_: void, a: NamedCell, b: NamedCell) bool {
     return a.h > b.h;
 }
 
+/// Without its picture `rgba` is empty: only the size and the pivot are asked for.
 const RenderedSym = struct { w: u32, h: u32, pivot_x: f64, pivot_y: f64, rgba: []u8 };
 
 // Flatten + rasterize one symbol SVG into arena-owned straight-alpha RGBA at
@@ -361,6 +363,17 @@ fn renderSymAt(ar: std.mem.Allocator, svg: []const u8, css: *std.StringHashMap([
     const buf = ar.alloc(u8, n) catch return null;
     @memcpy(buf, px[0..n]);
     return .{ .w = uw, .h = uh, .pivot_x = -flat.vb[0] * ppm, .pivot_y = -flat.vb[1] * ppm, .rgba = buf };
+}
+
+// The same without the picture: the size and the pivot that renderSymAt gives.
+fn measureSymAt(ar: std.mem.Allocator, svg: []const u8, css: *std.StringHashMap([]const u8), ppm: f64) ?RenderedSym {
+    const flat = flatten(ar, svg, css) catch return null;
+    var w: c_int = 0;
+    var h: c_int = 0;
+    const before = tg_svg_no_memory();
+    defer noteC(before);
+    if (tg_svg_size(flat.svg.ptr, @floatCast(ppm), &w, &h) == 0) return null;
+    return .{ .w = @intCast(w), .h = @intCast(h), .pivot_x = -flat.vb[0] * ppm, .pivot_y = -flat.vb[1] * ppm, .rgba = &.{} };
 }
 
 // The atlas scale (8 px/mm — the historical fixed density).
@@ -562,9 +575,9 @@ pub fn spritePatterns(a: std.mem.Allocator, symbols: []const SvgSrc, fills: []co
     return packMlnOpts(a, ar, cells.items, atlas_w, true);
 }
 
-/// `want_pixels = false`: layout only (cells + dims, empty png) — for the
-/// in-process GPU-scene atlas, which never reads the pixels and must not pay
-/// the compositing + PNG compression of a full device-density bake.
+/// `want_pixels = false`: only the layout, with an empty JSON and an empty PNG. It is for
+/// the atlas of the GPU scene, which never reads the pixels, so no symbol is drawn. The
+/// cells are those of the atlas with pixels.
 pub fn spriteMlnOpts(a: std.mem.Allocator, symbols: []const SvgSrc, css_data: []const u8, soundings: []const []const u8, ratio: f64, want_pixels: bool) !Atlas {
     var arena_state = std.heap.ArenaAllocator.init(a);
     defer arena_state.deinit();
@@ -589,7 +602,8 @@ pub fn spriteMlnOpts(a: std.mem.Allocator, symbols: []const SvgSrc, css_data: []
         }
     }.less);
     for (sym_ordered) |s| {
-        const sym = renderSymAt(ar, s.svg, &css, ppm) orelse continue;
+        const read = if (want_pixels) &renderSymAt else &measureSymAt;
+        const sym = read(ar, s.svg, &css, ppm) orelse continue;
         try rendered.put(s.id, sym); // for sounding composites (any size)
         if (@as(f64, @floatFromInt(sym.w)) > cell_cap or @as(f64, @floatFromInt(sym.h)) > cell_cap) continue;
         const c = centredCanvas(ar, sym) orelse continue;
@@ -733,6 +747,7 @@ fn compositeSounding(ar: std.mem.Allocator, rendered: *std.StringHashMap(Rendere
     const half_h = @max(-min_y, max_y);
     const w: u32 = @max(1, @as(u32, @intFromFloat(@ceil(2 * half_w))));
     const h: u32 = @max(1, @as(u32, @intFromFloat(@ceil(2 * half_h))));
+    if (parts.items[0].sym.rgba.len == 0) return .{ .w = w, .h = h, .rgba = &.{} };
     const buf = ar.alloc(u8, @as(usize, w) * h * 4) catch return null;
     @memset(buf, 0);
     const wf: f64 = @floatFromInt(w);
@@ -755,6 +770,7 @@ fn centredCanvas(ar: std.mem.Allocator, sym: RenderedSym) ?Canvas {
     const half_h = @max(sym.pivot_y, hf - sym.pivot_y);
     const w: u32 = @max(1, @as(u32, @intFromFloat(@ceil(2 * half_w))));
     const h: u32 = @max(1, @as(u32, @intFromFloat(@ceil(2 * half_h))));
+    if (sym.rgba.len == 0) return .{ .w = w, .h = h, .rgba = &.{} };
     const buf = ar.alloc(u8, @as(usize, w) * h * 4) catch return null;
     @memset(buf, 0);
     const ox: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(w)) / 2 - sym.pivot_x));
@@ -824,14 +840,35 @@ fn packMln(a: std.mem.Allocator, ar: std.mem.Allocator, cells_in: []MlnCell, wid
     return packMlnOpts(a, ar, cells_in, width, true);
 }
 
-// `want_pixels = false` computes ONLY the layout (cell rects + dimensions):
-// no pixel compositing and — crucially — no PNG encode. The in-process
-// GPU-scene atlas consumer reads nothing but the layout, yet paid the full
-// zlib compress of a device-density atlas (~2/3 of the render path's cycles
-// in a field profile) every time the shared atlases (re)built.
+const Placed = struct { x: u32, y: u32, w: u32, h: u32, ratio: f64 };
+
+// The JSON of a MapLibre sprite: names sorted, {x,y,width,height,pixelRatio}.
+fn mlnJson(a: std.mem.Allocator, ar: std.mem.Allocator, placed: *const std.StringHashMap(Placed)) ![]u8 {
+    var names = std.ArrayList([]const u8).empty;
+    var it = placed.keyIterator();
+    while (it.next()) |k| try names.append(ar, k.*);
+    std.mem.sort([]const u8, names.items, {}, struct {
+        fn less(_: void, x: []const u8, y: []const u8) bool {
+            return std.mem.lessThan(u8, x, y);
+        }
+    }.less);
+    var out = std.ArrayList(u8).empty;
+    errdefer out.deinit(a);
+    try out.appendSlice(a, "{");
+    for (names.items, 0..) |n, i| {
+        const p = placed.get(n).?;
+        if (i > 0) try out.appendSlice(a, ", ");
+        var buf: [256]u8 = undefined;
+        const s = try std.fmt.bufPrint(&buf, "\"{s}\": {{\"x\": {d}, \"y\": {d}, \"width\": {d}, \"height\": {d}, \"pixelRatio\": {d}}}", .{ n, p.x, p.y, p.w, p.h, p.ratio });
+        try out.appendSlice(a, s);
+    }
+    try out.appendSlice(a, "}\n");
+    return out.toOwnedSlice(a);
+}
+
+// `want_pixels = false` gives only the cells and the size: no JSON, no pixels, no PNG.
 fn packMlnOpts(a: std.mem.Allocator, ar: std.mem.Allocator, cells_in: []MlnCell, width: u32, want_pixels: bool) !Atlas {
     std.sort.insertion(MlnCell, cells_in, {}, lessMlnByHeight);
-    const Placed = struct { x: u32, y: u32, w: u32, h: u32, ratio: f64 };
     var placed = std.StringHashMap(Placed).init(ar);
     var pen_x: u32 = 0;
     var pen_y: u32 = 0;
@@ -868,27 +905,7 @@ fn packMlnOpts(a: std.mem.Allocator, ar: std.mem.Allocator, cells_in: []MlnCell,
         png = try a.dupe(u8, png_ptr[0..@intCast(png_len)]);
     }
 
-    // MapLibre sprite JSON: names sorted, {x,y,width,height,pixelRatio}.
-    var names = std.ArrayList([]const u8).empty;
-    var it = placed.keyIterator();
-    while (it.next()) |k| try names.append(ar, k.*);
-    std.mem.sort([]const u8, names.items, {}, struct {
-        fn less(_: void, x: []const u8, y: []const u8) bool {
-            return std.mem.lessThan(u8, x, y);
-        }
-    }.less);
-    var out = std.ArrayList(u8).empty;
-    errdefer out.deinit(a);
-    try out.appendSlice(a, "{");
-    for (names.items, 0..) |n, i| {
-        const p = placed.get(n).?;
-        if (i > 0) try out.appendSlice(a, ", ");
-        var buf: [256]u8 = undefined;
-        const s = try std.fmt.bufPrint(&buf, "\"{s}\": {{\"x\": {d}, \"y\": {d}, \"width\": {d}, \"height\": {d}, \"pixelRatio\": {d}}}", .{ n, p.x, p.y, p.w, p.h, p.ratio });
-        try out.appendSlice(a, s);
-    }
-    try out.appendSlice(a, "}\n");
-    const json = try out.toOwnedSlice(a);
+    const json: []u8 = if (want_pixels) try mlnJson(a, ar, &placed) else &.{};
 
     // Surface the cell rects (deterministic packing) so an in-process consumer
     // gets UVs matching this exact atlas. Keys owned by `a`, freed via

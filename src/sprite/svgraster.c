@@ -156,6 +156,36 @@ static int tg_add(size_t *n, size_t v) {
     return 1;
 }
 
+// The parsed SVG and the size of its picture at `scale` device px per user unit.
+// NULL on a parse error and for a size of zero or past the cap.
+static NSVGimage *sized(char *svg, float scale, int *out_w, int *out_h, size_t *bytes) {
+    *out_w = 0;
+    *out_h = 0;
+    NSVGimage *img = nsvgParse(svg, "px", 96.0f);
+    if (!img) return NULL;
+    /* Check the size as a float before the cast: a cast of an out-of-range
+     * float to int is undefined. The negated compares also reject NaN. */
+    float fw = ceilf(img->width * scale);
+    float fh = ceilf(img->height * scale);
+    if (!(fw >= 1.0f && fw <= (float)TG_MAX_DIM) || !(fh >= 1.0f && fh <= (float)TG_MAX_DIM)) return NULL;
+    if (!tg_image_bytes((int)fw, (int)fh, bytes)) return NULL;
+    *out_w = (int)fw;
+    *out_h = (int)fh;
+    return img;
+}
+
+// Only the size that tg_svg_rasterize gives for the same SVG and scale. Returns 0
+// where tg_svg_rasterize returns NULL. It writes to `svg`, as nsvgParse does.
+int tg_svg_size(char *svg, float scale, int *out_w, int *out_h) {
+    tg_guard g;
+    size_t bytes;
+    tg_begin(now = &g);
+    if (setjmp(g.out)) return ended(&g) != NULL;
+    int ok = sized(svg, scale, out_w, out_h, &bytes) != NULL;
+    tg_drop(&g);
+    return ok;
+}
+
 // Rasterize a flattened SVG (viewBox normalized to "0 0 W H") at `scale` device
 // px per user unit. Forces even-odd winding on every shape — the S-101 danger
 // glyphs are compound paths whose inner subpath is a hole, and nonzero winding
@@ -164,20 +194,13 @@ static int tg_add(size_t *n, size_t v) {
 // straight-alpha RGBA8 (w*h*4) and sets *out_w/*out_h; NULL on error. Free with
 // tg_svg_free.
 static unsigned char *rasterize(char *svg, float scale, int *out_w, int *out_h) {
+    int w, h;
+    size_t bytes;
+    NSVGimage *img = sized(svg, scale, &w, &h, &bytes);
     *out_w = 0;
     *out_h = 0;
-    NSVGimage *img = nsvgParse(svg, "px", 96.0f);
     if (!img) return NULL;
     for (NSVGshape *s = img->shapes; s; s = s->next) s->fillRule = NSVG_FILLRULE_EVENODD;
-    /* Check the size as a float before the cast: a cast of an out-of-range
-     * float to int is undefined. The negated compares also reject NaN. */
-    float fw = ceilf(img->width * scale);
-    float fh = ceilf(img->height * scale);
-    if (!(fw >= 1.0f && fw <= (float)TG_MAX_DIM) || !(fh >= 1.0f && fh <= (float)TG_MAX_DIM)) return NULL;
-    int w = (int)fw;
-    int h = (int)fh;
-    size_t bytes;
-    if (!tg_image_bytes(w, h, &bytes)) return NULL;
     unsigned char *dst = (unsigned char *)zeros(bytes, 1);
     nsvgRasterize(nsvgCreateRasterizer(), img, 0.0f, 0.0f, scale, dst, w, h, w * 4);
     dst = (unsigned char *)memcpy(answer(bytes), dst, bytes);
