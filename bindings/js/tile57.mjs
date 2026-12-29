@@ -183,6 +183,19 @@ export class Tile57 {
     return out;
   }
 
+  /** The settings of one picture, with the density of the screen as device_scale
+   * (tile57_mariner.device_scale, at byte 128): a field of the display, and no
+   * setting of the mariner. A picture of width x height device pixels that the page
+   * shows at 1/pixelRatio then has words and symbols of their true size. Gives 0,
+   * the defaults of the engine, for neither settings nor a density. */
+  encodeView(s, pixelRatio = 1) {
+    if (typeof pixelRatio !== "number" || !(pixelRatio > 0 && pixelRatio <= 16)) throw new Error(`bad pixelRatio ${pixelRatio}: above 0, at most 16`);
+    if (!s && pixelRatio === 1) return 0;
+    const p = this.encodeMariner(s ?? {});
+    this.view().setFloat64(p + 128, pixelRatio, true);
+    return p;
+  }
+
   /** Encode settings over the engine defaults into a tile57_mariner in
    * linear memory. Release with wasmFree. Null/undefined settings -> 0
    * (the calls treat NULL as canonical defaults). */
@@ -398,10 +411,12 @@ export class Tile57 {
     return this.takeOut();
   }
   /** A PNG view render from an open chart. `mariner` (optional) is the JS
-   * settings object encodeMariner takes; absent -> canonical defaults. */
-  chartPng(chart, lon, lat, zoom, width, height, mariner) {
+   * settings object of encodeMariner; absent -> canonical defaults.
+   * `pixelRatio` is the density of the screen: a page that shows the picture at
+   * 1/pixelRatio of its size passes it, so the words keep their size. */
+  chartPng(chart, lon, lat, zoom, width, height, mariner, pixelRatio = 1) {
     this.openChart("chart_png", chart);
-    const mp = this.encodeMariner(mariner);
+    const mp = this.encodeView(mariner, pixelRatio);
     this.check("chart_png", this.e.tile57_chart_png(chart, lon, lat, zoom, width, height, mp, this.outPtr, this.outLen, this.errPtr));
     if (mp) this.wasmFree(mp);
     return this.takeOut();
@@ -723,9 +738,9 @@ export class Tile57 {
     return this.takeOut();
   }
   /** A PNG view render from the composite. `mariner` as chartPng. */
-  composePng(compose, lon, lat, zoom, width, height, mariner) {
+  composePng(compose, lon, lat, zoom, width, height, mariner, pixelRatio = 1) {
     this.openCompose("compose_png", compose);
-    const mp = this.encodeMariner(mariner);
+    const mp = this.encodeView(mariner, pixelRatio);
     this.check("compose_png", this.e.tile57_compose_png(compose, lon, lat, zoom, width, height, mp, this.outPtr, this.outLen, this.errPtr));
     if (mp) this.wasmFree(mp);
     return this.takeOut();

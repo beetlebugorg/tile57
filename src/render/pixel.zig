@@ -418,9 +418,10 @@ pub const PixelSurface = struct {
     /// it: a symbol has a fixed size at each zoom) times the mariner's physical-size
     /// multiplier (settings.size_scale — the style applies the same factor to
     /// icon-size / line-width / text-size so 1 S-52 mm reads as a true mm on
-    /// a calibrated display).
+    /// a calibrated display) and the density of the screen (settings.device_scale),
+    /// which a page passes for a picture that it shows at 1/density.
     fn devScale(self: *const PixelSurface) f64 {
-        return self.settings.size_scale * @as(f64, @floatCast(self.px_per_tile)) / (256.0 * self.zoom_stretch);
+        return self.settings.size_scale * self.settings.device_scale * @as(f64, @floatCast(self.px_per_tile)) / (256.0 * self.zoom_stretch);
     }
 
     /// devScale with the mariner's extra TEXT multiplier (mariner.text_size_scale) —
@@ -437,7 +438,7 @@ pub const PixelSurface = struct {
     /// In a stretched tile a period of the same size has fewer tile units.
     fn sizeScale(ctx: *anyopaque) f64 {
         const self = sp(ctx);
-        return self.settings.size_scale / (self.stretch * self.zoom_stretch);
+        return self.settings.size_scale * self.settings.device_scale / (self.stretch * self.zoom_stretch);
     }
 
     fn shallowPattern(ctx: *anyopaque, depth: rs.DepthRange) bool {
@@ -1358,6 +1359,22 @@ test "PixelSurface: the size of a mark does not follow the zoom" {
             try std.testing.expectApproxEqRel(40.0 * dpr, on_canvas, 1e-6);
         }
     }
+}
+
+test "PixelSurface: the density of the screen makes marks, text and line periods larger" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var colors = try resolve.Colors.init(a, test_profile);
+    const plain = resolve.Settings{ .size_scale = 1.5, .text_size_scale = 1.2 };
+    var dense = plain;
+    dense.device_scale = 2;
+    const per_tile: f32 = @floatCast(tile.viewTilePx(14));
+    var one = PixelSurface.initView(a, &colors, .day, &plain, 14, 0, 512, 512, per_tile, 4096);
+    var two = PixelSurface.initView(a, &colors, .day, &dense, 14, 0, 512, 512, per_tile, 4096);
+    try std.testing.expectApproxEqRel(2 * one.devScale(), two.devScale(), 1e-9);
+    try std.testing.expectApproxEqRel(2 * one.textDev(), two.textDev(), 1e-9);
+    try std.testing.expectApproxEqRel(2 * PixelSurface.sizeScale(&one), PixelSurface.sizeScale(&two), 1e-9);
 }
 
 test "drawText: shaping, group gate, halo, and collision declutter" {
