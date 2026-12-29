@@ -19,12 +19,13 @@ import { ChartImporter } from "./import.mjs";
 import { isWithdrawn, lackingCharts, shortList } from "./report.mjs";
 import { loadStored, saveStored, SCHEMES } from "./mariner.mjs";
 import { renderSettings } from "./settings-panel.mjs";
+import { askAgreement, agreementText, AGREEMENT_STYLE, AGREEMENT_CHROME } from "./agreement.mjs";
 
 const q = new URLSearchParams(location.search);
 
 // ---- chrome ---------------------------------------------------------------
 const root = document.getElementById("root");
-root.innerHTML = `<style>${STYLE}${PICK_STYLE}</style>${CHROME}${PICK_CHROME}`;
+root.innerHTML = `<style>${STYLE}${PICK_STYLE}${AGREEMENT_STYLE}</style>${CHROME}${PICK_CHROME}${AGREEMENT_CHROME}`;
 const $ = (id) => root.querySelector(`#${id}`);
 const canvas = $("map"), img = $("mapimg");
 
@@ -281,19 +282,23 @@ const start = (() => {
 })();
 
 // The bundled sample (staged by the docs workflow; absent locally is fine).
-fetch("./sample.zip", { method: "HEAD" }).then((r) => {
+// NOAA's agreement must be beside it, or the page does not offer it.
+fetch("./sample.zip", { method: "HEAD" }).then(async (r) => {
   if (!r.ok) return;
+  const agreement = agreementText(await fetch("./USERAGREEMENT.TXT").then((t) => (t.ok ? t.text() : "")).catch(() => ""));
+  if (!agreement) { console.warn("No sample harbor: USERAGREEMENT.TXT of NOAA is not beside sample.zip."); return; }
   const btn = document.createElement("button");
   btn.className = "cta";
   btn.textContent = "⛵ Or try a sample harbor";
   btn.style.marginTop = "8px";
   btn.addEventListener("click", async () => {
     btn.disabled = true;
+    const day = await fetch("./charts.json").then((r) => r.json()).then((j) => j.fetched).catch(() => null);
+    if (!(await askAgreement(root, agreement, day))) { btn.disabled = false; return; }
     const blob = await (await fetch("./sample.zip")).blob();
     // The page offers the sample of the day on each visit, so none is saved: a
     // saved chart would stay after its producer withdrew it.
     const { added, skipped } = await importFiles([new File([blob], "sample.zip")], { view: start, keep: false });
-    const day = await fetch("./charts.json").then((r) => r.json()).then((j) => j.fetched).catch(() => null);
     // Only the charts of the sample are of that day. One that a person had before stays.
     if (day) sub(`${added.length} charts, as NOAA had them on ${day}` + (skipped ? `, and ${skipped} of your own that you had before` : ""));
   });

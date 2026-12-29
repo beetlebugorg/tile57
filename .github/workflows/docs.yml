@@ -192,6 +192,8 @@ jobs:
           done
           (cd "$tmp/enc" && zip -qr "$tmp/sample.zip" .)
           cp "$tmp/sample.zip" docs/static/demo-app/sample.zip
+          # The agreement of NOAA that came with them. The page shows it, and offers no sample without it
+          cp "$(find "$tmp/enc" -iname 'USERAGREEMENT.TXT' | head -n 1)" docs/static/demo-app/USERAGREEMENT.TXT
 
       # The tile57 program of this commit, for the pictures and the cases.
       - name: Build tile57

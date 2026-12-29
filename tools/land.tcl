@@ -235,7 +235,7 @@ namespace eval land {
         test-3 {{} {e=$(mktemp); "$ZIG" build test -Dtest-part=3/3 2>"$e"; r=$?; cat "$e" >&2; if [ $r = 0 ] && grep -q "^failed command: " "$e"; then echo "land: the tests passed, and a test wrote on stderr"; r=1; fi; rm -f "$e"; exit $r}}
         release-gate {{} {PATH="$(dirname "$(command -v "$ZIG")"):$PATH" tools/test/release-gate.sh}}
         wasm  {{} {"$ZIG" build wasm-engine}}
-        js    {{node} {node bindings/js/demo/report-test.mjs && node bindings/js/demo/chart-store-test.mjs && node bindings/js/demo/keep-gpu-test.mjs && node bindings/js/test/style-settings.mjs && node bindings/js/test/closed-handle.mjs && node bindings/js/test/settings.mjs}}
+        js    {{node} {node bindings/js/demo/report-test.mjs && node bindings/js/demo/agreement-test.mjs && node bindings/js/demo/chart-store-test.mjs && node bindings/js/demo/keep-gpu-test.mjs && node bindings/js/test/style-settings.mjs && node bindings/js/test/closed-handle.mjs && node bindings/js/test/settings.mjs}}
         go    {{go} {"$ZIG" build && cd bindings/go && go test ./...}}
         symbology-unit {{} {tclsh tools/symbology/test/unit.tcl}}
         symbology {{} {"$ZIG" build symbology-test -Dsymbology-debug} 10}
