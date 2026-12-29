@@ -1307,6 +1307,7 @@ test "one value that a rule cannot read leaves the rest of the chart" {
     // A comparison is strict: it stops at such a value.
     if (portray.engine == .compare) return error.SkipZigTest;
     portray.setQuiet(true);
+    std.testing.log_level = .err; // the mark has a warning
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
