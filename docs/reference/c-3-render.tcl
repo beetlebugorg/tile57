@@ -707,7 +707,7 @@ command tile57_chart_query {
     description {
         The callback `feature` runs once for each feature at (LON, LAT): an area that holds the point, a line near the point, or a symbol whose mark covers the point. The pick follows the drawn mark of a buoy or a beacon. Each call gets the S-57 object class acronym, the attributes as JSON (acronym to value), and the name of the source chart. The pointers are valid only during the call.
 
-        ZOOM is the zoom of the view. The call reads the tile at that zoom, so it gives the features that show at that zoom, and the tolerance follows the distance on the screen.
+        ZOOM is the zoom of the view. The call reads the tile at that zoom, so it gives the features that show at that zoom, and the tolerance follows the distance on the screen: 17 px. A line counts from its middle and not from its edge, however wide it is.
 
         M has the settings of the view. The call then gives only what the view shows: no feature that a setting hides, and no feature outside its dates. A feature counts when one part of it shows. With NULL, the call gives each feature at the scale of the view.
     }

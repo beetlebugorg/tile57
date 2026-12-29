@@ -788,6 +788,9 @@ typedef struct {
  * zoom of the views below, with tiles of 256 px: a host whose map has tiles of
  * 512 px (MapLibre) gives its own zoom + 1.
  *
+ * An object answers within 17 px of the point. A line counts from its middle and not from
+ * its edge, however wide it is.
+ *
  * `m` has the settings of the view. The query then reports only what the view
  * shows (S-52 PresLib 10.8, rule 7): no object of a display category or a viewing
  * group that is off, or outside its dates. An object counts when one part of it
