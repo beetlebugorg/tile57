@@ -11,7 +11,18 @@ const t = std.testing;
 
 const ACHARE: u16 = 4;
 const ACHBRT: u16 = 3;
+const ADMARE: u16 = 1;
 const BOYINB: u16 = 15;
+const BUISGL: u16 = 12;
+const CGUSTA: u16 = 29;
+const CTNARE: u16 = 27;
+const DISMAR: u16 = 44;
+const LIGHTS: u16 = 75;
+const NAVLNE: u16 = 85;
+const M_SDAT: u16 = 309;
+const M_VDAT: u16 = 312;
+const SWPARE: u16 = 134;
+const SORDAT: u16 = 147;
 const BRIDGE: u16 = 11;
 const BOYLAT: u16 = 17;
 const COALNE: u16 = 30;
@@ -470,6 +481,100 @@ test "S-65 4.5.1: the kind of a shore is its material" {
             try t.expectEqualStrings(row[0].?, root.simpleValue("categoryOfCoastline").?);
         }
     }
+}
+
+test "S-65: a note gives a district its class" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const rows = [_]struct { objl: u16, prim: u8 = 3, note: []const u8, code: []const u8 }{
+        .{ .objl = ADMARE, .note = "Marine pollution regulations area", .code = "MarinePollutionRegulationsArea" },
+        .{ .objl = ADMARE, .note = "Vessel traffic service area", .code = "VesselTrafficServiceArea" },
+        .{ .objl = ADMARE, .note = "Pilotage district", .code = "PilotageDistrict" },
+        .{ .objl = ADMARE, .note = "No pilotage district", .code = "AdministrationArea" },
+        .{ .objl = CTNARE, .note = "Collision regulations", .code = "CollisionRegulations" },
+        .{ .objl = CTNARE, .prim = 1, .note = "Collision regulations", .code = "CautionArea" },
+    };
+    for (rows) |row| {
+        const note = [_]s57.Attr{.{ .code = s57.ATTR_INFORM, .value = row.note }};
+        const out = try convertOne(arena.allocator(), row.objl, row.prim, &note);
+        try t.expectEqualStrings(row.code, out.code);
+        // The words stay on the object, for the mariner who opens it.
+        try t.expectEqual(1, out.root.childCount("information"));
+    }
+}
+
+test "S-65: a note is a value of the object" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const rows = [_]struct { objl: u16, prim: u8 = 1, note: []const u8, name: []const u8, value: ?[]const u8 }{
+        .{ .objl = BUISGL, .note = "Boathouse", .name = "function", .value = "47" },
+        .{ .objl = BUISGL, .note = "Boatshed", .name = "function", .value = "47" },
+        .{ .objl = CGUSTA, .note = "Maritime Rescue and Coordination Centre", .name = "isMRCC", .value = "true" },
+        .{ .objl = M_VDAT, .prim = 3, .note = "Baltic Sea chart datum 2000", .name = "verticalDatum", .value = "44" },
+        .{ .objl = M_SDAT, .prim = 3, .note = "Baltic Sea chart datum 2000", .name = "verticalDatum", .value = "44" },
+        .{ .objl = M_SDAT, .prim = 3, .note = "National low water datum", .name = "verticalDatum", .value = "50" },
+        .{ .objl = CGUSTA, .note = "Closed", .name = "isMRCC", .value = null },
+        .{ .objl = LIGHTS, .note = "Radio activated light", .name = "signalGeneration", .value = "5" },
+        .{ .objl = LIGHTS, .note = "Call activated light", .name = "signalGeneration", .value = "6" },
+        .{ .objl = LIGHTS, .note = "Height of light 12.5 metres", .name = "verticalLength", .value = "12.5" },
+        .{ .objl = LIGHTS, .note = "Height of light low metres", .name = "verticalLength", .value = null },
+        .{ .objl = NAVLNE, .prim = 2, .note = "Measured distance = 1852 metres", .name = "measuredDistance", .value = "1852" },
+        .{ .objl = NAVLNE, .prim = 2, .note = "Measured distance = -5 metres", .name = "measuredDistance", .value = null },
+    };
+    for (rows) |row| {
+        const note = [_]s57.Attr{.{ .code = s57.ATTR_INFORM, .value = row.note }};
+        const got = (try convertOne(arena.allocator(), row.objl, row.prim, &note)).root.simpleValue(row.name);
+        if (row.value) |v| try t.expectEqualStrings(v, got orelse return error.NoValue) else try t.expectEqual(null, got);
+    }
+}
+
+test "S-65 2.2.5.1: the source date is the date of a report or of a sweep" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const date = [_]s57.Attr{.{ .code = SORDAT, .value = "20190412" }};
+    const wreck = (try convertOne(arena.allocator(), WRECKS, 1, &date)).root;
+    try t.expectEqualStrings("20190412", wreck.simpleValue("reportedDate").?);
+    const swept = (try convertOne(arena.allocator(), SWPARE, 3, &date)).root;
+    try t.expectEqualStrings("20190412", swept.simpleValue("sweptDate").?);
+    // A buoy has no such date in S-101.
+    const buoy = (try convertOne(arena.allocator(), BOYSPP, 1, &date)).root;
+    try t.expectEqual(null, buoy.simpleValue("reportedDate"));
+}
+
+test "S-65 4.4: the note of a distance mark is its distance" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const rows = [_]struct { []const u8, ?[2][]const u8 }{
+        .{ "Waterway distance = 300 metres", .{ "300", "1" } },
+        .{ "Waterway distance = 7.5 kilometres", .{ "7.5", "3" } },
+        .{ "Waterway distance = 12 statute miles", .{ "12", "4" } },
+        .{ "Waterway distance = 12 nautical miles", .{ "12", "5" } },
+        .{ "Waterway distance = 12 miles", null },
+        .{ "Waterway distance = about 12 metres", null },
+    };
+    for (rows) |row| {
+        const note = [_]s57.Attr{.{ .code = s57.ATTR_INFORM, .value = row[0] }};
+        const root = (try convertOne(arena.allocator(), DISMAR, 1, &note)).root;
+        const want = row[1] orelse {
+            try t.expectEqual(0, root.childCount("measuredDistanceValue"));
+            continue;
+        };
+        const got = root.childList("measuredDistanceValue").?[0];
+        try t.expectEqualStrings(want[0], got.simpleValue("waterwayDistance").?);
+        try t.expectEqualStrings(want[1], got.simpleValue("distanceUnitOfMeasurement").?);
+    }
+}
+
+test "S-65 12.6: the note of a topmark is about its shape" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const out = try convert(arena.allocator(), &.{
+        .{ .objl = BOYSPP },
+        .{ .objl = TOPMAR, .attrs = &.{ .{ .code = s57.ATTR_TOPSHP, .value = "33" }, .{ .code = s57.ATTR_INFORM, .value = "Fish" } } },
+    });
+    try t.expectEqual(1, out.len);
+    const mark = out[0].root.childList("topmark").?[0];
+    try t.expectEqualStrings("Fish", mark.childList("shapeInformation").?[0].simpleValue("text").?);
 }
 
 test "each acronym with two classes has a choice" {

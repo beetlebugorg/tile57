@@ -673,7 +673,7 @@ fn segmentLength(p: s57.LonLat, q: s57.LonLat) f64 {
 // example on a light vessel or a pile, is a Daymark (S-65 §12.6).
 // Port of internal/engine/portrayal/s101topmark.go + s101/complex.go.
 
-const TopmarkData = struct { shape: []const u8, colour: []const u8 };
+const TopmarkData = struct { shape: []const u8, colour: []const u8, note: []const u8 };
 
 // A stable location key for a point feature's vertex, quantized so a parent and
 // its topmark (which share the vertex) collide. Mirrors the Go pointLocKey
@@ -690,7 +690,7 @@ fn buildTopmarkIndex(a: std.mem.Allocator, cell: *const s57.Cell) !std.StringHas
         const shape = std.mem.trim(u8, f.attr(s57.ATTR_TOPSHP) orelse "", " ");
         const colour = std.mem.trim(u8, f.attr(s57.ATTR_COLOUR) orelse "", " ");
         if (shape.len == 0 and colour.len == 0) continue;
-        try idx.put(try pointLocKey(a, pt), .{ .shape = shape, .colour = colour });
+        try idx.put(try pointLocKey(a, pt), .{ .shape = shape, .colour = colour, .note = attrTrim(f, s57.ATTR_INFORM) });
     }
     return idx;
 }
@@ -1332,7 +1332,42 @@ const note_categories = [_]struct { class: []const u8, note: []const u8, attr: [
     .{ .class = "Obstruction", .note = "Decommissioned platform jacket", .attr = "categoryOfObstruction", .value = "24" },
     .{ .class = "OffshoreProductionArea", .note = "Wave farm", .attr = "categoryOfOffshoreProductionArea", .value = "2" },
     .{ .class = "OffshoreProductionArea", .note = "Current farm", .attr = "categoryOfOffshoreProductionArea", .value = "3" },
+    .{ .class = "Building", .note = "Boathouse", .attr = "function", .value = "47" },
+    .{ .class = "Building", .note = "Boatshed", .attr = "function", .value = "47" },
+    .{ .class = "CoastGuardStation", .note = "Maritime Rescue and Coordination Centre", .attr = "isMRCC", .value = "true" },
+    .{ .class = "VerticalDatumOfData", .note = "Baltic Sea chart datum 2000", .attr = "verticalDatum", .value = "44" },
+    .{ .class = "SoundingDatum", .note = "Baltic Sea chart datum 2000", .attr = "verticalDatum", .value = "44" },
+    .{ .class = "SoundingDatum", .note = "National low water datum", .attr = "verticalDatum", .value = "50" },
+    // The text of such a light ends with "(man)".
+    .{ .class = "LightAllAround", .note = "Radio activated light", .attr = "signalGeneration", .value = "5" },
+    .{ .class = "LightAllAround", .note = "Call activated light", .attr = "signalGeneration", .value = "6" },
+    .{ .class = "LightSectored", .note = "Radio activated light", .attr = "signalGeneration", .value = "5" },
+    .{ .class = "LightSectored", .note = "Call activated light", .attr = "signalGeneration", .value = "6" },
+    .{ .class = "LightFogDetector", .note = "Radio activated light", .attr = "signalGeneration", .value = "5" },
+    .{ .class = "LightFogDetector", .note = "Call activated light", .attr = "signalGeneration", .value = "6" },
 };
+
+/// The notes of an ADMARE that is a district of its own kind.
+const district_notes = [_]struct { note: []const u8, class: []const u8 }{
+    .{ .note = "Marine pollution regulations area", .class = "MarinePollutionRegulationsArea" },
+    .{ .note = "Vessel traffic service area", .class = "VesselTrafficServiceArea" },
+    .{ .note = "Pilotage district", .class = "PilotageDistrict" },
+};
+
+/// The units of a distance on a waterway, and their values in S-101 (S-65 §4.4).
+const distance_units = [_]struct { word: []const u8, value: []const u8 }{
+    .{ .word = " metres", .value = "1" },
+    .{ .word = " yards", .value = "2" },
+    .{ .word = " kilometres", .value = "3" },
+    .{ .word = " statute miles", .value = "4" },
+    .{ .word = " nautical miles", .value = "5" },
+};
+
+/// `text` when it is a number of zero or more, or null.
+fn amount(text: []const u8) ?[]const u8 {
+    const n = std.fmt.parseFloat(f64, text) catch return null;
+    return if (n >= 0 and n < 1e6) text else null;
+}
 
 /// True when `attrs` has a value for `name`.
 fn hasValue(attrs: []const NameVal, name: []const u8) bool {
@@ -1420,7 +1455,11 @@ fn needsBridgeAndSpan(f: s57.Feature, span: []const u8) bool {
 pub fn resolveClass(f: s57.Feature) ?[]const u8 {
     switch (f.objl) {
         s57.OBJL_LIGHTS => return resolveLightClass(f),
-        s57.OBJL_ADMARE => if (catalogue.hasFeature("AdministrationArea")) return "AdministrationArea",
+        // Three kinds of a district have a class of their own (S-65 §11.16, §12.13, and §13.1.2).
+        s57.OBJL_ADMARE => {
+            if (f.prim == 3) for (district_notes) |d| if (hasNote(f, d.note)) return d.class;
+            if (catalogue.hasFeature("AdministrationArea")) return "AdministrationArea";
+        },
         s57.OBJL_MORFAC => if (resolveMooringClass(f)) |code| return code,
         // Any object that S-57 has no class for. The class table has the virtual aid for
         // it, and a mariner would look for that one on the AIS.
@@ -1443,7 +1482,10 @@ pub fn resolveClass(f: s57.Feature) ?[]const u8 {
             if (f.prim != 1 and hasNote(f, "Submerged weir")) return "Dam";
         },
         OBJL_RUNWAY => if (f.prim == 1 and isOnlyVal(attrTrim(f, ATTR_CATRUN), 2)) return "Helipad", // S-65 §4.8.12
-        OBJL_CTNARE => if (f.prim != 2 and hasNote(f, "Discoloured water")) return "DiscolouredWater", // S-65 §6.5
+        OBJL_CTNARE => {
+            if (f.prim != 2 and hasNote(f, "Discoloured water")) return "DiscolouredWater"; // S-65 §6.5
+            if (f.prim == 3 and hasNote(f, "Collision regulations")) return "CollisionRegulations"; // S-65 §11.13.5
+        },
         s57.OBJL_LNDMRK => if (f.prim == 1 and isOnlyVal(attrTrim(f, s57.ATTR_CATLMK), 19)) return "WindTurbine", // S-65 §4.8.15
         // A line stays vegetation: the rule Obstruction has no drawing of mangroves for it.
         OBJL_VEGATN => if (f.prim != 2 and isMangrove(f)) return "Obstruction", // S-65 §4.7.11
@@ -2081,6 +2123,12 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
             const date = try sourceDate(a, attrTrim(f, ATTR_SORDAT));
             if (date.len > 0) try attrs.append(a, .{ .name = "dredgedDate", .value = date });
         }
+        // Where S-101 has a date of a report or of a sweep, SORDAT is that date (S-65 §2.2.5.1).
+        for ([_][]const u8{ "reportedDate", "sweptDate" }) |attr| {
+            if (!catalogue.classHasAttr(code, attr)) continue;
+            const date = try sourceDate(a, attrTrim(f, ATTR_SORDAT));
+            if (date.len > 0) try attrs.append(a, .{ .name = attr, .value = date });
+        }
 
         if (virtualAidType(f)) |t| try attrs.append(a, .{ .name = "virtualAISAidToNavigationType", .value = t });
 
@@ -2094,6 +2142,17 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
         if (f.objl == s57.OBJL_DISMAR) {
             const cd = firstListVal(attrTrim(f, s57.ATTR_CATDIS));
             try attrs.append(a, .{ .name = "distanceMarkVisible", .value = if (cd > 1) "true" else "false" });
+            for (distance_units) |u| if (noteValue(f, "Waterway distance = ", u.word)) |v| if (amount(v)) |n|
+                try appendChild(a, &children, "measuredDistanceValue", .{ .simple = try a.dupe(NameVal, &.{ .{ .name = "waterwayDistance", .value = n }, .{ .name = "distanceUnitOfMeasurement", .value = u.value } }) });
+        }
+        // The length of a measured distance along a line (S-65 §10.1.1), a whole number.
+        if (std.mem.eql(u8, code, "NavigationLine")) if (noteValue(f, "Measured distance = ", " metres")) |v| {
+            if (std.fmt.parseInt(u32, v, 10)) |_| try attrs.append(a, .{ .name = "measuredDistance", .value = v }) else |_| {}
+        };
+        // The height of a light on a vessel or a buoy, above the water (S-65 §12.8.1).
+        if (std.mem.eql(u8, code, "LightAllAround") or std.mem.eql(u8, code, "LightFogDetector")) {
+            if (noteValue(f, "Height of light ", " metres")) |v| if (amount(v)) |n| if (!hasValue(attrs.items, "verticalLength"))
+                try attrs.append(a, .{ .name = "verticalLength", .value = n });
         }
 
         if (std.mem.eql(u8, code, "Coastline")) {
@@ -2180,7 +2239,11 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
                     var subs = std.ArrayList(NameVal).empty;
                     try subs.append(a, .{ .name = "topmarkDaymarkShape", .value = tm.shape });
                     if (tm.colour.len > 0) try subs.append(a, .{ .name = "colour", .value = tm.colour });
-                    try appendChild(a, &children, "topmark", .{ .simple = subs.items });
+                    var words = std.ArrayList(ChildEntry).empty;
+                    // The note of a topmark is about its shape (S-65 §12.6).
+                    if (tm.note.len > 0)
+                        try appendChild(a, &words, "shapeInformation", .{ .simple = try a.dupe(NameVal, &.{ .{ .name = "language", .value = "eng" }, .{ .name = "text", .value = tm.note } }) });
+                    try appendChild(a, &children, "topmark", .{ .simple = subs.items, .children = words.items });
                 }
             }
         }
