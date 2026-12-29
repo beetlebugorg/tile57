@@ -2015,6 +2015,8 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
                 s57.ATTR_NOBJNM => continue,
                 // CATDIS is a category, and S-101 has a boolean (below).
                 s57.ATTR_CATDIS => if (f.objl == s57.OBJL_DISMAR) continue,
+                // A date below, in the form of S-101.
+                ATTR_SORDAT => continue,
                 // In minutes. The complex below has the degrees.
                 s57.ATTR_VALLMA => continue,
                 else => {},

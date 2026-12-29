@@ -4,7 +4,7 @@
     .name = .tile57_spec,
     .version = "0.0.0-dev",
     .fingerprint = 0x92ff4e90f0652f1a,
-    .minimum_zig_version = "0.17.0",
+    .minimum_zig_version = "0.17.1",
     .dependencies = .{
         // The tile57:: package, with tile57.
         .tile57_tcl = .{ .path = "../../bindings/tcl" },

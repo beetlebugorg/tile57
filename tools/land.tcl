@@ -1,3 +1,7 @@
+# Whoever makes this file load, run, or believe a file that is new to it
+# adds that file to the list of the door of the hub first
+# (server/locked.tcl there), and then to lockGlobs below.
+#
 # The only way to main of tile57 (AGENTS.md, PROCESS.md). It checks a
 # branch on the newest main, and pushes it to main only when each check
 # passes. There are no pull requests. It runs in tclsh 8.6 or later.
@@ -39,7 +43,8 @@
 # pushes, comments, and records a failure itself (land::publish). A tip in
 # tools/land-hold.txt on main never lands: the first word of each line is
 # the full hash of a tip. -once makes one round of -watch. -publish lands
-# no branch that changes `.github/` or tools/land.tcl (lockGlobs): such a
+# no branch that changes the guard of the lander (lockGlobs): `.github/`,
+# tools/land.tcl, and the rest of the list of the door of the hub. Such a
 # change moves the power of the lander, and lands only by hand. A merge
 # of the branch lists the commits that it merges, or the branch does not
 # land (land::unlisted).
@@ -175,8 +180,12 @@ namespace eval land {
     variable deep {build.zig build.zig.zon .github/workflows/** tools/land.tcl}
     # The lock of the publish job: a change of these files changes the power
     # of the lander itself (a workflow, or the code that pushes with its
-    # rights), so -publish never lands it. They land only by hand.
-    variable lockGlobs {.github/** tools/land.tcl}
+    # rights), so -publish never lands it. They land only by hand. The list
+    # is the one of the door of the hub (server/locked.tcl there): also
+    # handoff/, the folder of the results that -publish reads, which comes
+    # from main when a check job gave none, and zig-out/, .dev/, and the
+    # files of ./dev, which this repository has none of today.
+    variable lockGlobs {.github/** tools/land.tcl handoff/** zig-out/** .dev/** dev dev.cmd tools/dev.tcl tools/dev/**}
     variable quietGlobs {
         *.md docs/dev/** changes/** LICENSE .gitignore .github/ISSUE_TEMPLATE/**
     }
@@ -1694,7 +1703,7 @@ proc land::publish {dir} {
             set lock [locked $base [exec git -C $wt rev-parse HEAD]]
             if {[llength $lock]} {
                 catch {git worktree remove --force $wt}
-                set why "it changes [join [lmap f $lock {string cat `$f`}] {, }]. A change of `.github/` or of `tools/land.tcl` lands only by hand, after a read for security"
+                set why "it changes [join [lmap f $lock {string cat `$f`}] {, }]. A change of the guard of the lander (`.github/`, `tools/land.tcl`, `handoff/`, `zig-out/`, `.dev/`, `dev`, `dev.cmd`, `tools/dev.tcl`, `tools/dev/`) lands only by hand, after a read for security"
                 foreach it $items {
                     set c [dict get $it commit]
                     tell $state [issues $base $c] "The land of `[dict get $it branch]` ([string range $c 0 9]) stopped: $why." 0
