@@ -25,12 +25,15 @@ mkdir -p "$stage/bin" "$stage/lib" "$stage/include"
 cp "$root/zig-out/bin/$exe" "$stage/bin/"
 cp "$root"/zig-out/lib/* "$stage/lib/"
 # Windows: the DLL and its import library too, which release.yml builds with
-# -Dshared=true into zig-out-dll. A C program links tile57.lib and runs with
-# tile57.dll beside it.
+# -Dshared=true into zig-out-dll. A C program links lib/dll/tile57.lib and runs
+# with tile57.dll beside it. The import library has a folder of its own: in
+# lib/ beside libtile57.a, -ltile57 of Zig chooses it first, and a program that
+# linked the static library then needed the DLL with no word about it.
 case "$target" in
   *windows*)
+    mkdir -p "$stage/lib/dll"
     cp "$root/zig-out-dll/bin/tile57.dll" "$stage/bin/"
-    cp "$root/zig-out-dll/lib/tile57.lib" "$stage/lib/"
+    cp "$root/zig-out-dll/lib/tile57.lib" "$stage/lib/dll/"
     ;;
 esac
 # The header ships with the tag in its macros. The committed file holds the

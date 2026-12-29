@@ -53,7 +53,7 @@ jobs:
         run: zig build -Dtarget=${{ matrix.target }} -Doptimize=fast -Dversion="${GITHUB_REF_NAME#v}"
 
       # Windows also gets the DLL: bin/tile57.dll and its import library
-      # lib/tile57.lib, beside the static library. dll-test checks that it
+      # lib/dll/tile57.lib, beside the static library. dll-test checks that it
       # exports the functions of include/tile57.h and no other name. Its
       # draw from C runs on a Windows host only (tools/dll/draw.c).
       - name: Build the DLL
