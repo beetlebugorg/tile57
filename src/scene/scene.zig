@@ -4200,6 +4200,25 @@ fn emitSweptAreaFallback(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize
     try surf.endFeature();
 }
 
+/// `f` with only the edges where no M_NSYS before it draws the MARSYS51 line. Two
+/// areas with a common limit go along it in opposite directions, so the letters A
+/// of one line lie on the letters B of the other. The two lines mean the same
+/// limit, and one of them shows it. The line NAVARE51 (with ORIENT) takes no part.
+fn ownSystemLimit(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize) !s57.Feature {
+    if (f.attr(s57.ATTR_ORIENT) != null) return f;
+    var taken: std.AutoHashMapUnmanaged(u32, void) = .empty;
+    for (cell.features[0..fi]) |o| {
+        if (o.objl != 306 or o.prim != 3 or o.attr(s57.ATTR_ORIENT) != null) continue;
+        for (o.refs) |r| if (r.name.rcnm == s57.RCNM_VE and r.mask != 1 and r.usag != 3) try taken.put(a, r.name.rcid, {});
+    }
+    if (taken.count() == 0) return f;
+    var refs = std.ArrayList(s57.SpatialRef).empty;
+    for (f.refs) |r| if (r.name.rcnm != s57.RCNM_VE or !taken.contains(r.name.rcid)) try refs.append(a, r);
+    var own = f;
+    own.refs = refs.items;
+    return own;
+}
+
 /// Native S-52 fallback for an M_NSYS (objl 306) with no portrayal, for the
 /// meta-bounds view. The S-101 rule draws an area with ORIENT.
 /// A marine navigation-system meta-area whose boundary is the IALA-A / IALA-B system
@@ -4216,8 +4235,9 @@ fn emitNavSystemFallback(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize
     // so the system boundary strokes only where a REAL division runs — not along
     // every cell junction of a uniform IALA region. The fill is unaffected.
     const masked_boundary = cell.needsDrawableBoundary(f);
-    const geo_parts = if (masked_boundary)
-        cell.drawableLineParts(a, f) catch return
+    const own = try ownSystemLimit(a, cell, f, fi);
+    const geo_parts = if (masked_boundary or own.refs.len != f.refs.len)
+        cell.drawableLineParts(a, own) catch return
     else
         featureParts(a, cell, geo, fi, f) catch return;
 

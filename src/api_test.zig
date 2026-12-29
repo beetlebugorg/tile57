@@ -1210,6 +1210,61 @@ fn drawnOnShallowWater(arena: std.mem.Allocator, mariner: tile57.render.resolve.
     return rec;
 }
 
+test "the limit between two buoyage systems has one line, with its letters apart" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const VC = tile57.formats.s57.RCNM_VC;
+    const Ref = tile57.formats.s57.SpatialRef;
+    const edge = struct {
+        fn ref(id: u32, ornt: u8, usag: u8) Ref {
+            return .{ .name = .{ .rcnm = tile57.formats.s57.RCNM_VE, .rcid = id }, .ornt = ornt, .usag = usag, .mask = 255 };
+        }
+    }.ref;
+    var count = [2]usize{ 0, 0 };
+    // The area of system A alone, then the two areas on the two sides of the limit.
+    for (&count, [_]bool{ false, true }) |*n, both| {
+        var b = try tile57.enc.Builder.init(a, .{ .dsnm = "SYSTEM.000", .params = .{ .cscl = 12000 } });
+        const south = try b.node(VC, .{ .lon = 10.0062, .lat = 50 });
+        const north = try b.node(VC, .{ .lon = 10.0062, .lat = 50.01 });
+        const limit = try b.edge(south, north, &.{});
+        // The other edges are the limit of the chart, and have no line.
+        const west = edge(try b.edge(south, north, &.{ .{ .lon = 10, .lat = 50 }, .{ .lon = 10, .lat = 50.01 } }), 1, 3);
+        const east = edge(try b.edge(north, south, &.{ .{ .lon = 10.012, .lat = 50.01 }, .{ .lon = 10.012, .lat = 50 } }), 1, 3);
+        _ = try b.feature(try b.objectCode("M_COVR"), 3, &.{ west, east }, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+        _ = try b.feature(try b.objectCode("DEPARE"), 3, &.{ west, east }, &.{ .{ .code = try b.attributeCode("DRVAL1"), .value = "20" }, .{ .code = try b.attributeCode("DRVAL2"), .value = "30" } });
+        const system = try b.attributeCode("MARSYS");
+        _ = try b.feature(try b.objectCode("M_NSYS"), 3, &.{ west, edge(limit, 2, 1) }, &.{.{ .code = system, .value = "1" }});
+        if (both) _ = try b.feature(try b.objectCode("M_NSYS"), 3, &.{ edge(limit, 1, 1), east }, &.{.{ .code = system, .value = "2" }});
+        const io = testIo();
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const path = try std.fs.path.join(a, &.{ try tmpPath(a, &tmp), "SYSTEM.000" });
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = try b.write(a, null) });
+        const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+        defer tile57.freeBytes(pm);
+        var r = try tile57.pmtiles.Reader.init(a, pm);
+        const at = tile57.tile.lonLatToWorld(10.0062, 50.005);
+        const z = 14;
+        const x: u32 = @intFromFloat(at[0] * (1 << z));
+        const y: u32 = @intFromFloat(at[1] * (1 << z));
+        const tile = (try r.getTile(a, z, x, y)) orelse return error.NoTile;
+        for ([_]bool{ false, true }) |shown| {
+            var rec = Recorder{ .a = a };
+            const settings: tile57.render.resolve.Settings = .{ .display_other = true, .show_meta_bounds = shown };
+            const cb = V.CSurface{ .ctx = &rec, .fill_area = Recorder.fill, .stroke_line = Recorder.stroke, .draw_symbol = Recorder.outline, .draw_text = Recorder.glyphs, .draw_sprite = Recorder.sprite, .draw_pattern = Recorder.pattern, .draw_text_str = Recorder.string };
+            try tile57.render.mltTile(tile, z, x, y, .day, &settings, &cb);
+            if (!shown) {
+                try testing.expectEqual(null, rec.find("M_NSYS", .symbol, "EMMARS01"));
+                continue;
+            }
+            for ([_][]const u8{ "EMMARS01", "EMMARS02" }) |letter| try testing.expect(rec.find("M_NSYS", .symbol, letter) != null);
+            for (rec.list.items) |d| n.* += @intFromBool(d.kind == .symbol and std.mem.startsWith(u8, d.name, "EMMARS"));
+        }
+    }
+    try testing.expectEqual(count[0], count[1]);
+}
+
 test "the limit of a part with another compilation scale has a line" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
