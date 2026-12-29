@@ -2123,7 +2123,9 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
         if (span_opening) {
             const given = attrTrim(f, s57.ATTR_VERCOP).len > 0;
             const unknown = std.mem.indexOfScalar(u16, f.unknown, s57.ATTR_VERCOP) != null;
-            const unlimited: NameVal = .{ .name = "verticalClearanceUnlimited", .value = if (given or unknown) "false" else "true" };
+            // A VERCOP of blanks is no height either, but the object has it.
+            const present = f.attr(s57.ATTR_VERCOP) != null or unknown;
+            const unlimited: NameVal = .{ .name = "verticalClearanceUnlimited", .value = if (present) "false" else "true" };
             if (given) {
                 for (children.items) |*c| if (std.mem.eql(u8, c.code, "verticalClearanceOpen")) {
                     const simple = try std.mem.concat(a, NameVal, &.{ c.nodes[0].simple, &.{unlimited} });
