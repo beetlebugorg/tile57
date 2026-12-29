@@ -17,7 +17,8 @@
  *
  * - The matcher compares 8 bytes at a time. It starts at the newest place and
  *   stops at a match of the full length, as no older place can win then.
- * - A row whose bytes are all zero needs one pass, as no sum is below 0.
+ * - The filters leave out the empty pieces of a row, and a filter ends when its
+ *   sum is not the least any more.
  * - The places of a hash are in one table of a fixed size.
  *
  * png_test.zig compares the bytes with those of stb_image_write.
@@ -217,18 +218,41 @@ static inline uint8_t filtered(int f, int x, int a, int b, int c) {
     return (uint8_t)(x - (f == 0 ? 0 : f == 1 ? a : f == 2 ? b : f == 3 ? (a + b) >> 1 : paeth(a, b, c)));
 }
 
+enum { PIECE = 64 };
+
+/* True when n bytes from p are all 0. */
+static int empty(const uint8_t *p, int n) {
+    uint64_t any = 0, v;
+    int i = 0;
+    for (; i + 8 <= n; i += 8) { memcpy(&v, p + i, 8); any |= v; }
+    for (; i < n; i++) any |= p[i];
+    return any == 0;
+}
+
 /* Writes a row of n bytes with the filter whose bytes have the least sum. `x`
- * and `up` have 4 zeros before their first byte. */
-static void row(uint8_t *restrict to, const uint8_t *restrict x, const uint8_t *restrict up, int n) {
-    int sum[5] = {0};
-#define PASS(f) for (int i = 0; i < n; i++) sum[f] += abs((int8_t)filtered(f, x[i], x[i - 4], up[i], up[i - 4]))
+ * and `up` have 4 zeros before their first byte. `to` has only zeros. `some` has
+ * room for the pieces of a row. */
+static void row(uint8_t *restrict to, const uint8_t *restrict x, const uint8_t *restrict up, int n, int *restrict some) {
+    int pieces = 0, best = 0, f = 0;
+    for (int at = 0; at < n; at += PIECE) {
+        int m = n - at < PIECE ? n - at : PIECE;
+        /* Each filter gives zeros in a piece with nothing in it and near it. */
+        if (!empty(x + at - 4, m + 4) || !empty(up + at - 4, m + 4)) some[pieces++] = at;
+    }
+    /* A sum only grows, so a filter ends when it is not the least any more. */
+#define PASS(f_) do { int sum = 0; \
+        for (int k = 0; k < pieces && (f_ == 0 || sum < best); k++) { \
+            int at = some[k], end = n - at < PIECE ? n : at + PIECE; \
+            for (int i = at; i < end; i++) sum += abs((int8_t)filtered(f_, x[i], x[i - 4], up[i], up[i - 4])); \
+        } \
+        if (f_ == 0 || sum < best) { best = sum; f = f_; } } while (0)
     PASS(0);
     /* No filter has a sum below 0. */
-    if (sum[0]) { PASS(1); PASS(2); PASS(3); PASS(4); }
-    int f = 0;
-    for (int k = 1; k < 5 && sum[0]; k++) if (sum[k] < sum[f]) f = k;
+    if (best) { PASS(1); PASS(2); PASS(3); PASS(4); }
     *to++ = (uint8_t)f;
-#define FILL(f) for (int i = 0; i < n; i++) to[i] = filtered(f, x[i], x[i - 4], up[i], up[i - 4])
+#define FILL(f_) for (int k = 0; k < pieces; k++) { \
+        int at = some[k], end = n - at < PIECE ? n : at + PIECE; \
+        for (int i = at; i < end; i++) to[i] = filtered(f_, x[i], x[i - 4], up[i], up[i - 4]); }
     switch (f) {
         case 0: memcpy(to, x, n); break;
         case 1: FILL(1); break;
@@ -258,12 +282,13 @@ static uint32_t crc32_of(const uint8_t *p, size_t n) {
  * above 0 and that (w * 4 + 1) * h fits in an int. free() gives it back. */
 unsigned char *tg_png_write(const unsigned char *rgba, int w, int h, size_t *out_len) {
     size_t n = (size_t)w * 4, all = (n + 1) * h;
-    uint8_t *filt = malloc(all), *rows = calloc(2, n + 4), *png = NULL;
-    if (!filt || !rows) goto out;
+    uint8_t *filt = calloc(all, 1), *rows = calloc(2, n + 4), *png = NULL;
+    int *some = malloc((n / PIECE + 1) * sizeof *some);
+    if (!filt || !rows || !some) goto out;
     uint8_t *x = rows + 4, *up = x + n + 4;
     for (int y = 0; y < h; y++) {
         memcpy(x, rgba + y * n, n);
-        row(filt + y * (n + 1), x, up, (int)n);
+        row(filt + y * (n + 1), x, up, (int)n, some);
         uint8_t *was = x; x = up; up = was;
     }
     png = malloc(8 + 25 + 12 + room(all) + (all / 32767 + 1) * 5 + 12);
@@ -285,5 +310,6 @@ unsigned char *tg_png_write(const unsigned char *rgba, int w, int h, size_t *out
 out:
     free(filt);
     free(rows);
+    free(some);
     return png;
 }
