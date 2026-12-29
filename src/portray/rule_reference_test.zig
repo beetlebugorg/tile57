@@ -193,7 +193,11 @@ const Maker = struct {
         if (m.r.uintLessThan(u8, 3) == 0) try simple.append(m.a, .{ .name = "scaleMinimum", .value = "45000" });
         if (m.r.boolean()) try children.append(m.a, try m.names());
         if (m.r.uintLessThan(u8, 5) == 0) try children.append(m.a, try m.child("information", &.{ .{ m.pick(&.{ "text", "fileReference" }), "A note" }, .{ "language", "eng" } }));
-        switch (m.r.uintLessThan(u8, 12)) {
+        switch (m.r.uintLessThan(u8, 14)) {
+            3, 4 => {
+                try children.append(m.a, try m.child("fixedDateRange", if (m.r.boolean()) &.{.{ "dateStart", "20200101" }} else &.{ .{ "dateStart", "20200101" }, .{ "dateEnd", "20300101" } }));
+                try children.append(m.a, try m.child("periodicDateRange", if (m.r.uintLessThan(u8, 4) == 0) &.{.{ "dateStart", "----0401" }} else &.{ .{ "dateStart", "----0401" }, .{ "dateEnd", "----1031" } }));
+            },
             0 => try children.append(m.a, try m.child("fixedDateRange", &.{ .{ "dateStart", "20200101" }, .{ "dateEnd", "20300101" } })),
             1 => try children.append(m.a, try m.child("periodicDateRange", &.{ .{ "dateStart", "----0401" }, .{ "dateEnd", "----1031" } })),
             2 => try children.append(m.a, try m.child("fixedDateRange", &.{.{ "dateEnd", "20300101" }})),

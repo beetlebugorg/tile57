@@ -1038,6 +1038,65 @@ pub fn s65RemapQuapos(q: i32) ?i64 {
     };
 }
 
+/// The attributes that the class has in S-101, each one time. S-57 permits some that
+/// S-101 does not, and a chart can have one that neither permits. A rule reads none of
+/// these. An attribute with one value in S-101 that is a list in S-57, such as CATVEG
+/// 16,13, keeps the first value.
+///
+/// Three groups stay that the class does not have. Some rules read a part of a complex
+/// attribute on the feature, for example orientationValue. The adapter puts the quality
+/// of a position on the feature, and it derives inTheWater for a slope. And the rules
+/// of a light with sectors can read its rhythm on the feature.
+fn ofClass(a: std.mem.Allocator, class: []const u8, simple: []const NameVal, children: []const ChildEntry) !CNode {
+    const bindings = catalogue.bindings(class);
+    var values: std.ArrayList(NameVal) = try .initCapacity(a, simple.len);
+    next: for (simple) |attr| {
+        for (values.items) |have| if (std.mem.eql(u8, have.name, attr.name)) continue :next;
+        if (listHasStr(&.{ "qualityOfHorizontalMeasurement", "inTheWater" }, attr.name)) {
+            values.appendAssumeCapacity(attr);
+            continue;
+        }
+        const binding = bindingOf(bindings, attr.name) orelse for (bindings) |b| {
+            if (catalogue.isComplex(b.ref)) if (bindingOf(catalogue.bindings(b.ref), attr.name)) |part| break part;
+        } else continue;
+        // A complex attribute with the name of an S-57 attribute has its own node.
+        const kind = catalogue.valueType(attr.name) orelse continue;
+        const value = if (std.mem.eql(u8, kind, "enumeration"))
+            try numbersOf(a, attr.value, binding.upper == 1) orelse continue
+        else
+            attr.value;
+        values.appendAssumeCapacity(.{ .name = attr.name, .value = value });
+    }
+    var nodes: std.ArrayList(ChildEntry) = try .initCapacity(a, children.len);
+    for (children) |child| {
+        const light = std.mem.eql(u8, child.code, "rhythmOfLight") and std.mem.startsWith(u8, class, "Light");
+        if (light or bindingOf(bindings, child.code) != null) nodes.appendAssumeCapacity(child);
+    }
+    return .{ .simple = values.items, .children = nodes.items };
+}
+
+/// The numbers in the value of an enumeration, or the first one, or null when no part is
+/// a number. An attribute with a value that nobody can read is as absent: the chart still
+/// shows its buoy. An empty value stays, because it is an unknown one.
+fn numbersOf(a: std.mem.Allocator, value: []const u8, first: bool) !?[]const u8 {
+    if (value.len == 0) return value;
+    var out: std.ArrayList(u8) = .empty;
+    var parts = std.mem.splitScalar(u8, value, ',');
+    while (parts.next()) |raw| {
+        const part = std.mem.trim(u8, raw, " ");
+        _ = std.fmt.parseInt(u16, part, 10) catch continue;
+        if (first) return part;
+        if (out.items.len > 0) try out.append(a, ',');
+        try out.appendSlice(a, part);
+    }
+    return if (out.items.len > 0) out.items else null;
+}
+
+fn bindingOf(bindings: []const catalogue.Binding, name: []const u8) ?catalogue.Binding {
+    for (bindings) |b| if (std.mem.eql(u8, b.ref, name)) return b;
+    return null;
+}
+
 /// Drop enumerate values not on the S-101 per-class permitted list (FeatureCatalogue
 /// attributeBinding <permittedValues>; S-65 Table A-2 "restricted allowable values").
 /// List-valued attributes filter element-wise; a fully-emptied list returns "" and the
@@ -1975,7 +2034,8 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
                 const key = try pointLocKey(a, pt);
                 if (topmark_index.get(key)) |tm| {
                     var subs = std.ArrayList(NameVal).empty;
-                    try subs.append(a, .{ .name = "topmarkDaymarkShape", .value = tm.shape });
+                    // Without a shape, the rule draws the mark of an unknown topmark.
+                    if (tm.shape.len > 0) try subs.append(a, .{ .name = "topmarkDaymarkShape", .value = tm.shape });
                     if (tm.colour.len > 0) try subs.append(a, .{ .name = "colour", .value = tm.colour });
                     try appendChild(a, &children, "topmark", .{ .simple = subs.items });
                 }
@@ -2057,9 +2117,9 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
         // The Bridge feature of a span goes first, so that the span, which has the
         // clearances, is the class of the feature for a reader of one class.
         if ((span_fixed or span_opening) and needsBridgeAndSpan(f, code))
-            try out.append(a, .{ .feature_index = i, .code = "Bridge", .primitive = prim, .root = .{ .simple = attrs.items, .children = children.items }, .points = points });
+            try out.append(a, .{ .feature_index = i, .code = "Bridge", .primitive = prim, .root = try ofClass(a, "Bridge", attrs.items, children.items), .points = points });
 
-        try out.append(a, .{ .feature_index = i, .code = code, .primitive = prim, .root = .{ .simple = attrs.items, .children = children.items }, .points = points });
+        try out.append(a, .{ .feature_index = i, .code = code, .primitive = prim, .root = try ofClass(a, code, attrs.items, children.items), .points = points });
     }
     return out.items;
 }
@@ -2098,6 +2158,35 @@ test "adapt a depth area" {
     try std.testing.expectEqualStrings("5", adapted[0].root.simple[0].value);
     // resolve("") returns the root itself; depthRangeMinimumValue reads back.
     try std.testing.expectEqualStrings("5", adapted[0].root.resolve("").?.simpleValue("depthRangeMinimumValue").?);
+}
+
+test "a feature keeps only what its class has, with one value where S-101 has one" {
+    try catalogue.warmUp();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const plants = try ofClass(a, "Vegetation", &.{ .{ .name = "categoryOfVegetation", .value = "16,13" }, .{ .name = "colour", .value = "4" } }, &.{});
+    try std.testing.expectEqual(1, plants.simple.len);
+    try std.testing.expectEqualStrings("16", plants.simple[0].value);
+    // A value that is no number is as absent.
+    const buoy = try ofClass(a, "LateralBuoy", &.{ .{ .name = "buoyShape", .value = "x" }, .{ .name = "colour", .value = "3,x,1" } }, &.{});
+    try std.testing.expectEqual(1, buoy.simple.len);
+    try std.testing.expectEqualStrings("3,1", buoy.simple[0].value);
+    // The rule of a tidal stream reads the angle on the feature.
+    const stream = try ofClass(a, "TidalStreamFloodEbb", &.{.{ .name = "orientationValue", .value = "90" }}, &.{});
+    try std.testing.expectEqualStrings("90", stream.simple[0].value);
+    // Two accuracies of S-57 have the name of one complex attribute.
+    const gate = try ofClass(a, "Gate", &.{ .{ .name = "verticalUncertainty", .value = "0.5" }, .{ .name = "verticalUncertainty", .value = "1" }, .{ .name = "status", .value = "1,2" }, .{ .name = "status", .value = "3" } }, &.{});
+    try std.testing.expectEqual(1, gate.simple.len);
+    try std.testing.expectEqualStrings("1,2", gate.simple[0].value);
+    // An opening bridge has a closed and an open height, and no fixed one.
+    const span = try ofClass(a, "SpanOpening", &.{}, &.{
+        .{ .code = "verticalClearanceClosed", .nodes = &.{.{}} },
+        .{ .code = "verticalClearanceFixed", .nodes = &.{.{}} },
+        .{ .code = "verticalClearanceOpen", .nodes = &.{.{}} },
+    });
+    try std.testing.expectEqual(2, span.children.len);
+    try std.testing.expectEqualStrings("verticalClearanceOpen", span.children[1].code);
 }
 
 test "Gap E: isDroppedAttr matches the S-65 §E per-object drop-list" {

@@ -99,13 +99,10 @@ pub const Stream = struct {
     /// A date that nobody can read counts as absent, so the object is shown at
     /// more times, and never at fewer.
     pub fn dates(self: *Stream, children: anytype) Error!void {
-        var seen = false;
-        for (children) |child| {
-            const fixed = eq(child.code, "fixedDateRange");
-            if (!fixed and !eq(child.code, "periodicDateRange")) continue;
-            if (seen or child.nodes.len != 1) return error.Unsupported;
-            seen = true;
-            const attrs = child.nodes[0].simple;
+        // The reference rules write a season before a lifetime.
+        for ([_][]const u8{ "periodicDateRange", "fixedDateRange" }, [_]bool{ false, true }) |name, fixed| {
+            const range = try single(children, name) orelse continue;
+            const attrs = range.simple;
             try check(attrs, &.{ "dateStart", "dateEnd" });
             const start_ = readable(value(attrs, "dateStart"));
             const end = readable(value(attrs, "dateEnd"));
