@@ -96,6 +96,30 @@ unsigned char *tg_glyph_sdf(const unsigned char *font, int font_len, int cp,
 }
 void tg_glyph_free(unsigned char *p) { free(p); }
 
+// The measures that tg_glyph_sdf gives for `cp`, and no pixels: for a caller that
+// needs the places in the sheet and not the sheet. 1 when the glyph has ink, so
+// when tg_glyph_sdf gives a field. It takes no memory.
+int tg_glyph_box(const unsigned char *font, int font_len, int cp, float em_px,
+                 int pad, int *w, int *h, int *xoff, int *yoff, float *advance) {
+    (void)font_len;
+    *w = 0; *h = 0; *xoff = 0; *yoff = 0; *advance = 0;
+    stbtt_fontinfo f;
+    if (!stbtt_InitFont(&f, font, stbtt_GetFontOffsetForIndex(font, 0))) return 0;
+    float scale = stbtt_ScaleForMappingEmToPixels(&f, em_px);
+    int adv = 0, lsb = 0;
+    stbtt_GetCodepointHMetrics(&f, cp, &adv, &lsb);
+    *advance = (float)adv * scale;
+    if (scale == 0) return 0;
+    int x0, y0, x1, y1;
+    stbtt_GetCodepointBitmapBoxSubpixel(&f, cp, scale, scale, 0.0f, 0.0f, &x0, &y0, &x1, &y1);
+    if (x0 == x1 || y0 == y1) return 0;
+    *w = x1 - x0 + 2 * pad;
+    *h = y1 - y0 + 2 * pad;
+    *xoff = x0 - pad;
+    *yoff = y0 - pad;
+    return 1;
+}
+
 // Whether the face has a glyph of its own for `cp`. stbtt_FindGlyphIndex
 // answers 0 for a codepoint the cmap does not map, which is .notdef — a real
 // glyph with a real advance and, in most faces, a visible box. Metrics alone
