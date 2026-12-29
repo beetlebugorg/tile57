@@ -723,7 +723,8 @@ fn buildTopmarkIndex(a: std.mem.Allocator, cell: *const s57.Cell) !std.StringHas
         const pt = cell.pointGeometry(f) orelse continue;
         const shape = std.mem.trim(u8, f.attr(s57.ATTR_TOPSHP) orelse "", " ");
         const raw = attrTrim(f, s57.ATTR_COLOUR);
-        const colour = if (allNumbers(raw)) raw else "";
+        // S-101 has one list of colours for a mark, and a Daymark has all of it.
+        const colour = if (allNumbers(raw)) try filterPermitted(a, "Daymark", "colour", raw) else "";
         if (shape.len == 0 and colour.len == 0) continue;
         try idx.put(try pointLocKey(a, pt), .{ .shape = shape, .colour = colour, .note = attrTrim(f, s57.ATTR_INFORM) });
     }
@@ -1650,7 +1651,8 @@ fn buildLightSectors(a: std.mem.Allocator, children: *std.ArrayList(ChildEntry),
     // colour / lightVisibility are S-57 list values; addSimple stores the raw value and
     // the host splits it by the catalogue value type (== Go splitValue).
     const colour = attrTrim(f, s57.ATTR_COLOUR);
-    if (allNumbers(colour)) try ls.addSimple("colour", colour);
+    // The catalogue lists the colours of a light at the other light classes.
+    if (allNumbers(colour)) try ls.addSimple("colour", try filterPermitted(a, "LightAllAround", "colour", colour));
     try ls.addSimple("valueOfNominalRange", attrTrim(f, s57.ATTR_VALNMR));
     try ls.addSimple("lightVisibility", attrTrim(f, s57.ATTR_LITVIS));
 
@@ -3245,6 +3247,43 @@ test "sectored LIGHTS adapts to LightSectored + nested sectorCharacteristics tre
     const rol = root.resolve("rhythmOfLight:1").?;
     try std.testing.expectEqualStrings("2", rol.simpleValue("lightCharacteristic").?);
     try std.testing.expectEqualStrings("6", rol.simpleValue("signalPeriod").?);
+}
+
+test "a topmark and a light sector have no colours when S-101 does not know one of them" {
+    for ([_][2][]const u8{ .{ "3,1", "3,1" }, .{ "3,99", "" }, .{ "3,x", "" } }) |case| {
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const places = [_][1]s57.SpatialRef{
+            .{.{ .name = .{ .rcnm = s57.RCNM_VI, .rcid = 1 }, .ornt = 255 }},
+            .{.{ .name = .{ .rcnm = s57.RCNM_VI, .rcid = 2 }, .ornt = 255 }},
+        };
+        const top = [_]s57.Attr{ .{ .code = s57.ATTR_TOPSHP, .value = "2" }, .{ .code = s57.ATTR_COLOUR, .value = case[0] } };
+        const light = [_]s57.Attr{ .{ .code = s57.ATTR_SECTR1, .value = "045" }, .{ .code = s57.ATTR_SECTR2, .value = "090" }, .{ .code = s57.ATTR_COLOUR, .value = case[0] } };
+        const feats = [_]s57.Feature{
+            .{ .rcnm = 100, .rcid = 10, .prim = 1, .objl = 17, .refs = &places[0] }, // BOYLAT
+            .{ .rcnm = 100, .rcid = 11, .prim = 1, .objl = s57.OBJL_TOPMAR, .refs = &places[0], .attrs = &top },
+            .{ .rcnm = 100, .rcid = 12, .prim = 1, .objl = 75, .refs = &places[1], .attrs = &light },
+        };
+        var cell = s57.Cell{
+            .params = .{},
+            .vectors = &.{},
+            .features = &feats,
+            .nodes = std.AutoHashMap(u64, s57.LonLat).init(a),
+            .edges = std.AutoHashMap(u32, usize).init(a),
+            .sounding_vecs = std.AutoHashMap(u64, usize).init(a),
+            .arena = std.heap.ArenaAllocator.init(std.testing.allocator),
+        };
+        defer cell.arena.deinit();
+        for (1..3) |i| try cell.nodes.put((@as(u64, s57.RCNM_VI) << 32) | i, s57.LonLat.init(-76.5, 39.0 + @as(f64, @floatFromInt(i))));
+        const adapted = try adaptCell(a, &cell);
+        try std.testing.expectEqual(2, adapted.len);
+        const mark = adapted[0].root.resolve("topmark:1").?;
+        try std.testing.expectEqualStrings("2", mark.simpleValue("topmarkDaymarkShape").?);
+        try std.testing.expectEqualStrings(case[1], mark.simpleValue("colour") orelse "");
+        const sector = adapted[1].root.resolve("sectorCharacteristics:1;lightSector:1").?;
+        try std.testing.expectEqualStrings(case[1], sector.simpleValue("colour") orelse "");
+    }
 }
 
 test "the depths below a danger come from each depth area that it lies on" {
