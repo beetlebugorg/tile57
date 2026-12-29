@@ -746,19 +746,31 @@ fn textLayer(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket, id: []
 /// stays solid (0).
 const BOLD_HALO_PX: f64 = 1.25;
 
-fn textLayers(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket) !void {
+/// The ranks of the texts, from the last to the first: the upper layer places first.
+/// The lower lines of the lights at one place come right after the first lines.
+const TextRank = enum { other, bearing, lower_line, light, important };
+
+fn textRankLayer(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket, rank: TextRank) !void {
     var buf: [96]u8 = undefined;
-    // From the last rank to the first: the upper layer places first. The lower lines
-    // of the lights at one place come right after the first lines.
-    // The clearances of a bridge are lines 1 em apart, so a box of the important tier
-    // is a little less high than that.
+    const base = switch (rank) {
+        .other => "text",
+        .bearing => "text-bearing",
+        .lower_line => "text-line",
+        .light => "text-light",
+        .important => "text-important",
+    };
+    const id = try std.fmt.bufPrint(&buf, "{s}{s}", .{ base, bkt.suffix });
     // The minor tier only exists from ~1:56k display (512-zoom 10): coarser
     // than that it never survives declutter, it only bloats placement.
-    try textLayer(js, s, sl, bkt, try std.fmt.bufPrint(&buf, "text{s}", .{bkt.suffix}), FILT_TEXT_OTHER, 10, .whole);
-    try textLayer(js, s, sl, bkt, try std.fmt.bufPrint(&buf, "text-bearing{s}", .{bkt.suffix}), IS_BEARING, null, .whole);
-    try textLayer(js, s, sl, bkt, try std.fmt.bufPrint(&buf, "text-line{s}", .{bkt.suffix}), IS_LOWER_LINE, 10, .thin);
-    try textLayer(js, s, sl, bkt, try std.fmt.bufPrint(&buf, "text-light{s}", .{bkt.suffix}), FILT_TEXT_LIGHT, 10, .whole);
-    try textLayer(js, s, sl, bkt, try std.fmt.bufPrint(&buf, "text-important{s}", .{bkt.suffix}), FILT_TEXT_IMPORTANT, null, .line);
+    switch (rank) {
+        .other => try textLayer(js, s, sl, bkt, id, FILT_TEXT_OTHER, 10, .whole),
+        .bearing => try textLayer(js, s, sl, bkt, id, IS_BEARING, null, .whole),
+        .lower_line => try textLayer(js, s, sl, bkt, id, IS_LOWER_LINE, 10, .thin),
+        .light => try textLayer(js, s, sl, bkt, id, FILT_TEXT_LIGHT, 10, .whole),
+        // The clearances of a bridge are lines 1 em apart, so this box is a little
+        // less high than that.
+        .important => try textLayer(js, s, sl, bkt, id, FILT_TEXT_IMPORTANT, null, .line),
+    }
 }
 
 fn textPaint(js: *Stringify, text_color: std.json.Value, halo: std.json.Value, scale: f64) !void {
@@ -1371,7 +1383,11 @@ pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
 
     // 9. text labels over the merged `text` layer — need an SDF glyph source.
     if (glyphs_on) {
-        for (with_signs.items) |bkt| try textLayers(js, &s, "text", bkt);
+        // The rank is the outer loop: with the buckets outside, the last rank of one
+        // bucket would win over the first rank of another.
+        for (std.enums.values(TextRank)) |rank| {
+            for (with_signs.items) |bkt| try textRankLayer(js, &s, "text", bkt, rank);
+        }
     }
 
     try js.endArray(); // layers
@@ -2204,6 +2220,36 @@ test "a text layer for each rank, and the first rank is the upper one" {
         n += 1;
     }
     try std.testing.expectEqual(want.len, n);
+}
+
+test "a rank of the texts is above each lower rank, in each source-layer" {
+    const alloc = std.testing.allocator;
+    const plain = try json(alloc, .{ .scheme = "day", .colortables_json = cs_ct, .source_tiles = "x://{z}/{x}/{y}", .glyphs = "g/{fontstack}/{range}.pbf" });
+    defer alloc.free(plain);
+    const source = "\"signs\":{\"type\":\"vector\",\"encoding\":\"mlt\",\"tiles\":[\"signs://{z}/{x}/{y}\"],\"maxzoom\":0}";
+    const template = try std.mem.replaceOwned(u8, alloc, plain, "\"sources\":{", "\"sources\":{" ++ source ++ ",");
+    defer alloc.free(template);
+    for ([_]bool{ false, true }) |ignore| {
+        const out = try buildFromTemplate(alloc, template, &.{ .ignore_scamin = ignore }, cs_ct, null, 0);
+        defer alloc.free(out);
+        const doc = try std.json.parseFromSlice(std.json.Value, alloc, out, .{});
+        defer doc.deinit();
+        const ranks = [_][]const u8{ "text", "text-bearing", "text-line", "text-light", "text-important" };
+        var last: usize = 0;
+        var n: usize = 0;
+        for (doc.value.object.get("layers").?.array.items) |l| {
+            const id = l.object.get("id").?.string;
+            if (!std.mem.startsWith(u8, id, "text")) continue;
+            const kind = id[0 .. std.mem.indexOfScalar(u8, id, '#') orelse id.len];
+            const rank = for (ranks, 0..) |r, i| {
+                if (std.mem.eql(u8, r, kind)) break i;
+            } else return error.UnknownRank;
+            try std.testing.expect(rank >= last);
+            last = rank;
+            n += 1;
+        }
+        try std.testing.expectEqual(ranks.len * @as(usize, if (ignore) 4 else 2), n);
+    }
 }
 
 test "the text of a second light at one place has a layer with a thin box" {
