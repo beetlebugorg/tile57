@@ -1324,6 +1324,16 @@ pub fn build(b: *std.Build) void {
         all.step.dependOn(&make.step);
         all.has_side_effects = true;
         all.step.dependOn(&retry.step);
+        // The tests in Zig: the load of a chart of NOAA, with no network.
+        const host = b.addSystemCommand(&.{ "tclsh", "../zig-retry.tcl", b.graph.zig_exe, "build", "test", "-Ddev=true", "-Dheadless=true" });
+        if (!quick) host.addArg("--release=safe");
+        host.setCwd(b.path("tools/symbology"));
+        host.setEnvironmentVariable("ZIG_LOCAL_PKG_DIR", "../../zig-pkg");
+        host.addArg("--cache-dir");
+        host.addDirectoryArg(std.Build.LazyPath.cache_root);
+        host.has_side_effects = true;
+        host.step.dependOn(&make.step);
+        all.step.dependOn(&host.step);
         b.step("symbology-test", "Run each test file of the symbology view, side by side").dependOn(&all.step);
     }
 

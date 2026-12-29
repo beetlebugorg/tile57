@@ -20,7 +20,9 @@
 # for the rules. charts.json of the cases folder names the ones of this
 # build. The sample chart of the repository is there in each build. The
 # user can add a .000 or a .pmtiles file. A chart that the Where page opens
-# comes from the folder of --enc.
+# comes from the folder of --enc, or from the one for the charts of NOAA. A
+# chart of a folder opens with the updates beside it, and a chart that the
+# user adds opens alone.
 #
 # The state key "item" is the name of the chart, and the key "place" is the
 # view. A change of the view on the screen goes to the state when the
@@ -60,6 +62,9 @@ namespace eval symbology::inspector {
     variable timer {}
     variable dirty 1
     variable reading 0
+    # The place that the state and the view last had in common. The state gets
+    # the place of a move only when its picture is drawn.
+    variable placed {}
     # The time of the last picture in ms (Move).
     variable cost 0
     # The drag: the start of the pointer, and 1 after it moved.
@@ -387,24 +392,37 @@ proc symbology::inspector::Entry {name} {
     return {}
 }
 
-# The file of a chart of the folder of --enc, or "". The folder has the form
+# The file of a chart in the folder of --enc or in the one for the charts of
+# NOAA, or "". The folder has the form
 # of the NOAA download, with a folder for each chart, or the files alone.
 proc symbology::inspector::Far {name} {
-    if {![dict get [app::config] enc] || [symbology::places chart $name] eq ""} {return {}}
+    if {[dict get [app::config] web] || [symbology::places chart $name] eq ""} {return {}}
     foreach rel [list $name/$name.000 ENC_ROOT/$name/$name.000 $name.000] {
-        if {![catch {app::read $rel}]} {return $rel}
+        if {![catch {app::file $rel}]} {return $rel}
     }
     return {}
 }
 
-# 1 when the app can open the chart NAME. A chart of the folder of --enc
-# goes into the list then.
+# The path of the file of an entry, or an error.
+proc symbology::inspector::File {entry} {
+    return [app::file [expr {[dict exists $entry file] ? [dict get $entry file] : "[dict get $entry name].000"}]]
+}
+
+# 1 when the app can open the chart NAME. A chart of a folder goes into the
+# list then.
 proc symbology::inspector::has {name} {
     variable charts
     if {![Load]} {return 0}
-    if {[Entry $name] ne ""} {return 1}
+    set entry [Entry $name]
+    if {$entry ne "" && ([dict exists $entry bytes] || [dict get [app::config] web] || ![catch {File $entry}])} {return 1}
     set file [Far $name]
     if {$file eq ""} {return 0}
+    # A chart of the list, such as the sample, without its file.
+    if {$entry ne ""} {
+        set i [lsearch -exact $charts $entry]
+        lset charts $i [dict replace $entry file $file]
+        return 1
+    }
     lassign [symbology::places chart $name] scale w s e n
     lappend charts [dict create name $name place $name scale $scale lon {} lat {} zoom {} \
         box [list $w $s $e $n] file $file]
@@ -417,6 +435,7 @@ proc symbology::inspector::Sync {} {
     variable chart
     variable charts
     variable view
+    variable placed
     if {![Load]} {
         Message "The list of the charts loads."
         return
@@ -440,15 +459,18 @@ proc symbology::inspector::Sync {} {
     if {$new} {
         # The view of the old chart is not a place of the new one.
         set place [symbology::state::get place]
-        if {$chart ne "" && $view ne "" && $place eq [Rounded]} {set place {}}
+        if {$chart ne "" && $view ne "" && $place eq $placed} {set place {}}
         if {![Open $entry]} return
         if {$place eq ""} {
             set view [expr {[dict get $entry lon] eq "" ? [Fit] : [list [dict get $entry lon] [dict get $entry lat] [dict get $entry zoom]]}]
         }
     } else {
         set place [symbology::state::get place]
+        # The user moved the view, and its picture is still to come.
+        if {$view ne "" && $place eq $placed} {set place {}}
     }
     if {$place ne ""} {
+        set placed $place
         lassign $place lon lat zoom
         set view [list $lon $lat [Clamp [expr {$zoom eq "" ? 14 : $zoom}]]]
     }
@@ -468,6 +490,8 @@ proc symbology::inspector::Sync {} {
 # the item ID there.
 proc symbology::inspector::arrive {name place id} {
     variable target [list $name $id]
+    # Also when the state has this place already.
+    variable placed {}
     symbology::state::set tab inspector
     symbology::state::set item $name
     symbology::state::set place $place
@@ -516,8 +540,8 @@ proc symbology::inspector::Drawn {id} {
     set text "No feature at this place draws $id."
     if {[Draws $id [dict merge $mariner $listed]] >= 0} {
         append text " The list was made with the shallow water dangers off, and a safety contour and depth of 30 m."
-    } elseif {[dict exists [Entry [dict get $chart name]] file]} {
-        append text " An update can add it, and this chart is without its updates."
+    } elseif {![dict get $chart complete]} {
+        append text " An update can add it, and this chart is without some of its updates."
     }
     Say $text
     ztk::announce $text
@@ -533,9 +557,9 @@ proc symbology::inspector::Box {} {
     variable chart
     set box [dict get [Entry [dict get $chart name]] box]
     if {$box ne ""} {return $box}
-    if {[dict get $chart kind] eq "archive"} {return [symbology::inspect header [dict get $chart bytes]]}
+    if {[dict get $chart kind] eq "archive"} {return [symbology::inspect header [lindex [dict get $chart source] 1]]}
     # The coverage of the chart.
-    dict for {i g} [engine::chartgeometry [dict get $chart handle] [dict get $chart bytes] M_COVR] {
+    dict for {i g} [engine::chartgeometry [dict get $chart handle] [dict get $chart source] M_COVR] {
         set b [symbology::inspect box $g]
         if {$box eq ""} {set box $b; continue}
         lassign $b w s e n
@@ -557,10 +581,18 @@ proc symbology::inspector::Open {entry} {
     if {[$B.charts selection] ne [list $name]} {$B.charts selection set [list $name]}
     $B.charts see $name
     if {[dict exists $entry bytes]} {
-        set bytes [dict get $entry bytes]
+        set source [list -bytes [dict get $entry bytes]]
+    } elseif {![dict get [app::config] web]} {
+        # The path, and not the bytes: the engine then reads the updates too.
+        if {[catch {File $entry} path]} {
+            set target {}
+            Message "The chart of [dict get $entry place] did not load: $path"
+            return 0
+        }
+        set source [list $path]
     } else {
         Message "The chart of [dict get $entry place] loads."
-        lassign [Read [expr {[dict exists $entry file] ? [dict get $entry file] : "$name.000"}]] state bytes
+        lassign [Read $name.000] state bytes
         if {$state eq "wait"} {return 0}
         # Another chart was selected while the page got the file.
         if {[symbology::state::get item] ne $name || ![Active]} {
@@ -572,16 +604,18 @@ proc symbology::inspector::Open {entry} {
             Message "The chart of [dict get $entry place] did not load: $bytes"
             return 0
         }
+        set source [list -bytes $bytes]
     }
     if {[catch {
-        set h [Timed "chart open $name" engine::chartopen $bytes]
-        set chart [dict create name $name handle $h kind [engine::chartkind $h] bytes $bytes geometry {}]
+        set h [Timed "chart open $name" engine::chartopen $source]
+        set chart [dict create name $name handle $h kind [engine::chartkind $h] source $source geometry {} {*}[engine::chartupdate $h]]
     } msg]} {
         set target {}
         Message "$name did not open: $msg"
         return 0
     }
     set drawn {}
+    Head $entry
     Say "Opened the chart of [dict get $entry place]."
     return 1
 }
@@ -612,7 +646,13 @@ proc symbology::inspector::Head {{entry {}}} {
         }
     } else {
         set text "NOAA chart [dict get $entry name], scale [symbology::cases scale [dict get $entry scale]]. Not for navigation."
-        if {[dict exists $entry file]} {append text " Without the updates of its folder."}
+        if {$chart ne "" && [dict get $chart name] eq [dict get $entry name]} {
+            if {![dict get $chart complete]} {
+                append text " Without some of its updates."
+            } elseif {[dict get $chart update] > 0} {
+                append text " With its updates, the last is [dict get $chart update]."
+            }
+        }
     }
     .body.detail.head.desc configure -text $text
     CopyButton
@@ -721,7 +761,14 @@ proc symbology::inspector::Draw {} {
     set w [winfo width $C]
     set h [winfo height $C]
     if {$w < 8 || $h < 8} return
-    if {[list $w $h $view] eq $drawn} return
+    if {[list $w $h $view] eq $drawn} {
+        # The picture is right, but a move can have scaled it.
+        $C configure -zoom 1
+        $C view center 0 0
+        Cross
+        Pointer
+        return
+    }
     lassign $view lon lat zoom
     set d [Density]
     set palette [symbology::state::get palette]
@@ -747,7 +794,8 @@ proc symbology::inspector::Draw {} {
     $C lower picture
     $C view center 0 0
     ztk::accessible $C -name "The chart [dict get [Entry [dict get $chart name]] place]"
-    symbology::state::set place [Rounded]
+    variable placed [Rounded]
+    symbology::state::set place $placed
     Mark
     Cross
     Pointer
@@ -1011,7 +1059,7 @@ proc symbology::inspector::Geometry {classes} {
     }
     if {![llength $want]} return
     dict set chart geometry [dict merge [dict get $chart geometry] \
-        [engine::chartgeometry [dict get $chart handle] [dict get $chart bytes] $want]]
+        [engine::chartgeometry [dict get $chart handle] [dict get $chart source] $want]]
 }
 
 proc symbology::inspector::RowPicked {} {

@@ -25,7 +25,12 @@ proc casetest::fake {} {
     }
     if {[info commands ::app::real_read] eq ""} {rename ::app::read ::app::real_read}
     namespace eval ::app {proc read {rel} {return $rel}}
-    proc ::engine::chartopen {name} {lappend casetest::opened $name; return $name}
+    proc ::engine::chartopen {source} {
+        lassign $source kind name
+        if {$kind ne "-bytes"} {error "not the bytes of a file: $source"}
+        lappend casetest::opened $name
+        return $name
+    }
     proc ::engine::chartclose {name} {lappend casetest::closed $name}
     proc ::engine::chartpicture {chart at zoom size settings} {
         lappend casetest::calls [dict create chart $chart at $at zoom $zoom size $size settings $settings]
@@ -486,11 +491,23 @@ test cases-8.2 {with no --cases the page says so} -constraints nocases -body {
     dict get [casetest::show symbols BOYCAN11] state
 } -result nobuild
 
+# The stand-in for the engine hid a page that could open no archive at all, so this one
+# goes to the engine, with the sample chart of the repository in place of an archive.
+test cases-8.4 {the page opens the bytes of a file with the engine} -body {
+    set h [symbology::casepage::Archive US5MD1MC.000]
+    list [engine::chartkind $h] [lmap e $symbology::casepage::open {lindex $e 0}]
+} -cleanup {
+    foreach e $symbology::casepage::open {engine::chartclose [lindex $e 1]}
+    set symbology::casepage::open {}
+} -result {cell US5MD1MC.000}
+
 test cases-9.1 {each item with a case draws its first case} -constraints cases -body {
     set bad {}
     set n 0
     casetest::show symbols BOYCAN11
     foreach e [dict values $symbology::cases::items] {
+        # The index also names the few items that no chart draws.
+        if {![llength [dict get $e cases]]} continue
         set tab [dict get {symbol symbols linestyle lines pattern patterns} [dict get $e kind]]
         set d [casetest::show $tab [dict get $e id]]
         incr n

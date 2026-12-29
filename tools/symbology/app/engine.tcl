@@ -83,9 +83,10 @@ proc engine::attribute {acronym} {
 
 # ---- The Real charts page (casepage.tcl) -------------------------------------
 
-# Opens an archive from its bytes. It gives the handle of the chart.
-proc engine::chartopen {bytes} {
-    return [tile57::chart open -bytes $bytes]
+# Opens a chart and gives its handle. SOURCE is {PATH} or {-bytes BYTES}. A
+# source chart with a path has the updates beside it, and bytes have none.
+proc engine::chartopen {source} {
+    return [tile57::chart open {*}$source]
 }
 
 proc engine::chartclose {chart} {
@@ -107,6 +108,11 @@ proc engine::chartquery {chart at zoom} {
 # ---- the Inspector (inspector.tcl) ---------------------------------------------
 
 # cell for a source chart, archive for a PMTiles archive.
+proc engine::chartupdate {chart} {
+    set d [dict merge {update 0 complete 1} [$chart info]]
+    return [::list update [dict get $d update] complete [dict get $d complete]]
+}
+
 proc engine::chartkind {chart} {
     return [dict get [$chart info] kind]
 }
@@ -141,10 +147,10 @@ proc engine::chartfeature {chart index} {
 # The geometry of each feature of the classes of a source chart: a dict of
 # index and GeoJSON geometry. The engine leaves out a feature with no
 # geometry, and then the class has no entry here.
-proc engine::chartgeometry {chart bytes classes} {
+proc engine::chartgeometry {chart source classes} {
     set out {}
     set got {}
-    set d [tile57::enc features -bytes $bytes [join $classes ,]]
+    set d [tile57::enc features {*}$source [join $classes ,]]
     if {$d eq ""} {return {}}
     foreach f [dict get $d features] {
         dict lappend got [dict get $f properties class] [dict get $f geometry]

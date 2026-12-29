@@ -218,6 +218,151 @@ test places-3.3 {a chart that the app does not have says how to get it, and the 
     lappend out [symbology::state::get tab] [string match "*US5CHS*--enc DIR*" [.notice.text cget -text]]
 } -cleanup {symbology::history::notice ""} -result {0 symbols 1}
 
+# The host of the load is a script here: no test asks the network. A load
+# copies the sample chart into the folder as US5CHS.
+proc placetest::noaa {op args} {
+    variable did
+    lappend did [list $op {*}$args]
+    switch -- $op {
+        folder {
+            variable folder
+            if {$args eq "ask"} {set folder $::placetest::choice}
+            if {$folder ne ""} {app::test::folder $folder}
+            return $folder
+        }
+        size - load {
+            variable job [list $op $args]
+            return ""
+        }
+        state {
+            variable job
+            variable answer
+            return [dict merge [dict create name US5CHS kind [lindex $job 0] state run total 451022 got 0 error {}] $answer]
+        }
+    }
+    return ""
+}
+namespace eval placetest {variable did {} folder {} job {} answer {} choice {}}
+# Asks for US5CHS with a host that gives ANSWER to the question for the size.
+proc placetest::offer {{state {state done}}} {
+    variable did {} folder {} job {} answer $state
+    show symbols BCNCAR01
+    symbology::placepage::open US5CHS
+    symbology::placepage::Heard
+    update
+}
+proc placetest::strip {} {
+    set f $::paths::where.offer
+    return [list [winfo ismapped $f] [$f.text cget -text] [$f.row.load cget -text] [$f.row.load instate disabled]]
+}
+
+test places-3.3.1 {a chart that is not here: its size first, and only a press loads it} -setup {
+    rename app::noaa app::Noaa0
+    interp alias {} app::noaa {} placetest::noaa
+    rename symbology::placepage::Loads symbology::placepage::Loads0
+    proc symbology::placepage::Loads {} {return 1}
+} -body {
+    placetest::offer {state run}
+    set out [list [lrange [placetest::strip] 0 0] [lindex [placetest::strip] 3]]
+    set placetest::answer {state done}
+    symbology::placepage::Heard
+    update
+    lappend out {*}[placetest::strip] [lsearch -all -inline -index 0 $placetest::did load]
+} -result {1 1 1 {The chart US5CHS is not on this computer. NOAA has it with its updates: 451 KB. You choose the folder for it first.} {Load the chart…} 0 {}}
+
+test places-3.3.2 {no folder chosen: nothing loads. With one, the load says how much is here} -body {
+    placetest::offer
+    set placetest::choice {}
+    symbology::placepage::LoadOffer
+    set out [list [lsearch -all -inline -index 0 $placetest::did load]]
+    set placetest::choice [string range [app::file US5MD1MC.000] 0 end-13]
+    set placetest::answer {state run got 120000}
+    symbology::placepage::LoadOffer
+    symbology::placepage::Heard
+    lappend out [lsearch -all -inline -index 0 $placetest::did load] [lindex [placetest::strip] 1]
+} -cleanup {symbology::placepage::Forget} -result {{} {{load US5CHS}} {The chart US5CHS loads: 120 KB of 451 KB.}}
+
+test places-3.3.3 {a load that fails says why, and a second press tries again} -body {
+    placetest::offer
+    set placetest::choice [string range [app::file US5MD1MC.000] 0 end-13]
+    symbology::placepage::LoadOffer
+    set placetest::answer {state fail error {the disk is full}}
+    symbology::placepage::Heard
+    set out [lrange [placetest::strip] 1 3]
+    symbology::placepage::LoadOffer
+    lappend out [llength [lsearch -all -index 0 $placetest::did load]]
+} -cleanup {symbology::placepage::Forget} -result {{The chart US5CHS did not load: the disk is full.} {Try again} 0 2}
+
+test places-3.3.3.1 {no byte for half a minute: the load stops and says so} -body {
+    placetest::offer
+    set placetest::choice [string range [app::file US5MD1MC.000] 0 end-13]
+    set placetest::answer {state run got 5}
+    symbology::placepage::LoadOffer
+    symbology::placepage::Heard
+    set out [dict get $symbology::placepage::offer step]
+    lset symbology::placepage::heard 1 [expr {[clock seconds] - 31}]
+    symbology::placepage::Heard
+    lappend out [lindex [placetest::strip] 1] [expr {"stop" in $placetest::did}]
+} -cleanup {symbology::placepage::Forget} -result {load {The chart US5CHS did not load: NOAA does not answer.} 1}
+
+test places-3.3.4 {Escape and another item stop the load and take the question away} -body {
+    set out {}
+    foreach how {key item} {
+        placetest::offer
+        set placetest::did {}
+        if {$how eq "key"} {
+            focus -force $paths::where.offer.row.stop
+            ztk::inject $paths::where.offer.row.stop key Escape
+        } else {
+            symbology::state::set item BOYCAN11
+        }
+        update
+        lappend out [lindex [placetest::strip] 0] [expr {"stop" in $placetest::did}] $symbology::placepage::offer
+    }
+    set out
+} -result {0 1 {} 0 1 {}}
+
+test places-3.3.4.1 {the keyboard alone: Return on the line, then Return on the button} -body {
+    placetest::offer
+    set placetest::choice [string range [app::file US5MD1MC.000] 0 end-13]
+    set placetest::folder $placetest::choice
+    set out {}
+    foreach key {Return KP_Enter space} {
+        set placetest::did {}
+        set placetest::answer {state done}
+        symbology::placepage::Forget
+        focus -force $paths::where.list.tree
+        symbology::placepage::open US5CHS
+        symbology::placepage::Heard
+        update
+        lappend out [string range [focus] end-3 end]
+        set placetest::answer {state run got 5}
+        ztk::inject [focus] key $key
+        update
+        lappend out [llength [lsearch -all -index 0 $placetest::did load]]
+    }
+    set out
+} -cleanup {symbology::placepage::Forget; set placetest::folder {}} -result {load 1 load 1 load 1}
+
+test places-3.3.5 {after the load the chart opens at the place} -body {
+    placetest::offer
+    # The sample chart stands for the new one.
+    dict set symbology::placepage::offer name US5MD1MC
+    dict set symbology::placepage::offer folder x
+    dict set symbology::placepage::offer lon -76.45350
+    dict set symbology::placepage::offer lat 38.97220
+    symbology::placepage::LoadOffer
+    symbology::placepage::Heard
+    update
+    list [symbology::state::get tab] [symbology::state::get item] $symbology::placepage::offer
+} -cleanup {
+    symbology::state::set tab symbols
+    rename app::noaa {}
+    rename app::Noaa0 app::noaa
+    rename symbology::placepage::Loads {}
+    rename symbology::placepage::Loads0 symbology::placepage::Loads
+} -result {inspector US5MD1MC {}}
+
 test places-3.4 {the pick is the feature that draws the item, not the first one} -body {
     set out {}
     foreach id {CTNARE51 CTNARE5} {
@@ -323,6 +468,46 @@ test places-4.4 {the Real charts page of an item with no case names the Where pa
 } -cleanup {
     set symbology::casepage::index {}
 } -result {4 other NOAA charts have it. The page Where shows them.}
+
+# The coast.
+
+test places-5.1 {with no file of the coast the map has none} -body {
+    placetest::show symbols BOYCAN11
+    $paths::wheremap find withtag coast&&!coastunit
+} -result {}
+
+test places-5.2 {the coast is at its place, below the numbers, and stays there on a move} -setup {
+    # A line at 0.0010 of the world east and south of Charleston.
+    lassign [symbology::places::World -79.95 32.75] x y
+    lassign [lmap v [list $x $y] {expr {round($v * 1e6)}}] x y
+    set line "$x $y [expr {$x + 1000}] [expr {$y + 1000}]"
+    foreach level {world far middle near} {dict set placetest::files places/coast-$level.txt "$line $line\n"}
+    set symbology::placepage::coasts {}
+    set symbology::placepage::shore {}
+} -body {
+    placetest::show symbols BOYCAN11
+    set m $paths::wheremap
+    set far 0
+    foreach {dx dy step} {0 0 0 40 20 0 0 0 2 -700 0 0 0 0 5 700 0 0 3 3 0} {
+        symbology::placepage::Go [symbology::places move $symbology::placepage::view $dx $dy]
+        symbology::placepage::zoom $step
+        set view $symbology::placepage::view
+        set items [$m find withtag coast&&!coastunit]
+        if {![llength $items]} continue
+        lassign [symbology::places px [expr {$x / 1e6}] [expr {$y / 1e6}] $view [winfo width $m] [winfo height $m]] px py
+        lassign [$m coords [lindex $items 0]] ax ay
+        set far [expr {max($far, hypot($ax - $px, $ay - $py))}]
+    }
+    symbology::placepage::whole
+    set all [$m find all]
+    set coast [lsearch -exact $all [$m find withtag coast&&!coastunit]]
+    list [expr {$far < 0.5 ? "in place" : "$far px off"}] \
+        [llength [lmap n [$m find withtag number] {if {[lsearch -exact $all $n] > $coast} continue; set n}]]
+} -cleanup {
+    foreach level {world far middle near} {dict unset placetest::files places/coast-$level.txt}
+    set symbology::placepage::coasts {}
+    set symbology::placepage::shore {}
+} -result {{in place} 0}
 
 placetest::real
 .body.detail.pages select [paths::page drawing]

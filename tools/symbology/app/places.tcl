@@ -20,6 +20,9 @@
 #   symbology::places move VIEW DX DY     ;# the view after a move of the map by px
 #   symbology::places nearer VIEW W H PX PY STEP ;# STEP zoom levels at a px
 #   symbology::places boxes               ;# the squares of the sea with a detailed chart
+#   symbology::places coast LEVEL TEXT    ;# reads the coast of a level
+#   symbology::places level ZOOM          ;# the coast of a zoom
+#   symbology::places shore LEVEL BOX     ;# the lines of the coast in a part of the world
 #   symbology::places zoom SCALE          ;# the zoom that shows a chart at its scale
 #   symbology::places short N             ;# 1234 -> 1.2k
 #
@@ -41,7 +44,7 @@
 # This file is pure Tcl 8.6, with no Tk and no file I/O.
 
 namespace eval symbology::places {
-    namespace export read total count why soundings chart file rows step squares groups charts fit most px at move nearer boxes zoom short
+    namespace export read total count why soundings chart file rows step squares groups charts fit most px at move nearer boxes coast level shore zoom short bytes
     namespace ensemble create
 
     variable list {}
@@ -51,6 +54,9 @@ namespace eval symbology::places {
     variable side 26
     variable zoommin 0
     variable zoommax 15
+    # The coast: level -> lines {X0 Y0 X1 Y1 X Y X Y...}, the box first, in
+    # millionths of the world.
+    variable coast {}
 }
 
 proc symbology::places::read {charts text} {
@@ -315,9 +321,44 @@ proc symbology::places::boxes {} {
     return $out
 }
 
+# ---- the coast ----------------------------------------------------------------
+
+# Gives the count of the lines.
+proc symbology::places::coast {level text} {
+    variable coast
+    dict set coast $level [lmap line [split $text \n] {if {[llength $line] < 8} continue; set line}]
+    return [llength [dict get $coast $level]]
+}
+
+# The detail of a level is about a px at the zoom where the next level begins.
+# The levels are world, far, middle, and near.
+proc symbology::places::level {zoom} {
+    return [expr {$zoom < 3.8 ? "world" : $zoom < 6 ? "far" : $zoom < 7.8 ? "middle" : "near"}]
+}
+
+# Each line that has a part in the box {X0 Y0 X1 Y1} of the world, as a list
+# X Y X Y in millionths of the world.
+proc symbology::places::shore {level box} {
+    variable coast
+    if {![dict exists $coast $level]} {return {}}
+    lassign [lmap v $box {expr {$v * 1e6}}] x0 y0 x1 y1
+    set out {}
+    foreach line [dict get $coast $level] {
+        if {[lindex $line 2] < $x0 || [lindex $line 0] > $x1 || [lindex $line 3] < $y0 || [lindex $line 1] > $y1} continue
+        lappend out [lrange $line 4 end]
+    }
+    return $out
+}
+
 # The zoom of the Inspector, 9 to 17: a chart of 1:12,000 has 15.5.
 proc symbology::places::zoom {scale} {
     return [expr {max(9, min(17, round(log(559082264.0 / $scale) / log(2) * 2) / 2.0))}]
+}
+
+# The size of a file in words.
+proc symbology::places::bytes {n} {
+    if {$n < 999500} {return "[expr {$n > 0 ? max(1, round($n / 1000.0)) : 0}] KB"}
+    return "[format %.1f [expr {$n / 1e6}]] MB"
 }
 
 proc symbology::places::short {n} {

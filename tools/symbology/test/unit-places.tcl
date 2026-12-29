@@ -228,3 +228,60 @@ test places-script-names-what-no-rule-draws {
     check {$code == 0} $said
     equal $got {{symbol CRANES11 0 norule} {symbol INIDLE01 0 norule} {linestyle IDLE1 0 norule}}
 }
+
+test places-bytes-in-words {
+    equal [lmap n {0 1499 451022 999499 999500 12345678} {symbology::places bytes $n}] \
+        {{0 KB} {1 KB} {451 KB} {999 KB} {1.0 MB} {12.3 MB}}
+}
+
+test places-coast-gives-the-lines-of-a-part {
+    equal [lmap z {0 3.8 6 7.8 15} {symbology::places level $z}] {world far middle near near}
+    equal [symbology::places shore near {0 0 2 1}] {}
+    equal [symbology::places coast near "10 20 30 40 10 20 30 40\n500 500 600 600 500 600 600 500\n\n"] 2
+    equal [symbology::places shore near {0.00055 0 0.00058 1}] {{500 600 600 500}}
+    equal [llength [symbology::places shore near {0 0 2 1}]] 2
+    equal [symbology::places shore near {0.0007 0 1 1}] {}
+    symbology::places coast near ""
+}
+
+# The coast of a place comes from the most detailed chart that a level takes,
+# and lines that meet are one line. Program TILE57 is a script here.
+test places-script-writes-the-coast {
+    close [file tempfile dir]
+    file delete $dir
+    set line {{"type":"Feature","geometry":{"type":"LineString","coordinates":[%s]},"properties":{}}}
+    foreach {name parts} {
+        US1AAA {{[-75.0,30.0],[-75.0,31.0]} {[-60.0,30.0],[-60.0,31.0]}}
+        US3BBB {{[-75.01,30.0],[-75.01,30.5]} {[-75.01,31.0],[-75.01,30.5]}}
+        US5CCC {{[-50.0,30.0],[-50.0,31.0]}}
+    } {
+        file mkdir $dir/enc
+        close [open $dir/enc/$name.000 w]
+        set ch [open $dir/$name.json w]
+        puts $ch "{\"type\":\"FeatureCollection\",\"features\":\[[join [lmap p $parts {format $line $p}] ,]\]}"
+        close $ch
+    }
+    set ch [open $dir/index.txt w]
+    puts $ch "C\tUS1AAA\t1\t0\t3000000\t-80\t20\t-50\t40\nC\tUS3BBB\t1\t0\t180000\t-76\t30\t-75\t31\nC\tUS5CCC\t1\t0\t12000\t-51\t30\t-50\t31"
+    close $ch
+    set ch [open $dir/tile57 w]
+    puts $ch "#!/bin/sh\n\[ \"\$1\" = features \] || exit 0\nn=\${2##*/}\ncat \"$dir/\${n%.000}.json\""
+    close $ch
+    file attributes $dir/tile57 -permissions 0755
+    set had [info exists ::env(TILE57)]
+    if {$had} {set old $::env(TILE57)}
+    set ::env(TILE57) $dir/tile57
+    set code [catch {
+        exec sh [file join $unit::here .. .. .. scripts catalogue-cases.sh] places -o $dir $dir/index.txt $dir/enc
+    } said]
+    if {$had} {set ::env(TILE57) $old} else {unset ::env(TILE57)}
+    foreach level {world near} {
+        set got($level) {}
+        if {!$code} {set ch [open $dir/places/coast-$level.txt]; set got($level) [lsort [split [string trim [read $ch]] \n]]; close $ch}
+    }
+    file delete -force $dir
+    check {$code == 0} $said
+    # 75 W is 1291667, and 75.01 W is 1291639. 30 N is 412575, and 31 N 409351.
+    equal [lmap l $got(world) {lrange $l 0 3}] {{1291667 409351 1291667 412575} {1333333 409351 1333333 412575}}
+    equal [lmap l $got(near) {lrange $l 0 3}] {{1291639 409351 1291639 412575} {1333333 409351 1333333 412575}}
+}

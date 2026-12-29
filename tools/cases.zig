@@ -15,6 +15,17 @@
 //! only with --instances, at most --max N for each item of a chart (default
 //! 50), spread over the chart's instances.
 //!
+//! `tile57 cases drawn FILE` looks if an item is really in the picture of a
+//! place. A rule can name an item that the display then leaves out: the sign
+//! of a danger takes the place of its depth. Each line of FILE is a place,
+//! with a tab between two fields:
+//!
+//!   ARCHIVE KIND ID LON LAT ZOOM SETTING=VALUE...
+//!
+//! ARCHIVE is a baked chart, and SETTING is a mariner setting. The output has
+//! one number for each place: the pixels near it that change when the item
+//! goes away. With 0, a person sees no such item there.
+//!
 //! `tile57 cases ground --index FILE [--manifest FILE] [-o FILE] <cell.000>...` gives each
 //! item its typical ground: LANDA, or the depth band DEPIT, DEPVS, DEPMS,
 //! DEPMD or DEPDW. It reads the case index of scripts/catalogue-cases.sh,
@@ -27,6 +38,10 @@
 
 const std = @import("std");
 const engine = @import("engine");
+const render = @import("render");
+const views = @import("chart");
+const sprite = @import("sprite");
+const catalog = @import("catalog");
 const rules_registry = @import("rules_registry");
 const common = @import("common.zig");
 const usageErr = common.usageErr;
@@ -51,7 +66,8 @@ const Item = struct {
 
 pub fn run(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
     if (args.len >= 3 and std.mem.eql(u8, args[2], "ground")) return ground(io, a, args);
-    if (args.len < 3 or !std.mem.eql(u8, args[2], "index")) return usageErr("tile57 cases needs the subcommand index or ground");
+    if (args.len >= 3 and std.mem.eql(u8, args[2], "drawn")) return drawn(io, a, args);
+    if (args.len < 3 or !std.mem.eql(u8, args[2], "index")) return usageErr("tile57 cases needs the subcommand index, drawn, or ground");
     var with_insts = false;
     var max_insts: usize = 50;
     var rules_flag: ?[]const u8 = null;
@@ -202,6 +218,298 @@ test "a place of a bent area, and of one with a hole, is inside of it" {
     // A line there and back encloses nothing.
     var flat = [_]s57.LonLat{ at(0, 0), at(10, 0), at(0, 0) };
     try std.testing.expectEqual([2]f64{ 10, 0 }, areaPlace(std.testing.allocator, &[_]L{&flat}).?);
+}
+
+// ---- drawn -----------------------------------------------------------------
+
+/// The size of the picture of a case, as in scripts/catalogue-cases.sh.
+const view_w = 512;
+const view_h = 384;
+
+/// A place that `tile57 cases drawn` looks at.
+const Look = struct { archive: []const u8, kind: Kind, id: []const u8, lon: f64, lat: f64, zoom: f64, settings: render.resolve.Settings };
+
+/// How far from the place an item can be, in px. A symbol is on the place. A
+/// line has a gap in each period, and a pattern has a wide grid.
+fn reach(kind: Kind) i32 {
+    return switch (kind) {
+        .s => 32,
+        .l => 48,
+        .p => 96,
+    };
+}
+
+/// One line of the input. Null when a field is missing or wrong.
+fn parsePlace(line: []const u8) ?Look {
+    var it = std.mem.splitScalar(u8, line, '\t');
+    var p: Look = .{ .archive = it.next() orelse return null, .kind = undefined, .id = undefined, .lon = undefined, .lat = undefined, .zoom = undefined, .settings = .{} };
+    const kind = it.next() orelse return null;
+    if (kind.len != 1) return null;
+    p.kind = switch (kind[0]) {
+        's' => .s,
+        'l' => .l,
+        'p' => .p,
+        else => return null,
+    };
+    p.id = it.next() orelse return null;
+    if (p.id.len == 0) return null;
+    p.lon = std.fmt.parseFloat(f64, it.next() orelse return null) catch return null;
+    p.lat = std.fmt.parseFloat(f64, it.next() orelse return null) catch return null;
+    p.zoom = std.fmt.parseFloat(f64, it.next() orelse return null) catch return null;
+    while (it.next()) |field| {
+        const eq = std.mem.indexOfScalar(u8, field, '=') orelse return null;
+        if (!setMariner(&p.settings, field[0..eq], field[eq + 1 ..])) return null;
+    }
+    return p;
+}
+
+/// Sets the field of the mariner settings with this name. False for an unknown
+/// name or a wrong value.
+fn setMariner(m: *render.resolve.Settings, name: []const u8, value: []const u8) bool {
+    inline for (@typeInfo(render.resolve.Settings).@"struct".field_names, @typeInfo(render.resolve.Settings).@"struct".field_types) |field, T| {
+        if (std.mem.eql(u8, field, name)) {
+            switch (@typeInfo(T)) {
+                .bool => @field(m, field) = if (std.mem.eql(u8, value, "1")) true else if (std.mem.eql(u8, value, "0")) false else return false,
+                .float => @field(m, field) = std.fmt.parseFloat(T, value) catch return false,
+                .@"enum" => @field(m, field) = std.meta.stringToEnum(T, value) orelse return false,
+                else => return false,
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+/// The symbols and patterns of the catalogue, without one of them. A small area
+/// has the symbol of its pattern in place of the pattern, so `sign` goes too.
+const Without = struct {
+    all: render.symbols.SymbolStore,
+    id: []const u8,
+    sign: []const u8 = "",
+
+    fn store(self: *Without) render.symbols.SymbolStore {
+        return .{ .ptr = self, .vtable = &.{ .get = get, .getPattern = getPattern } };
+    }
+    fn get(ctx: *anyopaque, name: []const u8) ?*const render.symbols.Symbol {
+        const self: *Without = @ptrCast(@alignCast(ctx));
+        return if (std.mem.eql(u8, name, self.id) or std.mem.eql(u8, name, self.sign)) null else self.all.get(name);
+    }
+    fn getPattern(ctx: *anyopaque, name: []const u8, px_per_mm: f32) ?*const render.canvas.Pattern {
+        const self: *Without = @ptrCast(@alignCast(ctx));
+        return if (std.mem.eql(u8, name, self.id)) null else self.all.getPattern(name, px_per_mm);
+    }
+};
+
+const Draw = struct {
+    a: std.mem.Allocator,
+    colors: *render.resolve.Colors,
+    reader: *engine.pmtiles.Reader,
+    cov: ?engine.scene.coverage.ChartCoverage,
+    p: *const Look,
+
+    /// The picture as PPM. `hide` is a line style that the picture leaves out.
+    fn picture(d: Draw, store: render.symbols.SymbolStore, hide: ?[]const u8) ![]const u8 {
+        const a = d.a;
+        const p = d.p;
+        var ps = render.pixel.PixelSurface.initView(a, d.colors, .day, &p.settings, p.zoom, p.lat, view_w, view_h, @floatCast(engine.tile.viewTilePx(p.zoom)), engine.tile.EXTENT);
+        ps.store = store;
+        ps.output = .ppm;
+        const level = views.Chart.ViewLevel.of(p.zoom, d.reader.header.max_zoom);
+        ps.setStretch(level.stretch);
+        var vt = engine.scene.ViewTiles.initAt(p.lon, p.lat, level.z, view_w, view_h, ps.px_per_tile * level.stretch);
+        ps.world_origin = vt.worldOrigin();
+        const all = vt;
+        const surf = ps.asSurface();
+        try surf.beginScene(vt.z);
+        while (vt.next()) |t| {
+            const bytes = (try d.reader.getTile(a, t.z, t.x, t.y)) orelse continue;
+            const layers = if (d.reader.header.tile_type == .mlt)
+                try engine.mlt.decodeFor(a, bytes, surf.wantsFar())
+            else
+                try engine.mvt.decode(a, bytes);
+            if (hide) |id| for (layers) |*layer| {
+                var n: usize = 0;
+                for (layer.features) |f| {
+                    if (hasStyle(f.properties, id)) continue;
+                    layer.features[n] = f;
+                    n += 1;
+                }
+                layer.features = layer.features[0..n];
+            };
+            ps.setOrigin(t.origin_x, t.origin_y);
+            try engine.scene.replayTile(a, surf, layers);
+        }
+        try views.drawArchiveSigns(a, &ps, d.reader, if (d.cov) |c| c.cov1 else &.{}, if (d.cov) |c| c.cscl else 0, all, p.lon, p.lat, view_w, view_h);
+        return surf.endScene(a);
+    }
+};
+
+fn hasStyle(props: anytype, id: []const u8) bool {
+    for (props) |prop| {
+        if (std.mem.eql(u8, prop.key, "ls_style") and prop.value == .string and std.mem.eql(u8, prop.value.string, id)) return true;
+    }
+    return false;
+}
+
+/// Where two pictures differ: the count of the pixels, and the px from the middle
+/// to the centre of them.
+const Found = struct { n: u32 = 0, dx: i32 = 0, dy: i32 = 0 };
+
+/// Looks for the item in two PPM pictures of the same size, one with it and one
+/// without it. It is on the place when a pixel differs within `radius` px of the
+/// middle. If not, it is around the nearest pixel that differs.
+fn find(one: []const u8, two: []const u8, w: i32, h: i32, radius: i32) Found {
+    const size: usize = @intCast(w * h * 3);
+    if (one.len < size or two.len < size) return .{};
+    const p = one[one.len - size ..];
+    const q = two[two.len - size ..];
+    const here = around(p, q, w, h, 0, 0, radius);
+    if (here.n > 0) return .{ .n = here.n };
+    var near: ?[2]i32 = null;
+    var y: i32 = 0;
+    while (y < h) : (y += 1) {
+        var x: i32 = 0;
+        while (x < w) : (x += 1) {
+            if (same(p, q, w, x, y)) continue;
+            const at = [2]i32{ x - @divTrunc(w, 2), y - @divTrunc(h, 2) };
+            if (near == null or at[0] * at[0] + at[1] * at[1] < near.?[0] * near.?[0] + near.?[1] * near.?[1]) near = at;
+        }
+    }
+    const at = near orelse return .{};
+    return around(p, q, w, h, at[0], at[1], radius);
+}
+
+fn same(p: []const u8, q: []const u8, w: i32, x: i32, y: i32) bool {
+    const at: usize = @intCast((y * w + x) * 3);
+    return std.mem.eql(u8, p[at..][0..3], q[at..][0..3]);
+}
+
+/// The pixels that differ in a circle, and the middle of the box around them.
+fn around(p: []const u8, q: []const u8, w: i32, h: i32, cx: i32, cy: i32, radius: i32) Found {
+    var n: u32 = 0;
+    var box = [4]i32{ std.math.maxInt(i32), std.math.maxInt(i32), std.math.minInt(i32), std.math.minInt(i32) };
+    var y: i32 = 0;
+    while (y < h) : (y += 1) {
+        var x: i32 = 0;
+        while (x < w) : (x += 1) {
+            const dx = x - @divTrunc(w, 2);
+            const dy = y - @divTrunc(h, 2);
+            if ((dx - cx) * (dx - cx) + (dy - cy) * (dy - cy) > radius * radius or same(p, q, w, x, y)) continue;
+            n += 1;
+            box = .{ @min(box[0], dx), @min(box[1], dy), @max(box[2], dx), @max(box[3], dy) };
+        }
+    }
+    if (n == 0) return .{};
+    return .{ .n = n, .dx = @divTrunc(box[0] + box[2], 2), .dy = @divTrunc(box[1] + box[3], 2) };
+}
+
+/// The place that is `dx` and `dy` px from a place.
+fn moved(lon: f64, lat: f64, zoom: f64, dx: i32, dy: i32) [2]f64 {
+    if (dx == 0 and dy == 0) return .{ lon, lat };
+    const px = 256 * @exp2(zoom);
+    const y = engine.tile.lonLatToWorld(lon, lat)[1] + @as(f64, @floatFromInt(dy)) / px;
+    return .{
+        lon + @as(f64, @floatFromInt(dx)) / px * 360,
+        std.math.radiansToDegrees(std.math.atan(std.math.sinh(std.math.pi * (1 - 2 * y)))),
+    };
+}
+
+/// `tile57 cases drawn`: draws each place with the item and without it, and
+/// writes how many pixels change, where the item is, and whether the chart is
+/// withdrawn. A symbol of an area can stand beside its place, in a row with the
+/// others, and a depth label has its own place on the line.
+fn drawn(io: std.Io, a: std.mem.Allocator, args: []const [:0]const u8) !void {
+    if (args.len != 4) return usageErr("tile57 cases drawn needs one file with the places");
+    const text = common.readFile(io, a, args[3]);
+    var buf: [64 * 1024]u8 = undefined;
+    var fw = std.Io.File.stdout().writer(io, &buf);
+    const w = &fw.interface;
+
+    var colors = try render.resolve.Colors.init(a, catalog.colorprofile[0].bytes);
+    var css: []const u8 = "";
+    for (catalog.css) |e| {
+        if (std.mem.eql(u8, e.name, "daySvgStyle")) css = e.bytes;
+    }
+    const symbols = try a.alloc(sprite.SvgSrc, catalog.symbols.len);
+    for (catalog.symbols, symbols) |e, *s| s.* = .{ .id = e.name, .svg = e.bytes };
+    const fills = try a.alloc(sprite.AreaFillSrc, catalog.areafills.len);
+    for (catalog.areafills, fills) |e, *s| s.* = .{ .id = e.name, .xml = e.bytes };
+    const store = try sprite.CatalogStore.init(a, symbols, fills, css);
+    defer store.deinit();
+    try views.registerLinestyles();
+
+    var open: []const u8 = "";
+    var data: []const u8 = "";
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    var lines = std.mem.tokenizeScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        var p = parsePlace(line) orelse return usageErr("a line of the places is ARCHIVE KIND ID LON LAT ZOOM and SETTING=VALUE, with a tab between two fields");
+        if (!std.mem.eql(u8, open, p.archive)) {
+            data = common.readFile(io, a, p.archive);
+            open = p.archive;
+        }
+        _ = arena.reset(.retain_capacity);
+        const aa = arena.allocator();
+        var reader = engine.pmtiles.Reader.init(aa, data) catch |e| common.fail(p.archive, e);
+        const d = Draw{ .a = aa, .colors = &colors, .reader = &reader, .cov = views.decodedCoverageFromArchive(aa, data) catch null, .p = &p };
+        var without = Without{ .all = store.asStore(), .id = p.id };
+        if (p.kind == .p) for (fills) |f| {
+            if (std.mem.eql(u8, f.id, p.id)) without.sign = engine.scene.areasigns.symbolOf(f.xml) orelse "";
+        };
+        // The picture around the new place must have the item too.
+        var n: u32 = 0;
+        for (0..3) |_| {
+            const with = try d.picture(store.asStore(), null);
+            const less = try d.picture(without.store(), if (p.kind == .l) p.id else null);
+            const f = find(with, less, view_w, view_h, reach(p.kind));
+            if (f.n == 0) break;
+            if (f.dx == 0 and f.dy == 0) {
+                n = f.n;
+                break;
+            }
+            p.lon, p.lat = moved(p.lon, p.lat, p.zoom, f.dx, f.dy);
+        }
+        try w.print("{d}\t{d:.6}\t{d:.6}\t{d}\n", .{ n, p.lon, p.lat, @intFromBool(d.cov != null and d.cov.?.cancelled) });
+    }
+    try w.flush();
+}
+
+test "a line of the places has its settings, and a wrong one has none" {
+    const p = parsePlace("A.pmtiles\ts\tSOUNDS54\t-80.1\t25.7\t16\tsafety_depth=30\tdisplay_other=1\tboundary_style=plain").?;
+    try std.testing.expectEqualStrings("SOUNDS54", p.id);
+    try std.testing.expectEqual(Kind.s, p.kind);
+    try std.testing.expectEqual(30, p.settings.safety_depth);
+    try std.testing.expect(p.settings.display_other and p.settings.boundary_style == .plain);
+    for ([_][]const u8{ "A\ts\tX\t1\t2", "A\tq\tX\t1\t2\t3", "A\ts\tX\t1\tb\t3", "A\ts\tX\t1\t2\t3\tno_such=1", "A\ts\tX\t1\t2\t3\tdisplay_other=2", "A\ts\tX\t1\t2\t3\tdisplay_other" }) |bad| {
+        try std.testing.expectEqual(@as(?Look, null), parsePlace(bad));
+    }
+}
+
+test "an item is on its place, or around the nearest change" {
+    var one: [3 + 21 * 21 * 3]u8 = @splat(0);
+    var two = one;
+    const px = struct {
+        fn at(x: usize, y: usize) usize {
+            return 3 + (y * 21 + x) * 3;
+        }
+    }.at;
+    two[0] = 1; // the header
+    try std.testing.expectEqual(Found{}, find(&one, &two, 21, 21, 3));
+    two[px(0, 0)] = 1; // a corner
+    two[px(17, 10)] = 1;
+    two[px(19, 10)] = 1;
+    try std.testing.expectEqual(Found{ .n = 2, .dx = 8, .dy = 0 }, find(&one, &two, 21, 21, 3));
+    two[px(11, 10)] = 1; // beside the middle
+    try std.testing.expectEqual(Found{ .n = 1 }, find(&one, &two, 21, 21, 3));
+}
+
+test "a move in px goes the same way back" {
+    const at = moved(-71.5, 41.25, 14, 40, -30);
+    try std.testing.expect(at[0] > -71.5 and at[1] > 41.25);
+    const back = moved(at[0], at[1], 14, -40, 30);
+    try std.testing.expectApproxEqAbs(-71.5, back[0], 1e-9);
+    try std.testing.expectApproxEqAbs(41.25, back[1], 1e-9);
 }
 
 // ---- ground ----------------------------------------------------------------

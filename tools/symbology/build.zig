@@ -30,6 +30,8 @@ pub fn build(b: *std.Build) void {
     const run_step = b.step("run", "Run the symbology view");
     const web_step = b.step("web", "Build the symbology view for a browser into zig-out/symbology-web");
 
+    const test_step = b.step("test", "Run the tests of the host");
+
     const ztk_dep = (if (headless)
         b.lazyDependency("ztk", .{ .target = target, .optimize = optimize, .drop = dropped, .backends = @as([]const u8, "headless"), .vulkan = false })
     else
@@ -87,6 +89,16 @@ pub fn build(b: *std.Build) void {
     run.setCwd(b.path("../.."));
     run.addPassthruArgs();
     run_step.dependOn(&run.step);
+
+    // The tests of the commands of the host, and of the loader of charts.
+    const unit = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("app_host.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "ztcl", .module = ztcl_mod }},
+    }) });
+    test_step.dependOn(&b.addRunArtifact(unit).step);
 
     web(b, web_step, ztk_dep, opts);
 }

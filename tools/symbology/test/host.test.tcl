@@ -91,6 +91,15 @@ test host-5.5 {app::text gives a file of app/, and no other file} -body {
     list [string match "*app::source*" [app::text main.tcl]] [catch {app::text ../main.zig} m] $m
 } -result {1 1 {no file "../main.zig" in app/}}
 
+test host-5.9 {a chart of NOAA: only a good name, only with a folder, and not in a test} -body {
+    set out [dict get [app::config] noaa]
+    foreach cmd {{size ../../x} {size us5md1mc} {load US5MD1MC} {size US5MD1MC} {state} {folder}} {
+        catch {app::noaa {*}$cmd} msg
+        lappend out $msg
+    }
+    set out
+} -result {0 {bad chart name "../../x"} {bad chart name "us5md1mc"} {no folder for the charts of NOAA} {no network here} {} {}}
+
 test host-6.1 {the engine gives the PNG bytes of a symbol} -body {
     string range [engine::png symbol BOYCAN11 -size {32 32}] 0 3
 } -result "\x89PNG"
