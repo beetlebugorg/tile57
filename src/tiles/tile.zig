@@ -16,7 +16,7 @@ pub const BUFFER: i32 = 64;
 /// The deepest zoom of the tile id scheme.
 pub const MAX_ZOOM: u8 = 30;
 /// The deepest level that a view takes.
-const MAX_VIEW_LEVEL = 22;
+pub const MAX_VIEW_LEVEL = 22;
 
 /// The level of the tiles for a view at `zoom`, whose px is 1/256 of a tile of that
 /// zoom. It is the level that a map with tiles of 512 px takes at the same scale:

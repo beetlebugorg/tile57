@@ -6734,11 +6734,14 @@ test "a view past the deepest zoom of an archive draws the deepest tiles larger"
 }
 
 test "a view past the deepest zoom of a library draws the deepest tiles larger" {
-    // A harbor chart with one tile at z16, its deepest zoom: land in the west
-    // half, and no feature in the east half.
-    const z: u8 = 16;
-    const tx: u32 = 18840;
-    const ty: u32 = 25050;
+    // A harbor chart, and the widest one that there is.
+    try deepestTilesLarger(16, 18840, 25050, 20_000);
+    try deepestTilesLarger(7, 36, 48, 5_000_000);
+}
+
+/// A chart with one tile at `z`, its deepest zoom: land in the west half, and no feature in
+/// the east half.
+fn deepestTilesLarger(z: u8, tx: u32, ty: u32, scale: i32) !void {
     const west = [_]tiles_mvt.Point{ .{ .x = 0, .y = 0 }, .{ .x = 2048, .y = 0 }, .{ .x = 2048, .y = 4096 }, .{ .x = 0, .y = 4096 }, .{ .x = 0, .y = 0 } };
     const layers = [_]tiles_mvt.Layer{.{ .name = "areas", .features = &.{.{
         .geom_type = .polygon,
@@ -6766,31 +6769,36 @@ test "a view past the deepest zoom of a library draws the deepest tiles larger" 
     const cov = cell_coverage.ChartCoverage{
         .name = "TEST",
         .date = "20240101",
-        .cscl = 20_000,
+        .cscl = scale,
         .band = 0,
         .bbox = .{ ring[0].lon_e7, ring[0].lat_e7, ring[2].lon_e7, ring[2].lat_e7 },
         .cov1 = &.{&.{&ring}},
     };
     const src = (try compose_mod.ComposeSource.open(gpa, &.{.{ .reader = &rd, .cov = cov }}, null)) orelse return error.NoCoverage;
     defer src.deinit();
-    try std.testing.expectEqual(z, src.loop_max);
+    // A wide band goes on for one level.
+    try std.testing.expect(src.loop_max - z <= 1);
 
     // The edge of the land is on the middle meridian of the tile.
     const lon = (tb[0] + tb[2]) / 2;
     const lat = (tb[1] + tb[3]) / 2;
-    const at_max = try renderComposeView(src, lon, lat, 17, 64, 64, .day, &.{}, .ppm, null);
+    const at_max = try renderComposeView(src, lon, lat, @floatFromInt(z + 1), 64, 64, .day, &.{}, .ppm, null);
     defer freeBytes(at_max);
-    const east = try renderComposeView(src, lon + dx / 4.0, lat, 17, 64, 64, .day, &.{}, .ppm, null);
+    const east = try renderComposeView(src, lon + dx / 4.0, lat, @floatFromInt(z + 1), 64, 64, .day, &.{}, .ppm, null);
     defer freeBytes(east);
     // The two views are different: the control.
     try std.testing.expectEqual(@as(usize, 32 * 64), landPixels(at_max));
     try std.testing.expectEqual(@as(usize, 0), landPixels(east));
     // The edge stays in the middle of the view at each zoom, so the view
     // keeps its picture. A view with no tile has the picture of the east half.
-    for ([_]f64{ 17, 19, 22 }) |zoom| {
+    for (z + 1..25) |at| {
+        const zoom: f64 = @floatFromInt(at);
         const png = try renderComposeView(src, lon, lat, zoom, 64, 64, .day, &.{}, .ppm, null);
         defer freeBytes(png);
         try expectSameLand(at_max, png);
+        const g = try renderComposeGpuScene(src, lon, lat, zoom, 64, 64, .day, &.{}, 1);
+        defer g.deinit();
+        try std.testing.expect(g.scene.vertices.len > 0);
     }
 }
 
