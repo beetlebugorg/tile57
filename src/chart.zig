@@ -1904,8 +1904,28 @@ var g_geom_gen: u64 = 0;
 var g_geom_bytes: usize = 0;
 /// Entries at/after this generation belong to the walk in progress — its parts
 /// still reference their arenas, so eviction never crosses it (set by
-/// renderComposeGpuScene; engine calls are single-threaded per the contract).
+/// renderComposeGpuScene).
 var g_geom_floor: u64 = 0;
+/// The kept tiles are of all handles, and two handles may draw on two threads. So a
+/// walk has them alone from its first look to the end of its assembly.
+var g_geom_lock: pmtiles.Lock = .{};
+threadlocal var g_geom_mine: bool = false;
+
+/// The kept tiles for one thread. A take inside a take of the same thread does nothing.
+const GeomHold = struct {
+    first: bool,
+    fn take() GeomHold {
+        if (g_geom_mine) return .{ .first = false };
+        g_geom_lock.lock();
+        g_geom_mine = true;
+        return .{ .first = true };
+    }
+    fn release(h: GeomHold) void {
+        if (!h.first) return;
+        g_geom_mine = false;
+        g_geom_lock.unlock();
+    }
+};
 var g_geom_hash: u64 = 0;
 var g_geom_hash_set = false;
 const GEOM_CACHE_MAX = 1024;
@@ -1959,6 +1979,8 @@ fn geomInvalidate(s: *const render.resolve.Settings, pixel_ratio: f64) void {
 /// a build that fails identically every frame forever. ONLY safe between
 /// walks: a walk's parts reference cached arenas until assemble copies out.
 pub fn geomDropAll() void {
+    const hold = GeomHold.take();
+    defer hold.release();
     var it = g_geom.valueIterator();
     while (it.next()) |e| e.scene.deinit();
     g_geom.clearRetainingCapacity();
@@ -1975,7 +1997,9 @@ pub fn dropAll() void {
 /// progress's own (gen >= g_geom_floor) — those arenas are still referenced
 /// by the walk's parts, and freeing them is a use-after-free in assemble
 /// (crashed in memcpy on device).
-pub fn geomDropCold() void {
+fn geomDropCold() void {
+    const hold = GeomHold.take();
+    defer hold.release();
     // It runs when there is no memory, so it takes none.
     var it = g_geom.iterator();
     while (it.next()) |kv| if (kv.value_ptr.gen < g_geom_floor) {
@@ -1988,6 +2012,8 @@ pub fn geomDropCold() void {
 /// Drop every cached tile belonging to a handle — called when it closes, so a
 /// later handle reusing the address never reads its geometry.
 pub fn geomDropHandle(handle: usize) void {
+    const hold = GeomHold.take();
+    defer hold.release();
     // A removal moves no other entry, so this needs no memory for a list.
     var it = g_geom.iterator();
     while (it.next()) |kv| if (kv.key_ptr.handle == handle) {
@@ -2041,11 +2067,24 @@ fn geomPut(key: GeomKey, sc: *GpuScene) void {
 // made once. The places of the symbols follow the pixel ratio, which must be that of
 // the texture the host uploaded (tile57_bake_sprite_mln).
 const Faces = struct { regular: render.gpu.GlyphAtlas, bold: render.gpu.GlyphAtlas, italic: render.gpu.GlyphAtlas };
-const SymbolPlaces = struct { ratio: f64, arena: std.heap.ArenaAllocator, sprites: render.gpu.SpriteAtlas };
+const SymbolPlaces = struct {
+    ratio: f64,
+    arena: std.heap.ArenaAllocator,
+    sprites: render.gpu.SpriteAtlas,
+    /// The drawings that read it now, and whether it is still in `g_places`. Both only
+    /// with g_atlas_lock.
+    uses: usize = 0,
+    kept: bool = true,
+
+    fn destroy(p: *SymbolPlaces) void {
+        p.arena.deinit();
+        gpa.destroy(p);
+    }
+};
 var g_faces: ?Faces = null;
 /// The last ratios, the newest first. A window between two displays asks for the same
-/// two again and again. A scene copies the places, so it needs none of these after its
-/// call; four of them leave room for other charts that draw at the same time.
+/// two again and again. One that a drawing still reads when it leaves this list goes
+/// with the last `SharedAtlases.release`.
 var g_places: [4]?*SymbolPlaces = @splat(null);
 var g_atlas_lock: pmtiles.Lock = .{};
 
@@ -2054,15 +2093,27 @@ const SharedAtlases = struct {
     glyphs: ?*const render.gpu.GlyphAtlas = null,
     glyphs_bold: ?*const render.gpu.GlyphAtlas = null,
     glyphs_italic: ?*const render.gpu.GlyphAtlas = null,
+    places: ?*SymbolPlaces = null,
+
+    /// After the last use of `sprites`. A scene and its labels have copies.
+    fn release(s: SharedAtlases) void {
+        const p = s.places orelse return;
+        g_atlas_lock.lock();
+        defer g_atlas_lock.unlock();
+        p.uses -= 1;
+        if (p.uses == 0 and !p.kept) p.destroy();
+    }
 };
 
+/// The caller must `release` them.
 fn sharedGpuAtlases(ratio: f64) SharedAtlases {
     g_atlas_lock.lock();
     defer g_atlas_lock.unlock();
     const places = symbolPlaces(if (ratio > 0) ratio else 1) catch |err| return atlasesFailed(err);
     if (g_faces == null) g_faces = buildFaces() catch |err| return atlasesFailed(err);
     const faces = &g_faces.?;
-    return .{ .sprites = &places.sprites, .glyphs = &faces.regular, .glyphs_bold = &faces.bold, .glyphs_italic = &faces.italic };
+    places.uses += 1;
+    return .{ .places = places, .sprites = &places.sprites, .glyphs = &faces.regular, .glyphs_bold = &faces.bold, .glyphs_italic = &faces.italic };
 }
 
 /// A FAILED build must not latch: one transient OutOfMemory here must not null the
@@ -2072,7 +2123,8 @@ fn sharedGpuAtlases(ratio: f64) SharedAtlases {
 /// scene tries again; report every failure.
 fn atlasesFailed(err: anyerror) SharedAtlases {
     note("gpu atlases: build FAILED ({s}) — will retry next scene; symbols tessellate until then\n", .{@errorName(err)});
-    geomDropCold(); // reclaim (walk-safe: never the in-flight walk's tiles)
+    // Reclaim. A worker of a walk leaves it to the walk, which has the kept tiles.
+    if (g_geom_mine) geomDropCold();
     return .{};
 }
 
@@ -2087,8 +2139,8 @@ fn symbolPlaces(ratio: f64) !*SymbolPlaces {
         note("gpu atlases built @ {d:.2}x in {d} ms\n", .{ ratio, @divTrunc(std.Io.Clock.awake.now(io).nanoseconds - start.nanoseconds, 1_000_000) });
         at = g_places.len - 1;
         if (g_places[at]) |old| {
-            old.arena.deinit();
-            gpa.destroy(old);
+            old.kept = false;
+            if (old.uses == 0) old.destroy();
         }
         break :new made;
     };
@@ -2355,6 +2407,8 @@ pub fn renderComposeGpuScene(src: *compose_mod.ComposeSource, lon: f64, lat: f64
     // jetsam pressure): reclaim the biggest pool and retry ONCE. Without
     // this the host retries the identical failing build every frame,
     // forever, displaying a stale band's scene — "cells at the wrong zooms".
+    const hold = GeomHold.take();
+    defer hold.release();
     return renderComposeGpuSceneInner(src, lon, lat, zoom, w, h, palette, settings, pixel_ratio) catch |err| {
         note("gpu scene: build failed ({s}) — dropping tile geometry cache and retrying\n", .{@errorName(err)});
         geomDropAll();
@@ -2435,7 +2489,7 @@ fn runComposeTileWorkers(ctx: *ComposeTileCtx, n: usize) void {
 /// worker touches them, so that no worker waits for another at their guards.
 fn warmSharedForCompose(a: std.mem.Allocator, palette: render.resolve.PaletteId, pixel_ratio: f64) void {
     _ = sharedColors() catch {};
-    _ = sharedGpuAtlases(pixel_ratio);
+    sharedGpuAtlases(pixel_ratio).release();
     if (viewSymbolStore(a, palette)) |st| st.deinit() else |_| {}
 }
 
@@ -2583,6 +2637,7 @@ fn composeTileGpuScene(src: *compose_mod.ComposeSource, step: u8, z: u8, x: u32,
     defer gs.deinit();
     gs.store = store.asStore();
     const atl = sharedGpuAtlases(pixel_ratio);
+    defer atl.release();
     gs.sprites = atl.sprites;
     gs.glyphs = atl.glyphs;
     gs.glyphs_bold = atl.glyphs_bold;
@@ -2661,6 +2716,7 @@ fn signScene(a: std.mem.Allocator, signs: []const compose_mod.TileSigns, z: u8, 
     const kept = &sign_stores[@backingInt(palette)];
     if (kept.* == null) kept.* = try viewSymbolStore(gpa, palette);
     const atl = sharedGpuAtlases(pixel_ratio);
+    defer atl.release();
     for (signs) |s| {
         var gs = try render.gpu.GpuSurface.init(a, try sharedColors(), palette, settings, @floatFromInt(z));
         gs.store = kept.*.?.asStore();
@@ -4222,7 +4278,10 @@ pub const Chart = struct {
         try tile.checkPicture(lon, lat, zoom, w, h);
         if (!std.math.isFinite(pixel_ratio) or pixel_ratio <= 0 or pixel_ratio > 16) return error.InvalidView;
         try self.prepareView(settings);
+        const hold = GeomHold.take();
+        defer hold.release();
         geomInvalidate(settings, pixel_ratio);
+        g_geom_floor = g_geom_gen + 1; // as in renderComposeGpuSceneInner
         const memory = heap.Watch.start();
         const out = try gpa.create(GpuScene);
         errdefer gpa.destroy(out);
@@ -4306,6 +4365,7 @@ pub const Chart = struct {
         defer gs.deinit();
         gs.store = store.asStore();
         const atl = sharedGpuAtlases(pixel_ratio);
+        defer atl.release();
         gs.sprites = atl.sprites;
         gs.glyphs = atl.glyphs;
         gs.glyphs_bold = atl.glyphs_bold;
