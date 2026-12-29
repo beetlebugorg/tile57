@@ -599,9 +599,9 @@ tile57_status tile57_chart_open_source(const char *path, tile57_chart **out, til
  * the chart is asked for. That call waits for them, for some chart more than a
  * second. A second thread that asks for the same chart waits for the first.
  *
- * As for the bake, a withdrawn chart opens, has no tiles, and puts its withdrawal in
- * the library. An update that cannot be used is in tile57_chart_report. A file that is
- * no chart fails the open.
+ * A withdrawn chart opens too. Its own tiles have the mark of the cancellation, and
+ * tile57_compose_open leaves the chart out. An update that cannot be used is in
+ * tile57_chart_report. A file that is no chart fails the open.
  *
  * The chart file is read again when the rules run. A file that changed since the open
  * gives TILE57_ERR_IO: close the chart and open it again. */
