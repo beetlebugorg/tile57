@@ -1589,7 +1589,9 @@ pub const ARCHIVE_NAME = "chartplotter";
 /// - 13: the contours of a chart that NOAA draws in whole feet. Before it, a safety
 ///   contour of 12 ft took the contour of 18 ft, and the one of 18 ft read 17.
 /// - 14: the soundings of a NOAA survey in whole feet. Before it, 18 ft read 17.
-pub const BAKE_REVISION: u32 = 14;
+/// - 15: the attributes of such a contour or depth area name the foot (`DRVAL1_FT`).
+///   Before it, a host that converted 3.6 m for a tap showed 11 ft beside a label of 12.
+pub const BAKE_REVISION: u32 = 15;
 
 /// What the text of the metadata says of the bake: null for an archive of
 /// another program, and 0 for a bake from before the first number. The two
@@ -1941,11 +1943,12 @@ fn appendJsonString(a: Allocator, buf: *std.ArrayList(u8), s: []const u8) !void 
 /// (the caller omits the `s57` prop). Values are the raw trimmed S-57 strings — the
 /// Zig parser keeps ATTF/NATF values as text, so unlike the Go path there's no typed
 /// re-format; the client (web/s57-catalogue.json) maps acronyms->labels and displays
-/// the values verbatim. Caller owns the bytes (allocated in `a`).
+/// the values verbatim. A depth that `charted_feet` changed has the foot of the paper
+/// chart in a second member: `"DRVAL1":"3.6","DRVAL1_FT":"12"`. Caller owns the bytes (allocated in `a`).
 pub fn encodeS57Attrs(a: Allocator, f: s57.Feature) ![]const u8 {
     var buf = std.ArrayList(u8).empty;
     var n: usize = 0;
-    for (f.stated orelse f.attrs) |at| {
+    for (f.stated orelse f.attrs, 0..) |at, i| {
         const acr = catalogue.attrAcronym(at.code) orelse continue;
         const v = std.mem.trim(u8, at.value, " \t\r\n");
         if (v.len == 0) continue;
@@ -1954,6 +1957,9 @@ pub fn encodeS57Attrs(a: Allocator, f: s57.Feature) ![]const u8 {
         try buf.append(a, ':');
         try appendJsonString(a, &buf, v);
         n += 1;
+        if (f.stated == null or std.mem.eql(u8, at.value, f.attrs[i].value)) continue;
+        const metres = std.fmt.parseFloat(f64, f.attrs[i].value) catch continue;
+        try buf.print(a, ",\"{s}{s}\":\"{d}\"", .{ acr, s57.charted_feet.SUFFIX, @round(metres / s57.charted_feet.FOOT) });
     }
     if (n == 0) return "";
     try buf.append(a, '}');

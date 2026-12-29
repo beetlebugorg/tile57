@@ -75,7 +75,7 @@ The features of each layer can have these fields. The style and the pick report 
 | --- | --- | --- |
 | `class` | string | The acronym of the S-57 object class. |
 | `cell` | string | The stem of the source chart. |
-| `s57` | string | The full S-57 attribute set of the feature, as a JSON object, for the pick report. A feature with no attributes does not have it, and `safety_contour` never has it. |
+| `s57` | string | The full S-57 attribute set of the feature, as a JSON object, for the pick report. A feature with no attributes does not have it, and `safety_contour` never has it. When NOAA made a chart in whole feet, each depth of a contour or a depth area also has its foot: `"DRVAL1":"3.6","DRVAL1_FT":"12"`. A program that shows feet takes that one. |
 | `display_priority` | int | The S-52 draw priority: the order of fills and strokes. A higher number is on top. Each item has the priority of its own drawing instruction, and so the items of one chart feature can have different values. |
 | `display_plane` | int | `1` for a mark above the radar picture. It is absent for a mark below it. |
 | `display_category` | int | The display category: `0` base, `1` standard, `2` other. |

@@ -733,6 +733,13 @@ test "a chart of NOAA in whole feet has the contours of the paper chart" {
             // The report of a tap has the text of the cell.
             if (std.mem.eql(u8, p.key, "s57")) {
                 if (std.mem.find(u8, p.value.string, "\"DRVAL1\":\"3.6\"") != null) stated += 1;
+                // A host that shows feet takes the foot from here.
+                for ([_][]const u8{ "DRVAL1", "DRVAL2", "VALDCO" }) |acronym| {
+                    const depth = try std.fmt.allocPrint(arena, "\"{s}\":\"3.6\"", .{acronym});
+                    if (std.mem.find(u8, p.value.string, depth) == null) continue;
+                    const foot_of = try std.fmt.allocPrint(arena, "{s},\"{s}_FT\":\"12\"", .{ depth, acronym });
+                    try testing.expectEqual(c.feet, std.mem.find(u8, p.value.string, foot_of) != null);
+                }
                 try testing.expect(std.mem.find(u8, p.value.string, "3.65") == null);
             }
         };

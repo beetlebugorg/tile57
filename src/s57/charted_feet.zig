@@ -26,7 +26,9 @@ const LEAST_CONTOURS = 3;
 const LEAST_SOUNDINGS = 8;
 /// Up to here a chart in feet can have half feet, which no test of whole feet passes.
 const HALF_FEET = 2;
-const FOOT = 0.3048;
+pub const FOOT = 0.3048;
+/// The member of the attribute JSON that has the foot of a depth: `DRVAL1_FT`.
+pub const SUFFIX = "_FT";
 
 const contour_attrs = [_]u16{ s57.ATTR_DRVAL1, s57.ATTR_DRVAL2, s57.ATTR_VALDCO };
 
