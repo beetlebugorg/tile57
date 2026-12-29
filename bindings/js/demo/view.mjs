@@ -7,6 +7,9 @@
 // card, panels are caret popovers, and the --ui-* tokens re-skin everything
 // for day / dusk / night via data-scheme on the root.
 
+// A phone, upright or on its side
+export const SMALL_SCREEN = "(max-width:600px), (max-height:500px)";
+
 export const STYLE = `
   #root { position:fixed; inset:0; overflow:hidden; font:13px/1.4 system-ui,sans-serif;
     --tap-min:44px;
@@ -30,6 +33,7 @@ export const STYLE = `
   #map, #mapimg { position:absolute; inset:0; width:100%; height:100%;
     touch-action:none; cursor:crosshair; user-select:none; }
   #mapimg { display:none; }
+  #mapimg:not([src]) { opacity:0; }
   #root.dragging #map, #root.dragging #mapimg { cursor:grabbing; }
 
   /* Round floating buttons (44px, translucent surface, blur). */
@@ -68,6 +72,7 @@ export const STYLE = `
     border-radius:13px; backdrop-filter:blur(7px); overflow:hidden;
     box-shadow:0 4px 18px rgba(0,0,0,.18);
     font:11px system-ui,sans-serif; color:var(--ui-text); }
+  #databox[hidden] { display:none; }
   .db-readout { display:flex; align-items:center; justify-content:center; flex-wrap:wrap;
     gap:6px; row-gap:5px; width:100%;
     font-weight:600; font-size:12px; white-space:nowrap; font-variant-numeric:tabular-nums; }
@@ -131,7 +136,12 @@ export const STYLE = `
   #welcome .cta { display:inline-flex; align-items:center; gap:8px; background:var(--ui-accent);
     color:var(--ui-accent-text); border:none; border-radius:8px; padding:11px 22px;
     font:600 15px system-ui,sans-serif; cursor:pointer; text-decoration:none; }
-  @media (hover:hover) { #welcome .cta:hover { background:var(--ui-accent-hover); } }
+  @media (hover:hover) { #welcome .cta:not(.two):hover { background:var(--ui-accent-hover); } }
+  #welcome .ends { display:flex; flex-direction:column; gap:10px; }
+  #welcome .ends button { justify-content:center; min-height:48px; font-size:16px; border-radius:10px; }
+  #welcome .ends button[hidden] { display:none; }
+  #welcome .ends .two { background:none; color:var(--ui-accent); border:1.5px solid var(--ui-accent); }
+  #welcome p a { color:var(--ui-accent); }
   #welcome .sub { margin-top:12px; font-size:12.5px; color:var(--ui-text-faint); line-height:1.5; }
   #root.droptarget #welcome .card { outline:2px dashed var(--ui-accent); outline-offset:6px; }
 
@@ -184,6 +194,64 @@ export const STYLE = `
     cursor:pointer; border-left:1px solid var(--ui-border-2); color:var(--ui-text); }
   .seg button:first-child { border-left:none; }
   .seg button.sel { background:var(--ui-accent); color:var(--ui-accent-text); }
+
+  /* Without a mouse nobody drops a file, and a finger needs 44px. */
+  .touch, .small { display:none; }
+  .set-tools { display:flex; flex-wrap:wrap; gap:10px; padding:12px 0; }
+  .set-tools button { flex:1 1 140px; min-height:46px; border-radius:10px; border:1px solid var(--ui-border-strong);
+    background:var(--ui-surface); color:var(--ui-text); font:600 15px system-ui,sans-serif; cursor:pointer; }
+  .set-tools button[hidden] { display:none; }
+  .about { margin:14px 0 0; font-size:13px; color:var(--ui-text-dim); }
+  .about a { color:var(--ui-accent); }
+  @media ${SMALL_SCREEN}, (pointer:coarse) {
+    .touch { display:block; }
+    .drop { display:none; }
+    .set-group { font-size:13px; letter-spacing:0; text-transform:none; }
+    .set-row .t { font-size:16px; }
+    .set-row .d { font-size:14px; color:var(--ui-text-dim); }
+    .seg button { min-height:44px; font-size:15px; }
+    /* Under 16px, Safari zooms the page into the field. */
+    .set-row .ctl input[type=number], .set-row .ctl input[type=date] { min-height:44px; box-sizing:border-box; font-size:16px; }
+    .switch { width:52px; height:32px; }
+    .switch .sl { border-radius:32px; }
+    .switch .sl:before { width:26px; height:26px; }
+    .switch input:checked + .sl:before { transform:translateX(20px); }
+    .dhead { padding:4px 6px 4px 16px; }
+    .dhead strong { font-size:18px; }
+    .dhead .close { width:44px; height:44px; border:0; background:none; font-size:18px; }
+  }
+
+  /* A small screen: the chart is free. Two fingers zoom, and what else the
+     buttons did is in the settings, which come up from below. */
+  @media ${SMALL_SCREEN} {
+    .small { display:block; }
+    #mr-controls, #scheme, #lib, #attr, #hud-z, #hud-z + .hud-sep { display:none; }
+    #databox { left:calc(12px + env(safe-area-inset-left,0px)); right:calc(68px + env(safe-area-inset-right,0px));
+      bottom:calc(12px + env(safe-area-inset-bottom,0px)); width:auto; max-width:420px; min-height:44px; transform:none;
+      justify-content:center; gap:1px; padding:5px 14px; }
+    .db-readout { justify-content:flex-start; row-gap:0; font-size:14px; }
+    .db-sub, .db-lacks { text-align:left; font-size:12px; color:var(--ui-text); white-space:normal; }
+    #welcome { align-items:flex-end; }
+    #welcome .card { box-sizing:border-box; width:100%; max-width:none; max-height:100%; overflow-y:auto; text-align:left;
+      border-radius:18px 18px 0 0; padding:22px 20px calc(20px + env(safe-area-inset-bottom,0px)); }
+    #welcome svg { display:none; }
+    #welcome p { font-size:16px; color:var(--ui-text); }
+    #root:has(#welcome:not([hidden])) :is(#br-controls, #tr-controls) { display:none; }
+    #drawer { left:0; right:0; bottom:0; width:auto; max-height:58%; border-width:1px 0 0; border-radius:18px 18px 0 0;
+      transform:translateY(100%); opacity:1; transition:transform .22s ease, visibility 0s linear .22s; }
+    #drawer.open { transition:transform .22s ease; }
+    #drawer::after { display:none; }
+    #drawer .body { border-radius:0; padding-bottom:calc(20px + env(safe-area-inset-bottom,0px)); }
+  }
+  @media (max-width:359px) { .db-readout .hud-sep { display:none; } }
+  /* On its side, a phone has room beside the chart and none below it. */
+  @media (max-height:500px) and (orientation:landscape) {
+    #drawer { left:auto; top:0; width:min(400px, 56%); max-height:none; border-width:0 0 0 1px; border-radius:0;
+      padding-right:env(safe-area-inset-right,0px); transform:translateX(100%); }
+    #drawer.open { transform:none; }
+    #welcome .card { width:min(520px, 100%); margin:0 auto; }
+  }
+  @media (prefers-reduced-motion: reduce) { #drawer, #drawer.open { transition:none; } }
 
   /* Splash: painted before the engine downloads; faded out when it is up. */
   #splash { position:absolute; inset:0; z-index:9999; display:flex; flex-direction:column;
@@ -248,23 +316,43 @@ export const CHROME = `
 
   <div id="attr">
     <a href="${NOAA_ENC_URL}" target="_blank" rel="noopener">NOAA ENC®</a>
-    · not for navigation · <span id="attr-engine"></span>
+    · not for navigation · <span class="engine"></span>
   </div>
 
   <div id="welcome" hidden><div class="card">
     ${ANCHOR_ICON}
-    <h2>Welcome aboard</h2>
-    <p>Drop official NOAA charts anywhere on this page - an exchange-set
-    <b>.zip</b>, or <b>.000</b> cells with their update files. They are baked
-    and rendered right here in your browser; nothing is uploaded.</p>
-    <a class="cta" href="${NOAA_ENC_URL}" target="_blank" rel="noopener">⚓ Get free NOAA charts</a>
-    <div class="sub">Charts you drop are stored in this browser and load
-    instantly next time.</div>
+    <h2>Open a chart</h2>
+    <p><span class="drop">Drop NOAA charts anywhere on this page, or pick a file.</span>
+    <span class="touch">Pick a NOAA chart from this device.</span>
+    A <b>.zip</b> of an exchange set, or <b>.000</b> cells with their update files. NOAA has them
+    <a href="${NOAA_ENC_URL}" target="_blank" rel="noopener">for free</a>. Nothing is uploaded.</p>
+    <div class="ends">
+      <button class="cta open-chart" type="button">Open a chart</button>
+      <button class="cta two" id="sample" type="button" hidden>Show the sample harbor</button>
+    </div>
   </div></div>
 
+  <input id="picker" type="file" multiple hidden>
+
   <div id="drawer">
-    <div class="dhead"><strong>Chart display</strong><button class="close" id="drawer-close" type="button">✕</button></div>
-    <div class="body" id="settings-body"></div>
+    <div class="dhead"><strong>Chart display</strong><button class="close" id="drawer-close" type="button" aria-label="Close">✕</button></div>
+    <div class="body">
+      <div class="touch">
+        <div class="set-group">Charts</div>
+        <div class="set-tools">
+          <button class="open-chart" type="button">Open a chart</button>
+          <button id="remove" type="button">Remove my charts</button>
+        </div>
+      </div>
+      <div class="small">
+        <div class="set-group">Light</div>
+        <div class="set-row"><div class="set-head"><span class="t">Colors</span><div class="ctl"><div class="seg" id="light">
+          <button type="button" value="day">Day</button><button type="button" value="dusk">Dusk</button><button type="button" value="night">Night</button>
+        </div></div></div></div>
+      </div>
+      <div id="settings-body"></div>
+      <p class="about small"><a href="${NOAA_ENC_URL}" target="_blank" rel="noopener">NOAA ENC®</a> · not for navigation · <span class="engine"></span></p>
+    </div>
   </div>
 
   <div id="splash">

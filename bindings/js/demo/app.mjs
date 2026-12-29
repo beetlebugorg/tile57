@@ -6,7 +6,7 @@
 
 import { GpuRenderer } from "../gpu-renderer.mjs";
 import { makeRpc } from "../worker-rpc.mjs";
-import { STYLE, CHROME } from "./view.mjs";
+import { STYLE, CHROME, SMALL_SCREEN } from "./view.mjs";
 import { PICK_STYLE, PICK_CHROME, PickReport } from "./pick-report.mjs";
 import {
   cam, viewW, viewH, screenToWorld, worldToScreen, worldToLonLat, lonLatToWorld,
@@ -19,7 +19,8 @@ import { ChartImporter } from "./import.mjs";
 import { countLine, isWithdrawn, lackingCharts, lacksLine, shortList } from "./report.mjs";
 import { loadStored, saveStored, SCHEMES } from "./mariner.mjs";
 import { renderSettings } from "./settings-panel.mjs";
-import { askAgreement, agreementText, AGREEMENT_STYLE, AGREEMENT_CHROME } from "./agreement.mjs";
+import { askAgreement, AGREEMENT_STYLE, AGREEMENT_CHROME } from "./agreement.mjs";
+import { findSample, fetchSample } from "./sample.mjs";
 
 const q = new URLSearchParams(location.search);
 
@@ -28,6 +29,7 @@ const root = document.getElementById("root");
 root.innerHTML = `<style>${STYLE}${PICK_STYLE}${AGREEMENT_STYLE}</style>${CHROME}${PICK_CHROME}${AGREEMENT_CHROME}`;
 const $ = (id) => root.querySelector(`#${id}`);
 const canvas = $("map"), img = $("mapimg");
+const small = matchMedia(SMALL_SCREEN);
 
 function toast(msg, error = false) {
   const el = document.createElement("div");
@@ -109,7 +111,9 @@ if (!gpu) {
   img.style.display = "block";
   if (gpuWhy !== "?png=1") toast(`PNG fallback: ${gpuWhy}`, false);
 }
-const showEngine = () => { $("attr-engine").textContent = `tile57 ${version} · ${gpu ? "WebGPU" : "PNG"}`; };
+const showEngine = () => {
+  for (const el of root.querySelectorAll(".engine")) el.textContent = `tile57 ${version} · ${gpu ? "WebGPU" : "PNG"}`;
+};
 showEngine();
 
 function sizeCanvas() {
@@ -222,6 +226,11 @@ async function rebuild() {
 
 // ---- the data card --------------------------------------------------------
 let cursorLL = null;
+// 38.974 as 38°58.4′N, which is short enough for a phone
+const degMin = (v, plus, minus) => {
+  const m = Math.round(Math.abs(v) * 600);
+  return `${Math.floor(m / 600)}°${((m % 600) / 10).toFixed(1).padStart(4, "0")}′${v < 0 ? minus : plus}`;
+};
 function hud() {
   const on = store.catalog.length > 0;
   $("databox").hidden = !on;
@@ -229,8 +238,9 @@ function hud() {
   if (!on) return;
   $("hud-scale").textContent = `1:${Math.round(scaleDenom(cam.zoom, cam.lat)).toLocaleString()}`;
   $("hud-z").textContent = `z${cam.zoom.toFixed(1)}`;
-  const [lon, lat] = cursorLL ?? [cam.lon, cam.lat];
-  $("hud-coord").textContent = `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+  // A small screen has no cursor: a finger leaves none, so it is the middle of the view.
+  const [lon, lat] = (!small.matches && cursorLL) || [cam.lon, cam.lat];
+  $("hud-coord").textContent = small.matches ? `${degMin(lat, "N", "S")} ${degMin(lon, "E", "W")}` : `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
   const hdg = Math.round((((-cam.rot * 180) / Math.PI) % 360 + 360) % 360);
   $("hud-hdg").textContent = hdg ? ` ↑${String(hdg).padStart(3, "0")}°` : "";
   $("needle").style.transform = `rotate(${cam.rot}rad)`;
@@ -250,7 +260,12 @@ function progress(done, total, label) {
 }
 
 // ---- importing ------------------------------------------------------------
+let importing = 0;
 async function importFiles(files, { view = null, keep = true } = {}) {
+  importing++;
+  try { return await importCharts(files, view, keep); } finally { importing--; hud(); }
+}
+async function importCharts(files, view, keep) {
   const { added, failed, warned, skipped } = await importer.loadFiles(files, {
     progress,
     onChart: () => hud(),
@@ -267,7 +282,9 @@ async function importFiles(files, { view = null, keep = true } = {}) {
   await rebuild();
   return { added, skipped };
 }
-window.tile57Drops.handler = (files) => importFiles(files);
+// A person who brings charts has answered the question about the sample.
+const openOwn = (files) => { if ($("agreement").open) $("agreement").close(); return importFiles(files); };
+window.tile57Drops.handler = openOwn;
 // The charts of the page with what their files report, for a check of the page.
 window.tile57Drops.charts = () => store.catalog;
 if (window.tile57Drops.pending.length) importFiles(window.tile57Drops.pending.splice(0));
@@ -281,29 +298,35 @@ const start = (() => {
   return Math.abs(lat) < 85 && Math.abs(lon) <= 180 && zoom >= 0 && zoom <= 20 ? { lat, lon, zoom } : null;
 })();
 
-// The bundled sample (staged by the docs workflow; absent locally is fine).
-// NOAA's agreement must be beside it, or the page does not offer it.
-fetch("./sample.zip", { method: "HEAD" }).then(async (r) => {
-  if (!r.ok) return;
-  const agreement = agreementText(await fetch("./USERAGREEMENT.TXT").then((t) => (t.ok ? t.text() : "")).catch(() => ""));
-  if (!agreement) { console.warn("No sample harbor: USERAGREEMENT.TXT of NOAA is not beside sample.zip."); return; }
-  const btn = document.createElement("button");
-  btn.className = "cta";
-  btn.textContent = "⛵ Or try a sample harbor";
-  btn.style.marginTop = "8px";
-  btn.addEventListener("click", async () => {
-    btn.disabled = true;
-    const day = await fetch("./charts.json").then((r) => r.json()).then((j) => j.fetched).catch(() => null);
-    if (!(await askAgreement(root, agreement, day))) { btn.disabled = false; return; }
-    const blob = await (await fetch("./sample.zip")).blob();
+// The sample harbor: the page asks for NOAA's agreement, and then the charts are there.
+let sample = null;
+async function openSample() {
+  if (!sample || !(await askAgreement(root, sample.agreement, sample.day))) return;
+  try {
     // The page offers the sample of the day on each visit, so none is saved: a
     // saved chart would stay after its producer withdrew it.
-    const { added, skipped } = await importFiles([new File([blob], "sample.zip")], { view: start, keep: false });
+    progress(0, 0, "Loading the sample charts");
+    const { added, skipped } = await importFiles(await fetchSample(), { view: start, keep: false });
     // Only the charts of the sample are of that day. One that a person had before stays.
-    if (day) sub(`${added.length} charts, as NOAA had them on ${day}` + (skipped ? `, and ${skipped} of your own that you had before` : ""));
-  });
-  root.querySelector("#welcome .card .cta").after(document.createElement("br"), btn);
-}).catch(() => {});
+    if (sample.day) sub(`${added.length} chart${added.length === 1 ? "" : "s"}, as NOAA had them on ${sample.day}` + (skipped ? `, and ${skipped} of your own that you had before` : ""));
+  } catch (e) {
+    console.error(e);
+    progress(0, -1);
+    hud();
+    toast(e.message, true);
+  }
+}
+$("sample").addEventListener("click", openSample);
+
+// A phone and a tablet can drop nothing on a page, so they pick a file.
+const picker = $("picker");
+for (const b of root.querySelectorAll(".open-chart")) b.addEventListener("click", () => picker.click());
+picker.addEventListener("change", () => {
+  const files = [...picker.files];
+  picker.value = ""; // the same file can come again
+  drawer.classList.remove("open");
+  if (files.length) openOwn(files);
+});
 
 // ---- gestures + controls --------------------------------------------------
 wireGestures(surface, root, {
@@ -335,11 +358,13 @@ $("fs").addEventListener("click", () =>
   document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen());
 addEventListener("resize", () => { sizeCanvas(); if (gpu) redraw(); scheduleRebuild(200); });
 
-$("lib").addEventListener("click", async () => {
+async function clearLibrary() {
   if (!confirm("Clear the chart library and reload the page?")) return;
   await store.clear();
   location.reload();
-});
+}
+$("lib").addEventListener("click", clearLibrary);
+$("remove").addEventListener("click", clearLibrary);
 
 // ---- scheme + settings ----------------------------------------------------
 async function applyMariner(patch) {
@@ -366,9 +391,21 @@ $("scheme").addEventListener("click", () =>
   applyMariner({ scheme: SCHEMES[(schemeIdx() + 1) % SCHEMES.length] }));
 
 const drawer = $("drawer");
-const renderPanel = () => renderSettings($("settings-body"), mariner, (key, value) => {
-  applyMariner({ [key]: value });
-  renderPanel(); // groups are unit-aware; re-render keeps rows current
+const renderPanel = () => {
+  renderSettings($("settings-body"), mariner, (key, value) => {
+    applyMariner({ [key]: value });
+    renderPanel(); // groups are unit-aware; re-render keeps rows current
+  });
+  for (const b of $("light").children) {
+    b.classList.toggle("sel", b.value === mariner.scheme);
+    b.setAttribute("aria-pressed", b.value === mariner.scheme);
+  }
+  $("remove").hidden = !store.catalog.some((c) => !c.visit); // the sample is not saved
+};
+$("light").addEventListener("click", (e) => {
+  if (!e.target.value) return;
+  applyMariner({ scheme: e.target.value });
+  renderPanel();
 });
 $("settings").addEventListener("click", () => {
   drawer.classList.toggle("open");
@@ -395,5 +432,8 @@ if (store.catalog.length) {
   const lacks = lackingCharts(store.catalog.filter((c) => !isWithdrawn(c.info)));
   if (lacks.length) toast(shortList(lacks), true);
 } else {
+  sample = await findSample();
+  $("sample").hidden = !sample;
   splashDone();
+  if (sample && !store.catalog.length && !importing) openSample();
 }

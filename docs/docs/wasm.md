@@ -60,6 +60,8 @@ The demo builds scenes larger than the viewport (`?margin=K`). A pan, a zoom, or
 
 A page that shows the demo can name the place where its sample charts begin: `?at=LATITUDE,LONGITUDE,ZOOM`, such as `?at=38.970,-76.470,13` for Annapolis. Without it, all sample charts are in the view. The sample charts are there for one visit and are not saved, so the next visit has the ones that the page offers then. Charts that you drop in stay in your browser. Before the demo loads the sample charts, it shows NOAA's user agreement and waits for "I agree", once on each device. Charts of your own ask nothing. The text is `USERAGREEMENT.TXT` from the package of the charts. Put it beside `sample.zip`: without it the demo offers no sample.
 
+On a phone the chart has the whole screen. Two fingers zoom, and one button opens the settings: there are also the colors for the night and **Open a chart** for a file from the phone. The settings and the report of an object come up from below, so the chart stays in sight.
+
 The demo runs the engine in a Web Worker (`engine-worker.mjs`). A bake uses the CPU for seconds, and the worker keeps the map and the loader live. The page sends one call of the engine in each RPC message. It lists a dropped zip file, then extracts and bakes the charts one at a time, so the loader shows the progress of each chart.
 
 A batch bakes in parallel. One wasm instance has one thread, so the page starts a small pool of more engine workers (`bake-pool.mjs`). The size of the pool comes from the cores of the machine, and `?workers=N` sets it. The main engine worker keeps the charts, the compositor, and the render. A worker of the pool only turns the bytes of a chart into the bytes of an archive, and closes at the end of the batch.
