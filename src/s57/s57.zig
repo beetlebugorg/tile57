@@ -28,6 +28,7 @@ pub const write = @import("write.zig");
 /// The cell description: a small chart in JSON, written as a base cell.
 pub const describe = @import("describe.zig");
 pub const safety = @import("safety.zig");
+pub const charted_feet = @import("charted_feet.zig");
 pub const danger = @import("danger.zig");
 const iso = iso8211;
 
@@ -901,6 +902,9 @@ pub const Feature = struct {
     /// The attributes that the record names with no value: the value is not known
     /// (S-57 Part 3, 2.1). They are not in `attrs`, so attr() reads them as absent.
     unknown: []const u16 = &.{},
+    /// The attributes as the cell states them, when `charted_feet` changed `attrs`. A
+    /// report of the object shows these.
+    stated: ?[]const Attr = null,
     frefs: []const FeatureRef = &.{}, // FFPT feature-to-feature object pointers
 
     pub fn attr(self: Feature, code: u16) ?[]const u8 {
@@ -1108,13 +1112,14 @@ pub const Cell = struct {
     /// referenced VI vector records (SG3D). Used for SOUNDG portrayal.
     pub fn soundingsFor(self: Cell, a: Allocator, f: Feature) ![]Sounding {
         var out = std.ArrayList(Sounding).empty;
-        for (f.refs) |ref| {
-            const key = (@as(u64, ref.name.rcnm) << 32) | ref.name.rcid;
-            if (self.sounding_vecs.get(key)) |idx| {
-                try out.appendSlice(a, self.vectors[idx].soundings);
-            }
-        }
+        for (f.refs) |ref| try out.appendSlice(a, self.soundingsAt(ref.name));
         return out.items;
+    }
+
+    /// The soundings of one vector record, or none.
+    pub fn soundingsAt(self: *const Cell, name: Name) []Sounding {
+        const idx = self.sounding_vecs.get((@as(u64, name.rcnm) << 32) | name.rcid) orelse return &.{};
+        return self.vectors[idx].soundings;
     }
 
     fn nodeCoord(self: Cell, rcid: u32) ?LonLat {

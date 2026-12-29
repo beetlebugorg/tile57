@@ -2772,8 +2772,9 @@ pub fn composeDeeperContour(src: *compose_mod.ComposeSource, lon: f64, lat: f64,
             try composeReplay(src, arena.allocator(), src.stepOnScreen(lat, zoom, level), z, &one, cs.asSurface(), &cs);
         }
     }
-    // A tile has the depth with 32 bits. The chart has it in centimeters.
-    return if (cs.drawn) |d| @round(@as(f64, d) * 100) / 100 else null;
+    // A tile has the depth with 32 bits. Each whole foot has at most four decimals of a
+    // meter. With fewer, 30 ft would come back as a little less, and read 29.
+    return if (cs.drawn) |d| @round(@as(f64, d) * 10_000) / 10_000 else null;
 }
 
 /// The deepest tiles that a way reads. At this zoom one unit is less than 0.2 m.

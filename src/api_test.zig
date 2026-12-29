@@ -660,6 +660,272 @@ test "Chart.queryFeaturesWith gives the soundings of a feature, and finds one pa
     try testing.expectEqual(1, (try chart.queryFeaturesWith(arena, 10.005, 50.005, 14, .{ .ignore_scamin = true })).len);
 }
 
+test "a chart of NOAA in whole feet has the contours of the paper chart" {
+    const a = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(a);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // 12 ft is 3.6576 m, and NOAA cuts it off to 3.6.
+    const foot = 0.3048;
+    const Case = struct { agen: u16 = 550, contours: [3][]const u8, feet: bool };
+    for ([_]Case{
+        .{ .contours = .{ "1.8", "3.6", "5.4" }, .feet = true },
+        // One contour that is no whole foot: the numbers can be true meters.
+        .{ .contours = .{ "2", "3.6", "5.4" }, .feet = false },
+        // Two contours are too few to tell.
+        .{ .contours = .{ "1.8", "3.6", "3.6" }, .feet = false },
+        // Another producer
+        .{ .agen = 540, .contours = .{ "1.8", "3.6", "5.4" }, .feet = false },
+    }) |c| {
+        errdefer std.debug.print("producer {d}, contours {s} {s} {s}\n", .{ c.agen, c.contours[0], c.contours[1], c.contours[2] });
+        var b = try tile57.enc.Builder.init(a, .{ .dsnm = "FEET01.000", .agen = c.agen, .params = .{ .cscl = 12000 } });
+        defer b.deinit();
+        const drval1 = try b.attributeCode("DRVAL1");
+        const drval2 = try b.attributeCode("DRVAL2");
+        const all = [_]tile57.enc.Point{ .{ .lon = 10, .lat = 50 }, .{ .lon = 10.02, .lat = 50 }, .{ .lon = 10.02, .lat = 50.02 }, .{ .lon = 10, .lat = 50.02 }, .{ .lon = 10, .lat = 50 } };
+        _ = try b.area(try b.objectCode("M_COVR"), &.{&all}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+        // Two areas share the edge in the middle. It is the safety contour between them.
+        const n1 = try b.node(tile57.formats.s57.RCNM_VC, .{ .lon = 10.01, .lat = 50 });
+        const n2 = try b.node(tile57.formats.s57.RCNM_VC, .{ .lon = 10.01, .lat = 50.02 });
+        const mid = try b.edge(n1, n2, &.{});
+        const west = try b.edge(n2, n1, &.{ .{ .lon = 10, .lat = 50.02 }, .{ .lon = 10, .lat = 50 } });
+        const east = try b.edge(n2, n1, &.{ .{ .lon = 10.02, .lat = 50.02 }, .{ .lon = 10.02, .lat = 50 } });
+        const on = struct {
+            fn on(id: u32) tile57.formats.s57.SpatialRef {
+                return .{ .name = .{ .rcnm = tile57.formats.s57.RCNM_VE, .rcid = id }, .ornt = 1, .usag = 1, .mask = 255 };
+            }
+        }.on;
+        _ = try b.feature(try b.objectCode("DEPARE"), 3, &.{ on(mid), on(west) }, &.{ .{ .code = drval1, .value = c.contours[0] }, .{ .code = drval2, .value = "3.6" } });
+        _ = try b.feature(try b.objectCode("DEPARE"), 3, &.{ on(mid), on(east) }, &.{ .{ .code = drval1, .value = "3.6" }, .{ .code = drval2, .value = c.contours[2] } });
+        _ = try b.line(try b.objectCode("DEPCNT"), &.{ .{ .lon = 10.002, .lat = 50.015 }, .{ .lon = 10.008, .lat = 50.015 } }, &.{.{ .code = try b.attributeCode("VALDCO"), .value = "3.6" }});
+        // A sounding stays: a chart in feet can have a survey in meters.
+        _ = try b.soundings(&.{.{ 10.005, 50.012, 3.6 }}, &.{});
+        const bytes = try b.write(arena, null);
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const path = try std.fs.path.join(arena, &.{ try tmpPath(arena, &tmp), "FEET01.000" });
+        try std.Io.Dir.cwd().writeFile(testIo(), .{ .sub_path = path, .data = bytes });
+        const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+        defer tile57.freeBytes(pm);
+        var r = try tile57.pmtiles.Reader.init(a, pm);
+        defer r.deinit();
+
+        const z = 13;
+        const w = tile57.tile.lonLatToWorld(10.01, 50.01);
+        const n: f64 = 1 << z;
+        const raw = (try r.getTile(arena, z, @intFromFloat(w[0] * n), @intFromFloat(w[1] * n))) orelse return error.NoTile;
+        var deepest: f64 = 0; // DRVAL1 of the deeper area
+        var line: f64 = 0;
+        var safety: f64 = 0; // the thick line
+        var label: []const u8 = "";
+        var sounding: []const u8 = "";
+        var stated: usize = 0;
+        for (try tile57.mlt.decode(arena, raw)) |layer| for (layer.features) |f| for (f.properties) |p| {
+            if (std.mem.eql(u8, p.key, "drval1")) deepest = @max(deepest, switch (p.value) {
+                .float => |v| v,
+                .double => |v| v,
+                else => return error.OtherType,
+            });
+            if (std.mem.eql(u8, p.key, "valdco")) line = p.value.double;
+            if (std.mem.eql(u8, p.key, "safety_hi")) safety = p.value.double;
+            if (std.mem.eql(u8, p.key, "safcon_ft")) label = p.value.string;
+            if (std.mem.eql(u8, p.key, "sym_s_ft")) sounding = p.value.string;
+            // The report of a tap has the text of the cell.
+            if (std.mem.eql(u8, p.key, "s57")) {
+                if (std.mem.find(u8, p.value.string, "\"DRVAL1\":\"3.6\"") != null) stated += 1;
+                try testing.expect(std.mem.find(u8, p.value.string, "3.65") == null);
+            }
+        };
+        errdefer std.debug.print("area {d}, line {d}, thick line {d}, label {s}, sounding {s}, stated {d}\n", .{ deepest, line, safety, label, sounding, stated });
+        // A mariner who sets 12 ft gets this contour, and not the next deeper one.
+        try testing.expectEqual(c.feet, line >= 12 * foot);
+        try testing.expectEqual(c.feet, deepest >= @as(f32, 12 * foot));
+        try testing.expectEqual(c.feet, safety >= 12 * foot);
+        try testing.expect(safety > 3);
+        try testing.expectApproxEqAbs(@as(f64, if (c.feet) 12 * foot else 3.6), line, 1e-9);
+        try testing.expectEqualStrings(if (c.feet) "SAFCON21,SAFCON12" else "SAFCON21,SAFCON11", label);
+        try testing.expectEqualStrings("SOUNDS11,SOUNDS01", sounding);
+        try testing.expect(stated > 0);
+    }
+}
+
+test "the contour of 360 ft has its number" {
+    const a = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(a);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var b = try tile57.enc.Builder.init(a, .{ .dsnm = "FEET01.000", .agen = 550, .params = .{ .cscl = 12000 } });
+    defer b.deinit();
+    const all = [_]tile57.enc.Point{ .{ .lon = 10, .lat = 50 }, .{ .lon = 10.02, .lat = 50 }, .{ .lon = 10.02, .lat = 50.02 }, .{ .lon = 10, .lat = 50.02 }, .{ .lon = 10, .lat = 50 } };
+    _ = try b.area(try b.objectCode("M_COVR"), &.{&all}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+    const valdco = try b.attributeCode("VALDCO");
+    // 60, 120, 360, and 420 ft
+    for ([_][]const u8{ "18.2", "36.5", "109.7", "128" }, 0..) |value, i| {
+        const lat = 50.002 + 0.004 * @as(f64, @floatFromInt(i));
+        _ = try b.line(try b.objectCode("DEPCNT"), &.{ .{ .lon = 10.002, .lat = lat }, .{ .lon = 10.008, .lat = lat } }, &.{.{ .code = valdco, .value = value }});
+    }
+    const bytes = try b.write(arena, null);
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fs.path.join(arena, &.{ try tmpPath(arena, &tmp), "FEET01.000" });
+    try std.Io.Dir.cwd().writeFile(testIo(), .{ .sub_path = path, .data = bytes });
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    var r = try tile57.pmtiles.Reader.init(a, pm);
+    defer r.deinit();
+    const z = 13;
+    const w = tile57.tile.lonLatToWorld(10.005, 50.01);
+    const n: f64 = 1 << z;
+    const raw = (try r.getTile(arena, z, @intFromFloat(w[0] * n), @intFromFloat(w[1] * n))) orelse return error.NoTile;
+    var feet: []const u8 = "";
+    var metres: []const u8 = "";
+    for (try tile57.mlt.decode(arena, raw)) |layer| {
+        if (!std.mem.eql(u8, layer.name, "point_symbols")) continue;
+        for (layer.features) |f| {
+            var here = false;
+            for (f.properties) |p| {
+                if (std.mem.eql(u8, p.key, "valdco") and p.value.double == 109.728) here = true;
+            }
+            if (here) for (f.properties) |p| {
+                if (std.mem.eql(u8, p.key, "safcon_ft")) feet = p.value.string;
+                if (std.mem.eql(u8, p.key, "safcon")) metres = p.value.string;
+            };
+        }
+    }
+    try testing.expectEqualStrings("SAFCON83,SAFCON06,SAFCON90", feet);
+    try testing.expectEqualStrings("SAFCON81,SAFCON00,SAFCON99", metres);
+}
+
+test "each survey of a NOAA chart in whole feet has the soundings of the paper chart" {
+    const a = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(a);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const Survey = struct { date: []const u8 = "", source: []const u8 = "", depths: []const f64, want: []const f64 };
+    const surveys = [_]Survey{
+        // 7, 8, 10 to 14, and 30 ft. A half foot of 1.5 stays, and a rock that dries 2 ft has them.
+        .{
+            .date = "2004",
+            .source = "US,US,graph,Chart A",
+            .depths = &.{ 2.1, 2.4, 3, 3.3, 3.6, 3.9, 4.2, 9.1, 0.4, -0.6 },
+            .want = &.{ 2.1336, 2.4384, 3.048, 3.3528, 3.6576, 3.9624, 4.2672, 9.144, 0.4, -0.6096 },
+        },
+        // The same source of another date, in meters: 5 m is no whole foot.
+        .{ .date = "2019", .source = "US,US,graph,Chart A", .depths = &.{ 5, 5.4, 5.7, 6, 6.4, 6.7, 7, 7.3, 7.6 }, .want = &.{ 5, 5.4, 5.7, 6, 6.4, 6.7, 7, 7.3, 7.6 } },
+        // Seven different depths are too few, also when one comes two times.
+        .{ .date = "2004", .source = "US,US,graph,H-1", .depths = &.{ 18.2, 18.5, 18.8, 19.2, 19.5, 19.8, 20.1, 20.1 }, .want = &.{ 18.2, 18.5, 18.8, 19.2, 19.5, 19.8, 20.1, 20.1 } },
+        // No source and no date: these can be of many surveys.
+        .{ .depths = &.{ 10, 10.3, 10.6, 10.9, 11.2, 11.5, 11.8, 12.1 }, .want = &.{ 10, 10.3, 10.6, 10.9, 11.2, 11.5, 11.8, 12.1 } },
+    };
+    for ([_]u16{ 550, 540 }) |agen| {
+        var b = try tile57.enc.Builder.init(a, .{ .dsnm = "FEET01.000", .agen = agen, .params = .{ .cscl = 12000 } });
+        defer b.deinit();
+        const all = [_]tile57.enc.Point{ .{ .lon = 10, .lat = 50 }, .{ .lon = 10.02, .lat = 50 }, .{ .lon = 10.02, .lat = 50.02 }, .{ .lon = 10, .lat = 50.02 }, .{ .lon = 10, .lat = 50 } };
+        _ = try b.area(try b.objectCode("M_COVR"), &.{&all}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+        var want: std.ArrayList(f64) = .empty;
+        for (surveys, 0..) |s, row| {
+            const attrs = [_]tile57.formats.s57.Attr{ .{ .code = try b.attributeCode("SORDAT"), .value = s.date }, .{ .code = try b.attributeCode("SORIND"), .value = s.source } };
+            // Two objects hold one survey.
+            for ([_][]const f64{ s.depths[0..4], s.depths[4..] }, 0..) |part, half| {
+                const at = try arena.alloc([3]f64, part.len);
+                for (part, at, 0..) |d, *q, i| q.* = .{ 10.001 + 0.001 * @as(f64, @floatFromInt(i + 6 * half)), 50.005 + 0.002 * @as(f64, @floatFromInt(row)), d };
+                _ = try b.soundings(at, if (s.source.len > 0) &attrs else &.{});
+            }
+            try want.appendSlice(arena, if (agen == 550) s.want else s.depths);
+        }
+        const bytes = try b.write(arena, null);
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const path = try std.fs.path.join(arena, &.{ try tmpPath(arena, &tmp), "FEET01.000" });
+        try std.Io.Dir.cwd().writeFile(testIo(), .{ .sub_path = path, .data = bytes });
+        const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+        defer tile57.freeBytes(pm);
+        var r = try tile57.pmtiles.Reader.init(a, pm);
+        defer r.deinit();
+
+        // One tile has the whole chart.
+        const z = 11;
+        const w = tile57.tile.lonLatToWorld(10.01, 50.01);
+        const n: f64 = 1 << z;
+        const raw = (try r.getTile(arena, z, @intFromFloat(w[0] * n), @intFromFloat(w[1] * n))) orelse return error.NoTile;
+        var got: std.ArrayList(f64) = .empty;
+        var thirty: []const u8 = "";
+        for (try tile57.mlt.decode(arena, raw)) |layer| {
+            if (!std.mem.eql(u8, layer.name, "soundings")) continue;
+            for (layer.features) |f| {
+                var depth: f64 = 0;
+                var label: []const u8 = "";
+                for (f.properties) |p| {
+                    if (std.mem.eql(u8, p.key, "depth")) depth = p.value.double;
+                    if (std.mem.eql(u8, p.key, "sym_s_ft")) label = p.value.string;
+                }
+                try got.append(arena, depth);
+                if (depth > 9 and depth < 9.5) thirty = label;
+            }
+        }
+        std.mem.sort(f64, got.items, {}, std.sort.asc(f64));
+        std.mem.sort(f64, want.items, {}, std.sort.asc(f64));
+        errdefer std.debug.print("producer {d}\n got {any}\nwant {any}\n", .{ agen, got.items, want.items });
+        try testing.expectEqual(want.items.len, got.items.len);
+        for (want.items, got.items) |x, y| try testing.expectApproxEqAbs(x, y, 1e-9);
+        try testing.expectEqualStrings(if (agen == 550) "SOUNDS13,SOUNDS00" else "SOUNDS12,SOUNDS09", thirty);
+    }
+}
+
+test "a chart of NOAA in feet and its neighbor in meters each keep their own contours" {
+    const a = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(a);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // The same water, 3.6 m to 5.4 m, lies on both sides of the border at 10.01 east.
+    var charts: [2]*tile57.Chart = undefined;
+    var archives: [2]tile57.compose.ChartArchive = undefined;
+    for ([_]f64{ 10, 10.01 }, [_][]const u8{ "1.8", "2" }, [_][]const u8{ "FEET01.000", "METER1.000" }, 0..) |west, other, name, i| {
+        var b = try tile57.enc.Builder.init(a, .{ .dsnm = name, .agen = 550, .params = .{ .cscl = 12000 } });
+        defer b.deinit();
+        const box = struct {
+            fn box(lon: f64, south: f64, north: f64) [5]tile57.enc.Point {
+                return .{ .{ .lon = lon, .lat = south }, .{ .lon = lon + 0.01, .lat = south }, .{ .lon = lon + 0.01, .lat = north }, .{ .lon = lon, .lat = north }, .{ .lon = lon, .lat = south } };
+            }
+        }.box;
+        const drval1 = try b.attributeCode("DRVAL1");
+        const drval2 = try b.attributeCode("DRVAL2");
+        _ = try b.area(try b.objectCode("M_COVR"), &.{&box(west, 50, 50.02)}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+        _ = try b.area(try b.objectCode("DEPARE"), &.{&box(west, 50, 50.015)}, &.{ .{ .code = drval1, .value = "3.6" }, .{ .code = drval2, .value = "5.4" } });
+        _ = try b.area(try b.objectCode("DEPARE"), &.{&box(west, 50.015, 50.02)}, &.{ .{ .code = drval1, .value = other }, .{ .code = drval2, .value = "3.6" } });
+        const bytes = try b.write(arena, null);
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const path = try std.fs.path.join(arena, &.{ try tmpPath(arena, &tmp), name });
+        try std.Io.Dir.cwd().writeFile(testIo(), .{ .sub_path = path, .data = bytes });
+        const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+        defer tile57.freeBytes(pm);
+        charts[i] = try tile57.Chart.openBytes(pm, .pmtiles, null);
+        archives[i] = .{ .reader = charts[i].pmtilesReader().?, .cov = charts[i].decodedCoverage().? };
+    }
+    defer for (charts) |c| c.deinit();
+    const src = (try tile57.compose.ComposeSource.open(a, &archives, null)) orelse return error.NoCoverage;
+    defer src.deinit();
+    const view = struct {
+        fn view(from: *tile57.compose.ComposeSource, lon: f64, safety: f64) ![]u8 {
+            return tile57.compose.renderView(from, lon, 50.007, 14, 64, 64, .day, &.{ .safety_contour = safety, .four_shade_water = false }, .png, null);
+        }
+    }.view;
+    // 3 m: safe on both sides. 4 m: safe on none.
+    const safe = try view(src, 10.005, 3);
+    defer tile57.freeBytes(safe);
+    const unsafe = try view(src, 10.005, 4);
+    defer tile57.freeBytes(unsafe);
+    try testing.expect(!std.mem.eql(u8, safe, unsafe));
+    // 12 ft: safe in the chart in feet. The chart in meters has only 3.6 m, which is less.
+    const feet = try view(src, 10.005, 3.6576);
+    defer tile57.freeBytes(feet);
+    try testing.expectEqualSlices(u8, safe, feet);
+    const metres = try view(src, 10.015, 3.6576);
+    defer tile57.freeBytes(metres);
+    try testing.expectEqualSlices(u8, unsafe, metres);
+}
+
 test "Chart.queryFeaturesWith at the zoom of a map hides a feature at the scale of its latitude" {
     const a = testing.allocator;
     var arena_state = std.heap.ArenaAllocator.init(a);

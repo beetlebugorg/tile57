@@ -455,7 +455,8 @@ pub fn shallowPatternOn(m: *const Settings) bool {
 // A line with no safety_lo has land on its unsafe side. The engine twin is
 // SafetyEdge.shows in render/surface.zig; keep the two in step.
 pub fn safetyEdgeFilter(b: B, m: *const Settings) !Value {
-    const safety = try b.flt(m.safety_contour);
+    // To 0.001 mm: a host that calculates 12 ft gets 3.6576000000000004 m.
+    const safety = try b.flt(dangerMetres(m.safety_contour));
     return b.arr(&.{
         b.s("any"),
         try b.arr(&.{ b.s("=="), try b.get("valdco"), safety }),

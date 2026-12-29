@@ -480,6 +480,7 @@ pub fn open(gpa: Allocator, files: Files) !Opened {
     };
     errdefer out.cell.deinit();
     out.cell.unfold(null);
+    if (out.adapted == null) try s57.charted_feet.restore(&out.cell);
     const r = &out.report;
     r.looked = files.looked;
     r.applied = std.math.lossyCast(u32, out.cell.updates_applied);

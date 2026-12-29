@@ -536,6 +536,27 @@ test "seabedShallow agrees with mariner.seabedShallowFilter" {
     try std.testing.expect(evalShallow(try mariner.seabedShallowFilter(b, &fathoms), @as(f32, 3.6), @as(f32, 5.4)) == 0);
 }
 
+test "the style draws the safety contour for a foot that a host calculates" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const b = mariner.B{ .a = a };
+    for ([_]f64{ 6, 12, 18, 30, 360, 1500 }) |foot| {
+        const calculated = foot * 0.3048;
+        const paper = @round(calculated * 10_000) / 10_000;
+        for ([_]f64{ -0.2, 0, 0.2 }) |up| {
+            var props: std.json.ObjectMap = .empty;
+            try props.put(a, "safety_lo", .{ .float = paper + up - 0.1 });
+            try props.put(a, "safety_hi", .{ .float = paper + up });
+            const m = Settings{ .safety_contour = calculated };
+            const got = try evalFilter(try mariner.safetyEdgeFilter(b, &m), &props);
+            const edge = rs.SafetyEdge{ .lo = paper + up - 0.1, .hi = paper + up };
+            try std.testing.expectEqual(up == 0, got.bool);
+            try std.testing.expectEqual(up == 0, edge.shows(calculated));
+        }
+    }
+}
+
 test "categoryVisible mirrors mariner.categoryFilter" {
     const def = Settings{}; // base+standard on, other off, no overlays
     try std.testing.expect(categoryVisible(0, "DEPARE", &def));
@@ -576,6 +597,7 @@ fn evalIn(e: std.json.Value, props: *const std.json.ObjectMap, lets: []const std
     if (eql(u8, op, "==")) return .{ .bool = sameValue(try evalIn(x[1], props, lets), try evalIn(x[2], props, lets)) };
     if (eql(u8, op, "!=")) return .{ .bool = !sameValue(try evalIn(x[1], props, lets), try evalIn(x[2], props, lets)) };
     if (eql(u8, op, ">")) return .{ .bool = number(try evalIn(x[1], props, lets)) > number(try evalIn(x[2], props, lets)) };
+    if (eql(u8, op, "<")) return .{ .bool = number(try evalIn(x[1], props, lets)) < number(try evalIn(x[2], props, lets)) };
     if (eql(u8, op, "<=")) if (textOrder(try evalIn(x[1], props, lets), try evalIn(x[2], props, lets))) |order| return .{ .bool = order != .gt };
     if (eql(u8, op, "<=")) return .{ .bool = number(try evalIn(x[1], props, lets)) <= number(try evalIn(x[2], props, lets)) };
     if (eql(u8, op, ">=")) if (textOrder(try evalIn(x[1], props, lets), try evalIn(x[2], props, lets))) |order| return .{ .bool = order != .lt };

@@ -1586,7 +1586,10 @@ pub const ARCHIVE_NAME = "chartplotter";
 ///   such offset was upside down, so the name of a buoy stood below it.
 ///   A note area ends where a finer chart begins, as its fill does. Before it, a tap on
 ///   the finer chart also named the note of the chart below.
-pub const BAKE_REVISION: u32 = 12;
+/// - 13: the contours of a chart that NOAA draws in whole feet. Before it, a safety
+///   contour of 12 ft took the contour of 18 ft, and the one of 18 ft read 17.
+/// - 14: the soundings of a NOAA survey in whole feet. Before it, 18 ft read 17.
+pub const BAKE_REVISION: u32 = 14;
 
 /// What the text of the metadata says of the bake: null for an archive of
 /// another program, and 0 for a bake from before the first number. The two
@@ -1942,7 +1945,7 @@ fn appendJsonString(a: Allocator, buf: *std.ArrayList(u8), s: []const u8) !void 
 pub fn encodeS57Attrs(a: Allocator, f: s57.Feature) ![]const u8 {
     var buf = std.ArrayList(u8).empty;
     var n: usize = 0;
-    for (f.attrs) |at| {
+    for (f.stated orelse f.attrs) |at| {
         const acr = catalogue.attrAcronym(at.code) orelse continue;
         const v = std.mem.trim(u8, at.value, " \t\r\n");
         if (v.len == 0) continue;
