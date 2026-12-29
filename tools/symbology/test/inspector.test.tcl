@@ -312,8 +312,9 @@ test inspector-5.1 {a chart of the user opens, is the first of the list, and sho
     insptest::settle
     lassign [insptest::shown view] lon lat zoom
     list [insptest::shown chart] [lindex [$paths::inspcharts children {}] 0] [$paths::detailid cget -text] \
-        [expr {abs($lon + 76.4625) < 0.01 && abs($lat - 38.9625) < 0.01}] [expr {[llength [insptest::shown picks]] > 0}]
-} -result {MINE MINE MINE.000 1 1}
+        [expr {abs($lon + 76.4625) < 0.01 && abs($lat - 38.9625) < 0.01}] [expr {[llength [insptest::shown picks]] > 0}] \
+        [.body.detail.head.desc cget -text]
+} -result {MINE MINE MINE.000 1 1 {Your file. It stays on this computer. Without its updates.}}
 
 test inspector-5.2 {a file that is no chart gives a message} -body {
     # A file of each system that is no chart: /etc/hosts is not on Windows.

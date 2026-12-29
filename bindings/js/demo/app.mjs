@@ -13,9 +13,10 @@ import {
   scaleDenom, zoomAt, fitTo, restoreView, saveView,
 } from "./camera.mjs";
 import { wireGestures } from "./gestures.mjs";
+import { keepGpu } from "./keep-gpu.mjs";
 import { ChartStore } from "./chart-store.mjs";
 import { ChartImporter } from "./import.mjs";
-import { lackingCharts, shortList } from "./report.mjs";
+import { isWithdrawn, lackingCharts, shortList } from "./report.mjs";
 import { loadStored, saveStored, SCHEMES } from "./mariner.mjs";
 import { renderSettings } from "./settings-panel.mjs";
 
@@ -87,13 +88,15 @@ const applySchemeChrome = () => {
 applySchemeChrome();
 
 let gpu = null, gpuWhy = "";
+const createGpu = async () =>
+  GpuRenderer.create(canvas, dpr, await rpc("gpuAssets", { pixelRatio: dpr, scheme: schemeIdx() }));
 if (q.get("png")) gpuWhy = "?png=1";
 else if (!isSecureContext) gpuWhy = "insecure context - WebGPU needs https or localhost";
 else if (!GpuRenderer.supported()) gpuWhy = "navigator.gpu is not exposed";
 else {
   try {
     splash("Baking symbol and glyph atlases…");
-    gpu = await GpuRenderer.create(canvas, dpr, await rpc("gpuAssets", { pixelRatio: dpr, scheme: schemeIdx() }));
+    gpu = await createGpu();
   } catch (e) {
     console.error(e);
     gpuWhy = e.message;
@@ -105,7 +108,8 @@ if (!gpu) {
   img.style.display = "block";
   if (gpuWhy !== "?png=1") toast(`PNG fallback: ${gpuWhy}`, false);
 }
-$("attr-engine").textContent = `tile57 ${version} · ${gpu ? "WebGPU" : "PNG"}`;
+const showEngine = () => { $("attr-engine").textContent = `tile57 ${version} · ${gpu ? "WebGPU" : "PNG"}`; };
+showEngine();
 
 function sizeCanvas() {
   canvas.width = Math.max(1, Math.round(viewW() * dpr));
@@ -116,6 +120,20 @@ sizeCanvas();
 // ---- the render loop ------------------------------------------------------
 let sceneCam = null, lastSet = { compose: 0, chart: 0 };
 let rebuildTimer = 0, rebuilding = false, rebuildAgain = false, lastLive = 0;
+
+if (gpu) keepGpu(gpu, {
+  create: createGpu,
+  onNew: (r) => { gpu = r; scheduleRebuild(0); },
+  onGone: (why) => {
+    gpu = null;
+    // The picture goes over the canvas, which still gets the gestures.
+    img.style.display = "block";
+    img.style.pointerEvents = "none";
+    showEngine();
+    toast(`PNG fallback: ${why}`, false);
+    scheduleRebuild(0);
+  },
+});
 
 function renderDims() {
   const w = Math.round(viewW() * dpr), h = Math.round(viewH() * dpr);
@@ -136,7 +154,7 @@ function redraw() {
   hud();
   if (!gpu || !store.catalog.length || rafPending) return;
   rafPending = true;
-  requestAnimationFrame(() => { rafPending = false; gpu.draw(cam); });
+  requestAnimationFrame(() => { rafPending = false; gpu?.draw(cam); });
 }
 function afterCamera() {
   hud();
@@ -166,13 +184,14 @@ async function rebuild() {
     if (!set.compose && !set.chart) {
       if (gpu) { gpu.disposeScene(); gpu.draw(cam); } else img.removeAttribute("src");
       sceneCam = { ...cam };
-      sub("no charts cover this view");
+      const withdrawn = store.chartsInView().some((c) => isWithdrawn(c.info));
+      sub(withdrawn ? "no charts cover this view: the producer withdrew the chart" : "no charts cover this view");
     } else {
       const view = { compose: set.compose, chart: set.chart, lon: cam.lon, lat: cam.lat, zoom: cam.zoom, w, h, mariner };
       if (gpu) {
         const scene = await rpc("gpuScene", { ...view, pixelRatio: dpr, atlasHave: gpu.atlasHave, halo: gpu.halo });
-        gpu.setScene(scene);
-        gpu.draw(cam);
+        gpu?.setScene(scene); // null when the GPU went while the engine worked
+        gpu?.draw(cam);
       } else {
         const png = await rpc("png", view);
         if (img.dataset.url) URL.revokeObjectURL(img.dataset.url);
@@ -185,12 +204,14 @@ async function rebuild() {
       }
       sceneCam = { ...cam };
       if (!gpu) pngPlace();
-      if ($("db-sub").textContent.startsWith("no charts")) sub("");
+      const el = $("db-sub"); // the view is drawn: an earlier fault is past
+      if (el.classList.contains("bad") || el.textContent.startsWith("no charts")) sub("");
       saveView();
     }
   } catch (e) {
     console.error(e);
     sub(`render failed: ${e.message}`, true);
+    lastSet = { compose: store.compose, chart: 0 }; // a tap asks no closed set
   }
   rebuilding = false;
   splashDone();
@@ -228,24 +249,36 @@ function progress(done, total, label) {
 }
 
 // ---- importing ------------------------------------------------------------
-async function importFiles(files) {
+async function importFiles(files, { view = null, keep = true } = {}) {
   const { added, failed, warned, skipped } = await importer.loadFiles(files, {
     progress,
     onChart: () => hud(),
+    keep,
   });
   progress(0, -1);
   if (failed.length) toast(shortList(failed), true);
   if (warned.length) toast(shortList(warned), true);
   if (skipped) sub(`${skipped} chart${skipped > 1 ? "s" : ""} already in the library`);
-  if (!added.length) { hud(); return; }
-  fitTo(added);
+  if (!added.length) { hud(); return { added, skipped }; }
+  if (view) Object.assign(cam, view, { rot: 0 });
+  else fitTo(added);
   sub(`${store.catalog.length} chart${store.catalog.length > 1 ? "s" : ""} in the library`);
   await rebuild();
+  return { added, skipped };
 }
 window.tile57Drops.handler = (files) => importFiles(files);
+// The charts of the page with what their files report, for a check of the page.
+window.tile57Drops.charts = () => store.catalog;
 if (window.tile57Drops.pending.length) importFiles(window.tile57Drops.pending.splice(0));
 addEventListener("t57-dragover", () => root.classList.add("droptarget"));
 addEventListener("t57-dragleave", () => root.classList.remove("droptarget"));
+
+// Where the bundled sample begins: ?at=LATITUDE,LONGITUDE,ZOOM. With no such place, or a
+// wrong one, all its charts are in the view.
+const start = (() => {
+  const [lat, lon, zoom] = (q.get("at") || "").split(",").map((t) => (t.trim() === "" ? NaN : Number(t)));
+  return Math.abs(lat) < 85 && Math.abs(lon) <= 180 && zoom >= 0 && zoom <= 20 ? { lat, lon, zoom } : null;
+})();
 
 // The bundled sample (staged by the docs workflow; absent locally is fine).
 fetch("./sample.zip", { method: "HEAD" }).then((r) => {
@@ -257,7 +290,12 @@ fetch("./sample.zip", { method: "HEAD" }).then((r) => {
   btn.addEventListener("click", async () => {
     btn.disabled = true;
     const blob = await (await fetch("./sample.zip")).blob();
-    await importFiles([new File([blob], "sample.zip")]);
+    // The page offers the sample of the day on each visit, so none is saved: a
+    // saved chart would stay after its producer withdrew it.
+    const { added, skipped } = await importFiles([new File([blob], "sample.zip")], { view: start, keep: false });
+    const day = await fetch("./charts.json").then((r) => r.json()).then((j) => j.fetched).catch(() => null);
+    // Only the charts of the sample are of that day. One that a person had before stays.
+    if (day) sub(`${added.length} charts, as NOAA had them on ${day}` + (skipped ? `, and ${skipped} of your own that you had before` : ""));
   });
   root.querySelector("#welcome .card .cta").after(document.createElement("br"), btn);
 }).catch(() => {});

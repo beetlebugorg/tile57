@@ -5,8 +5,11 @@
 // on disk stays a handful of charts in memory.
 
 import { ChartLibrary } from "../chart-library.mjs";
-import { lacking } from "./report.mjs";
+import { isWithdrawn, lacking } from "./report.mjs";
 import { cam, cssWorld, viewW, viewH, lonLatToWorld, worldToLonLat, scaleDenom } from "./camera.mjs";
+
+// The sample charts that this page had until December 2026.
+const OLD_SAMPLE = ["US5MD1MC", "US5MD1MB", "US5MD1MD", "US5MD1LC", "US5MD13M", "US5MD12M", "US4MD1DD", "US3EC08M"];
 
 export class ChartStore {
   /** `rpc` is the primary engine worker's RPC; `margin` the scene prefetch
@@ -17,12 +20,13 @@ export class ChartStore {
     this.maxOpen = maxOpen;
     this.catalog = []; // {name, info}
     this.library = null;
-    this.sessionStore = new Map(); // archives when OPFS is unavailable
-    this.auxSession = new Map(); // aux files when OPFS is unavailable
+    this.sessionStore = new Map(); // archives of this visit: the sample, or all without OPFS
+    this.auxSession = new Map(); // aux files of this visit, in the same way
     this.openMap = new Map(); // name -> engine chart handle (the resident set)
     this.lastUsed = new Map(); // name -> viewSeq, for eviction
     this.compose = 0;
     this.composeKey = null;
+    this.stale = []; // handles of charts that another one replaced
     this.viewSeq = 0;
     this.storedBytes = 0;
   }
@@ -54,22 +58,46 @@ export class ChartStore {
         console.warn(`library index ${c.name}:`, e);
       }
     }
-    for (const c of saved) if (c.info) this.catalog.push(c);
+    for (const c of await this.dropOldSample(saved)) if (c.info) this.catalog.push(c);
     return this.catalog;
   }
 
-  has(name) {
-    return this.catalog.some((c) => c.name === name);
+  /** Before December 2026 the page saved its sample charts, and they never got
+   * an update. A library with just these charts is that sample: it goes, and
+   * the page offers the sample of today. Any other library stays as it is. */
+  async dropOldSample(saved) {
+    if (saved.length !== OLD_SAMPLE.length || !saved.every((c) => OLD_SAMPLE.includes(c.name))) return saved;
+    for (const c of saved) await this.library.remove(c.name);
+    await this.refreshUsage();
+    return [];
   }
 
-  /** Save + catalog a freshly baked chart. Consumes `archive`'s buffer. */
-  async register(name, archive, info) {
-    if (this.has(name)) return null;
-    if (this.library) {
+  /** True when the chart is here. One that is here for this visit only does not
+   * count for a chart to `keep`: the kept one takes its place. */
+  has(name, keep = false) {
+    return this.catalog.some((c) => c.name === name && !(keep && c.visit));
+  }
+
+  /** Take a chart of this visit away. Its engine handle closes with the next
+   * view, after the compositor that may still read it. */
+  forget(name) {
+    this.catalog = this.catalog.filter((c) => c.name !== name);
+    this.sessionStore.delete(name);
+    if (this.openMap.has(name)) this.stale.push(this.openMap.get(name));
+    this.openMap.delete(name);
+    this.composeKey = null;
+  }
+
+  /** Catalog a freshly baked chart, and save it when `keep` is true. A chart
+   * that is not kept is here for this visit only. Consumes `archive`'s buffer. */
+  async register(name, archive, info, keep = true) {
+    if (this.has(name, keep)) return null;
+    this.forget(name);
+    if (this.library && keep) {
       await this.library.put(name, archive, info).catch((e) => console.warn(`library save ${name}:`, e));
     } else this.sessionStore.set(name, archive);
     this.storedBytes += archive.length;
-    const entry = { name, info };
+    const entry = { name, info, visit: !keep };
     this.catalog.push(entry);
     return entry;
   }
@@ -81,12 +109,13 @@ export class ChartStore {
   async clear() {
     if (this.library) await this.library.clear();
     this.sessionStore.clear();
+    this.auxSession.clear();
   }
 
   /** Store an aux file (TXTDSC text, PICREP pictures) for a chart. */
-  async putAux(stem, name, bytes) {
+  async putAux(stem, name, bytes, keep = true) {
     try {
-      if (this.library) await this.library.putAux(stem, name, bytes);
+      if (this.library && keep) await this.library.putAux(stem, name, bytes);
       else this.auxSession.set(`${stem}/${name}`, bytes);
     } catch (e) {
       console.warn(`aux save ${stem}/${name}:`, e);
@@ -94,14 +123,13 @@ export class ChartStore {
   }
   /** An aux file's bytes, or null. */
   async getAux(stem, name) {
-    if (this.library) return this.library.getAux(stem, name);
-    return this.auxSession.get(`${stem}/${name}`) ?? null;
+    return this.auxSession.get(`${stem}/${name}`) ?? (await this.library?.getAux(stem, name)) ?? null;
   }
 
   async archiveBytes(name) {
-    if (this.library) return this.library.get(name);
     const b = this.sessionStore.get(name);
-    return b ? b.slice() : null; // a copy: opening transfers the buffer away
+    if (b) return b.slice(); // a copy: opening transfers the buffer away
+    return this.library ? this.library.get(name) : null;
   }
 
   // The box the scene request covers: the rotated viewport's bounding box,
@@ -118,12 +146,20 @@ export class ChartStore {
     return { west, south, east, north };
   }
 
-  selectCharts() {
+  /** The charts of the library that lie in the view, withdrawn ones too. */
+  chartsInView() {
     const vb = this.viewBounds();
-    const denom = scaleDenom(cam.zoom, cam.lat);
-    const hits = this.catalog.filter(({ info }) => info?.hasBounds
+    return this.catalog.filter(({ info }) => info?.hasBounds
       && info.west < vb.east && info.east > vb.west
       && info.south < vb.north && info.north > vb.south);
+  }
+
+  /** The charts to draw. A withdrawn chart is one of them only as the one
+   * chart of the library: the engine draws it alone, with its marks, and
+   * refuses to compose a set of withdrawn charts. */
+  selectCharts() {
+    const denom = scaleDenom(cam.zoom, cam.lat);
+    const hits = this.chartsInView().filter((c) => this.catalog.length === 1 || !isWithdrawn(c.info));
     // g > 0: the chart is more GENERAL than the view's scale. Suitable charts
     // first, most general leading - over the cap that order decides who
     // draws, and generals cover the view in the fewest cells (the engine's
@@ -148,6 +184,10 @@ export class ChartStore {
         await this.rpc("composeClose", { handle: this.compose });
         this.compose = 0;
       }
+      // No set is composed from here on. An error below leaves the key empty,
+      // so the next view composes again, also the view of before.
+      this.composeKey = null;
+      for (const handle of this.stale.splice(0)) this.rpc("closeChart", { handle }).catch(() => {});
       for (const c of sel) {
         if (this.openMap.has(c.name)) continue;
         const bytes = await this.archiveBytes(c.name);

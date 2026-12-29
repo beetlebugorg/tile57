@@ -638,6 +638,44 @@ test "a live view that cuts an area shows its sign, as the archive does" {
     }
 }
 
+test "an area with two signs beside its middle has both on its covered ground" {
+    const s57 = tile57.formats.s57;
+    const P = s57.write.Point;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var folder = t.tmpDir(.{});
+    defer folder.cleanup();
+    var b = try s57.write.Builder.init(a, .{ .dsnm = "TS5TEST1.000", .edtn = "1", .updn = "0", .isdt = "20261221", .params = .{ .cscl = 12_000 } });
+    defer b.deinit();
+    const box = struct {
+        fn box(w: f64, s: f64, e: f64, n: f64) [5]P {
+            return .{ .{ .lon = w, .lat = s }, .{ .lon = e, .lat = s }, .{ .lon = e, .lat = n }, .{ .lon = w, .lat = n }, .{ .lon = w, .lat = s } };
+        }
+    }.box;
+    const ground = box(-76.5, 38.9, -76.4, 39.0);
+    _ = try b.area(try b.objectCode("M_COVR"), &.{&ground}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&ground}, &.{
+        .{ .code = s57.ATTR_DRVAL1, .value = "20" },
+        .{ .code = s57.ATTR_DRVAL2, .value = "30" },
+    });
+    // No anchoring, with a note. Its east end goes past the coverage.
+    _ = try b.area(try b.objectCode("RESARE"), &.{&box(-76.405, 38.948, -76.396, 38.952)}, &.{
+        .{ .code = try b.attributeCode("RESTRN"), .value = "1" },
+        .{ .code = try b.attributeCode("INFORM"), .value = "Ask the harbour office" },
+    });
+    const data = try b.write(a, null);
+    const p = try Pair.open(a, &folder, "TS5TEST1.000", data);
+    defer p.deinit();
+    const bytes = try Chart.openBytes(data, .auto, null);
+    defer bytes.deinit();
+    // The scale at which each sign fits is another one, so it shows on some of these.
+    for ([_]f64{ 13, 14, 14.5, 15, 15.5, 16, 14.5 }) |zoom| {
+        try p.expectSame(-76.401, 38.95, zoom);
+        try (Pair{ .live = bytes, .baked = p.baked }).expectSame(-76.401, 38.95, zoom);
+    }
+}
+
 test "an area with a finer chart over its middle has its sign in the part that is seen" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();

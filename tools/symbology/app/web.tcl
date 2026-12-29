@@ -12,6 +12,10 @@
 
 namespace eval symbology::web {}
 
+# The variable of a file that arrived is in it. The commands `app::` of the host make no
+# namespace, so a page with no wait before had none.
+namespace eval ::app {}
+
 # The page calls it at a change of the hash: a link, or the back button.
 proc symbology::web::go {text} {
     symbology::history::open $text

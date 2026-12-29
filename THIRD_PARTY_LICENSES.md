@@ -22,6 +22,7 @@ the same change (see the polylabel entry as the worked example).
 | Noto Sans Regular | 2026.05.01 (Google) | `vendor/fonts/NotoSans-Regular.ttf` | SIL Open Font License 1.1 |
 | Noto Sans Bold | 2.000 (Google) | `vendor/fonts/NotoSans-Bold.ttf` | SIL Open Font License 1.1 |
 | Noto Sans Italic | 2.000 (Google) | `vendor/fonts/NotoSans-Italic.ttf` | SIL Open Font License 1.1 |
+| Noto Sans Math | 3.000 (Google) | one glyph in each file of `vendor/fonts/` | SIL Open Font License 1.1 |
 | wasi-libc (sjlj runtime) | wasi-libc as bundled with Zig 0.16 | `src/portray/wasm_sjlj_rt.c` | Apache-2.0 / MIT (dual) |
 
 - **Lua** is built from source and driven through `src/portray/lua_shim.c` to run
@@ -34,6 +35,8 @@ the same change (see the polylabel entry as the worked example).
   are parsed by `src/render/font.zig`, a from-scratch TrueType outline reader — no
   font library is vendored. The build takes the hints and the layout tables out of the
   embedded copy (`tools/slim-font.zig`), and the files in `vendor/fonts/` stay whole.
+  Each of the three files has one glyph more than the original: the infinity sign
+  (U+221E) of Noto Sans Math, for an opening bridge with no height limit.
 - **stb_image_write** writes the PNG sprite atlases.
 - **stb_truetype** makes the glyph PBFs and the glyph atlas (`src/sprite/`).
 - **libtess2** cuts the areas of the GPU scene into triangles
@@ -111,9 +114,9 @@ instead. The IHO copyright and reproduction policy is at <https://iho.int>.
 
 ## Derived data
 
-`vendor/s101/catalogue.json` and `vendor/s101/s57codes.json` are distilled from the
-IHO Feature Catalogue and the **IHO S-57 Object & Attribute Catalogue** (the object
-and attribute acronyms — `ADMARE`, `DEPARE`, …). They carry the same IHO-origin
+`vendor/s101/catalogue.json`, `vendor/s101/permitted.json`, and
+`vendor/s101/s57codes.json` are distilled from the IHO Feature Catalogue and the
+**IHO S-57 Object & Attribute Catalogue** (the object and attribute acronyms — `ADMARE`, `DEPARE`, …). They carry the same IHO-origin
 caveat as the catalogue above. (The same S-57 acronym/code table is distributed in
 machine-readable form by the **GDAL** project under MIT/X11.)
 

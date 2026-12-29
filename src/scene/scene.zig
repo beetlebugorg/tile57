@@ -132,7 +132,7 @@ const safconSyms = @import("render").sndfrm.safconSyms;
 const depthText = @import("render").sndfrm.depthText;
 const depthTrailer = @import("render").sndfrm.depthTrailer;
 
-/// SNDFRM04 quality flags for the whole feature: swept (TECSOU∈{4,18}) → B1 ring;
+/// SNDFRM04 quality flags for the whole feature: swept (TECSOU∈{4,6}, S-101 {4,18}) → B1 ring;
 /// low-accuracy (QUASOU∈{3,4,8,9}, no-bottom, or STATUS∈{18}) → C2/C3 ring.
 fn soundingQualityFlags(f: s57.Feature) struct { swept: bool, low_acc: bool } {
     const quasou = f.attr(s57.ATTR_QUASOU) orelse "";
@@ -145,7 +145,7 @@ fn soundingQualityFlags(f: s57.Feature) struct { swept: bool, low_acc: bool } {
     // into the generic low-accuracy set) so the no-bottom mark survives changes to it.
     const no_bottom = listHasAny(quasou, &.{5});
     return .{
-        .swept = listHasAny(f.attr(s57.ATTR_TECSOU) orelse "", &.{ 4, 18 }),
+        .swept = listHasAny(f.attr(s57.ATTR_TECSOU) orelse "", &.{ 4, 6, 18 }),
         .low_acc = no_bottom or listHasAny(quasou, &.{ 3, 4, 8, 9 }) or
             listHasAny(f.attr(s57.ATTR_STATUS) orelse "", &.{18}),
     };
@@ -2242,16 +2242,22 @@ pub fn buildSignGround(a: Allocator, scratch: Allocator, cell: *const s57.Cell, 
     for (cell.features, 0..) |f, i| {
         if (f.prim != 3 or i >= ss.len) continue;
         if (!placesOffset(ss[i] orelse continue)) continue;
-        const ta = tmp.allocator();
         defer _ = tmp.reset(.retain_capacity);
-        const parts = try featureParts(ta, cell.*, geo, i, f);
-        const pivot = featureAnchor(ta, cell.*, f, i, parts) orelse continue;
-        const rings = (try coveredPart(ta, covered, pivot, parts)) orelse &.{};
-        const kept = try a.alloc([]const s57.LonLat, rings.len);
-        for (rings, kept) |ring, *k| k.* = try a.dupe(s57.LonLat, ring);
-        out[i] = kept;
+        out[i] = try groundOf(a, tmp.allocator(), cell, geo, covered, i);
     }
     return out;
+}
+
+/// One entry of `buildSignGround`. It is empty when the whole area is ground, and null
+/// for an area with no place for a sign.
+pub fn groundOf(a: Allocator, scratch: Allocator, cell: *const s57.Cell, geo: ?GeoParts, covered: []const []const []const s57.LonLat, i: usize) !?[]const []const s57.LonLat {
+    const f = cell.features[i];
+    const parts = try featureParts(scratch, cell.*, geo, i, f);
+    const pivot = featureAnchor(scratch, cell.*, f, i, parts) orelse return null;
+    const rings = (try coveredPart(scratch, covered, pivot, parts)) orelse &.{};
+    const kept = try a.alloc([]const s57.LonLat, rings.len);
+    for (rings, kept) |ring, *k| k.* = try a.dupe(s57.LonLat, ring);
+    return kept;
 }
 
 /// True when a stream of instructions places a sign beside its pivot.
@@ -2284,11 +2290,22 @@ pub fn collectSigns(a: Allocator, scratch: Allocator, cell: *const s57.Cell, geo
 /// The entry of one line or area in the list of `collectSigns`. Null for one with no sign
 /// and no text.
 pub fn signOf(a: Allocator, scratch: Allocator, cell: *const s57.Cell, geo: ?GeoParts, i: usize, stream: []const u8) !?coverage.signs.AreaSign {
-    const f = cell.features[i];
+    if (!hasSign(cell.features[i], stream)) return null;
+    return signPlace(a, scratch, cell, geo, i);
+}
+
+/// True when these instructions give the feature a sign or a text that can move.
+pub fn hasSign(f: s57.Feature, stream: []const u8) bool {
     // A sign that turns with its line is right at its own place only.
-    if (f.prim == 2 and std.mem.indexOf(u8, stream, "Rotation:") != null) return null;
-    if (std.mem.indexOf(u8, stream, "TextInstruction:") == null and
-        std.mem.indexOf(u8, stream, "PointInstruction:") == null) return null;
+    if (f.prim == 2 and std.mem.indexOf(u8, stream, "Rotation:") != null) return false;
+    return std.mem.indexOf(u8, stream, "TextInstruction:") != null or
+        std.mem.indexOf(u8, stream, "PointInstruction:") != null;
+}
+
+/// The place and the shape of the sign of a feature, if its instructions have one.
+/// They come from the chart alone, so a chart that stays open can keep them.
+pub fn signPlace(a: Allocator, scratch: Allocator, cell: *const s57.Cell, geo: ?GeoParts, i: usize) !?coverage.signs.AreaSign {
+    const f = cell.features[i];
     const parts = try featureParts(scratch, cell.*, geo, i, f);
     const at = featureAnchor(scratch, cell.*, f, i, parts) orelse return null;
     const rings = (if (f.prim == 2)
@@ -3993,6 +4010,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                     const danger_depth: ?f64 = if (is_d12 and danger_class) f.attrFloat(s57.ATTR_VALSOU) else null;
                     var meta = symbolMeta(painted(fmeta, sym.paint), sym);
                     if (f.prim == 3) {
+                        if (opts.lazy_geometry) |g| if (sign_fit.isOffset(sym.symbol)) try g.ensureGround(&cell, fi);
                         const fit = try signFit(a, cell, fi, sym.symbol, rp, geo_parts, sym.rotation, sym.rot_north);
                         meta.fit_scale = fit.north_up;
                         meta.fit_scale_turned = fit.turned;
@@ -5852,6 +5870,14 @@ test "QUASOU=5 no-bottom sounding draws the low-accuracy ring (S-65 DepthNoBotto
     try std.testing.expect(!q_ok.low_acc);
     try std.testing.expect(std.mem.startsWith(u8, try sndfrmSyms(a, "SOUNDG", 20.0, q_ok.swept, q_ok.low_acc, false), "SOUNDG"));
     try std.testing.expect(!std.mem.startsWith(u8, try sndfrmSyms(a, "SOUNDG", 20.0, q_ok.swept, q_ok.low_acc, false), "SOUNDGC2"));
+}
+
+test "a sounding that was swept by a diver or a wire has the bar below it" {
+    // 4 and 6 are of S-57. S-101 has 18 in the place of 6 (S-65 §2.2.3.5).
+    for ([_]struct { []const u8, bool }{ .{ "4", true }, .{ "6", true }, .{ "3,6", true }, .{ "18", true }, .{ "3", false }, .{ "1", false } }) |c| {
+        const f = s57.Feature{ .rcnm = 100, .rcid = 1, .prim = 1, .objl = 129, .attrs = &.{.{ .code = s57.ATTR_TECSOU, .value = c[0] }} };
+        try std.testing.expectEqual(c[1], soundingQualityFlags(f).swept);
+    }
 }
 
 test "DANGER01/02 on a VALSOU danger normalizes + tags danger_depth/sym_deep for the live safety-contour swap" {

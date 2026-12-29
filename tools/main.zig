@@ -213,6 +213,7 @@ test {
 // An import alone does not pull a file's tests into the test build, so name
 // the files with tests here.
 test {
+    _ = cases;
     _ = common;
     _ = sheet;
 }

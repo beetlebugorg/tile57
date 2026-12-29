@@ -1,11 +1,17 @@
 // What a chart lacks, from the report that its bake wrote in the archive
 // (Tile57.chartReport).
 
+const WITHDRAWN = "the producer withdrew the chart";
+
+/** True when the producer withdrew the chart. The engine composes no such
+ * chart with others. The library keeps only the line of `lacking`. */
+export const isWithdrawn = (info) => info?.lacks === WITHDRAWN;
+
 /** What a baked chart lacks, as one line, or "" for a complete chart. */
 export function lacking(report) {
   const src = report?.charts?.[0]?.source;
   if (!src) return "the archive does not say which updates are in it";
-  if (src.cancelled) return "the producer withdrew the chart";
+  if (src.cancelled) return WITHDRAWN;
   const u = src.unused.find((x) => x.reason !== "in_base");
   if (u) return `${u.file}: ${u.text}`;
   if (src.missingRecords) return `the file is cut: ${src.missingRecords} records are missing`;

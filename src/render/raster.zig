@@ -837,58 +837,79 @@ pub const RasterCanvas = struct {
     // uses one color; pattern paint samples the repeat cell at (x mod w,
     // y mod h) — the phase is canvas-anchored so adjacent fills tile as one.
     fn compositeRow(self: *RasterCanvas, y: u32, paint: Paint, coverage: []const f32, from: usize) void {
-        const row = self.px[@as(usize, y - self.top) * self.w * 4 ..];
-        const opaque_px: ?[4]u8 = switch (paint) {
-            .solid => |k| if (k.a == 255) .{ k.r, k.g, k.b, 255 } else null,
-            .pattern => null,
-        };
-        for (coverage, from..) |c, i| {
-            if (c <= 0) continue;
-            const at = (i - self.left) * 4;
-            // The blend below gives the paint itself here.
-            if (c >= 1) if (opaque_px) |k| {
-                row[at..][0..4].* = k;
-                continue;
-            };
-            var src: [4]u8 = undefined;
-            switch (paint) {
-                .solid => |color| src = .{ color.r, color.g, color.b, color.a },
-                .pattern => |pat| {
-                    const py: usize = @intCast(@mod(@as(i64, y) - pat.oy, @as(i64, pat.h)));
-                    const px: usize = @intCast(@mod(@as(i64, @intCast(i)) - pat.ox, @as(i64, pat.w)));
-                    const pxi = (py * pat.w + px) * 4;
-                    src = pat.rgba[pxi..][0..4].*;
-                },
-            }
-            const sa: f32 = @as(f32, @floatFromInt(src[3])) / 255.0;
-            const ca = @min(c, 1) * sa;
-            if (ca <= 0) continue;
-            const p = row[at..][0..4];
-            // Opaque destination. Alpha stays one. Colour channels are
-            // nonnegative. Compare the fraction before adding one to keep
-            // numbers immediately below a half from rounding up.
-            if (p[3] == 255) {
-                const Float = @Vector(4, f32);
-                const a0: Float = @splat(ca);
-                const a1: Float = @splat(1 - ca);
-                const sc: Float = @floatFromInt(@as(@Vector(4, u8), .{ src[0], src[1], src[2], 255 }));
-                const dc: Float = @floatFromInt(@as(@Vector(4, u8), p.*));
-                const sum = sc * a0 + dc * a1;
-                const whole = @trunc(sum);
-                const plus = @select(f32, sum - whole >= @as(Float, @splat(0.5)), @as(Float, @splat(1)), @as(Float, @splat(0)));
-                p.* = @as(@Vector(4, u8), @intFromFloat(whole + plus));
-                continue;
-            }
-            const da: f32 = @as(f32, @floatFromInt(p[3])) / 255.0;
-            const oa = ca + da * (1 - ca);
-            if (oa <= 0) continue;
-            inline for (0..3) |ch| {
-                const sc: f32 = @floatFromInt(src[ch]);
-                const dc: f32 = @floatFromInt(p[ch]);
-                p[ch] = @intFromFloat(@round((sc * ca + dc * da * (1 - ca)) / oa));
-            }
-            p[3] = @intFromFloat(@round(oa * 255));
+        const start = (@as(usize, y - self.top) * self.w + (from - self.left)) * 4;
+        const row: [][4]u8 = @ptrCast(self.px[start..][0 .. coverage.len * 4]);
+        switch (paint) {
+            .solid => |k| {
+                const color: [4]u8 = .{ k.r, k.g, k.b, k.a };
+                for (coverage, row) |c, *p| if (c > 0) blend(p, color, c);
+            },
+            .pattern => |pat| {
+                const cell: []const [4]u8 = @ptrCast(pat.rgba[0 .. @as(usize, pat.w) * pat.h * 4]);
+                const py: usize = @intCast(@mod(@as(i64, y) - pat.oy, @as(i64, pat.h)));
+                const line = cell[py * pat.w ..][0..pat.w];
+                // Most of a pattern is empty. A long row visits only the part
+                // of each repeat that has a mark.
+                var lo: usize = 0;
+                var hi = line.len;
+                if (coverage.len > line.len) {
+                    while (lo < hi and line[lo][3] == 0) lo += 1;
+                    while (hi > lo and line[hi - 1][3] == 0) hi -= 1;
+                    if (lo == hi) return;
+                }
+                var px: usize = @intCast(@mod(@as(i64, @intCast(from)) - pat.ox, @as(i64, pat.w)));
+                var i: usize = 0;
+                while (i < coverage.len) {
+                    const first = @max(px, lo);
+                    const end = @min(hi, px + (coverage.len - i));
+                    if (first < end) {
+                        const at = i + (first - px);
+                        const n = end - first;
+                        for (line[first..end], coverage[at..][0..n], row[at..][0..n]) |src, c, *p| {
+                            if (src[3] != 0 and c > 0) blend(p, src, c);
+                        }
+                    }
+                    i += line.len - px;
+                    px = 0;
+                }
+            },
         }
+    }
+
+    /// Paints one pixel with `src`, where the shape covers the part `c` of it.
+    inline fn blend(p: *[4]u8, src: [4]u8, c: f32) void {
+        // The blend below gives the paint itself here.
+        if (c >= 1 and src[3] == 255) {
+            p.* = src;
+            return;
+        }
+        const sa: f32 = @as(f32, @floatFromInt(src[3])) / 255.0;
+        const ca = if (c < 1) c * sa else sa;
+        if (ca <= 0) return;
+        // Opaque destination. Alpha stays one. Colour channels are
+        // nonnegative. Compare the fraction before adding one to keep
+        // numbers immediately below a half from rounding up.
+        if (p[3] == 255) {
+            const Float = @Vector(4, f32);
+            const a0: Float = @splat(ca);
+            const a1: Float = @splat(1 - ca);
+            const sc: Float = @floatFromInt(@as(@Vector(4, u8), .{ src[0], src[1], src[2], 255 }));
+            const dc: Float = @floatFromInt(@as(@Vector(4, u8), p.*));
+            const sum = sc * a0 + dc * a1;
+            const whole = @trunc(sum);
+            const plus = @select(f32, sum - whole >= @as(Float, @splat(0.5)), @as(Float, @splat(1)), @as(Float, @splat(0)));
+            p.* = @as(@Vector(4, u8), @intFromFloat(whole + plus));
+            return;
+        }
+        const da: f32 = @as(f32, @floatFromInt(p[3])) / 255.0;
+        const oa = ca + da * (1 - ca);
+        if (oa <= 0) return;
+        inline for (0..3) |ch| {
+            const sc: f32 = @floatFromInt(src[ch]);
+            const dc: f32 = @floatFromInt(p[ch]);
+            p[ch] = @intFromFloat(@round((sc * ca + dc * da * (1 - ca)) / oa));
+        }
+        p[3] = @intFromFloat(@round(oa * 255));
     }
 };
 
@@ -1126,6 +1147,46 @@ test "a row with whole runs has the pixels of the row pixel by pixel" {
             if (patterned) try part.asCanvas().fillPattern(used, &pattern) else try part.asCanvas().fillPath(used, color, rule);
             for (0..24) |y| try std.testing.expectEqualSlices(u8, part.px[y * w * 4 ..][0 .. w * 4], whole.px[(y * 96 + x) * 4 ..][0 .. w * 4]);
         }
+    }
+}
+
+test "a pattern with empty parts has the pixels of the pattern pixel by pixel" {
+    const a = std.testing.allocator;
+    var prng = std.Random.DefaultPrng.init(58);
+    const r = prng.random();
+    const back: cv.Color = .{ .r = 9, .g = 80, .b = 200, .a = 255 };
+    for (0..60) |n| {
+        // 9 by 4 pixels, with marks only in some columns. The last row is empty.
+        var cell: [9 * 4][4]u8 = @splat(@splat(0));
+        const lo = r.uintLessThan(usize, 9);
+        const hi = lo + r.uintLessThan(usize, 9 - lo) + 1;
+        for (0..3) |y| for (lo..hi) |x| {
+            if (r.boolean()) cell[y * 9 + x] = .{ r.int(u8), r.int(u8), r.int(u8), if (r.boolean()) 255 else r.int(u8) };
+        };
+        const pattern: cv.Pattern = .{ .rgba = std.mem.sliceAsBytes(&cell), .w = 9, .h = 4, .ox = r.intRangeAtMost(i32, -20, 20), .oy = r.intRangeAtMost(i32, -20, 20) };
+        // On whole pixels each one has all of the pattern or nothing.
+        const x0 = r.uintLessThan(u32, 40);
+        const x1 = x0 + 1 + r.uintLessThan(u32, 60 - x0);
+        const f = struct {
+            fn f(v: u32) f32 {
+                return @floatFromInt(v);
+            }
+        }.f;
+        const ring = [_]cv.Point{ .{ .x = f(x0), .y = 3 }, .{ .x = f(x1), .y = 3 }, .{ .x = f(x1), .y = 14 }, .{ .x = f(x0), .y = 14 } };
+        var rc = try RasterCanvas.init(a, 64, 16);
+        defer rc.deinit();
+        rc.clear(back);
+        try rc.asCanvas().fillPattern(&.{&ring}, &pattern);
+        for (0..16) |y| for (0..64) |x| {
+            errdefer std.debug.print("pattern {d}, pixel {d},{d}\n", .{ n, x, y });
+            var want = [4]u8{ back.r, back.g, back.b, 255 };
+            if (x >= x0 and x < x1 and y >= 3 and y < 14) {
+                const cx: usize = @intCast(@mod(@as(i64, @intCast(x)) - pattern.ox, 9));
+                const cy: usize = @intCast(@mod(@as(i64, @intCast(y)) - pattern.oy, 4));
+                RasterCanvas.blend(&want, cell[cy * 9 + cx], 1);
+            }
+            try std.testing.expectEqual(want, pxAt(&rc, @intCast(x), @intCast(y)));
+        };
     }
 }
 

@@ -117,9 +117,12 @@ fn web(b: *std.Build, step: *std.Build.Step, ztk_dep: *std.Build.Dependency, opt
     // The small ztcl of the app, in place of the full one of ztk: the page
     // loads less.
     base.ztcl = smallZtcl(b, ztk_dep, base.target, base.optimize, true);
+    // The engine draws the picture of the Inspector at each move. For speed it is a
+    // little larger than with the small build that ztk and ztcl have.
+    const engine: std.builtin.OptimizeMode = if (base.optimize == .debug) .debug else .fast;
     const wasi = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .wasi, .abi = .musl });
 
-    const tcl_mod = b.dependency("tile57_tcl", .{ .target = wasi, .optimize = base.optimize, .@"lua-rules" = true }).module("tile57_tcl");
+    const tcl_mod = b.dependency("tile57_tcl", .{ .target = wasi, .optimize = engine, .@"lua-rules" = true }).module("tile57_tcl");
     tcl_mod.addImport("ztcl", base.ztcl);
     const commands = b.createModule(.{
         .root_source_file = b.path("web.zig"),
@@ -134,7 +137,7 @@ fn web(b: *std.Build, step: *std.Build.Step, ztk_dep: *std.Build.Dependency, opt
     const wasm = b.addExecutable(.{ .name = "ztk", .root_module = b.createModule(.{
         .root_source_file = b.path("web_root.zig"),
         .target = wasi,
-        .optimize = base.optimize,
+        .optimize = engine,
         .strip = true,
         .link_libc = true,
         .imports = &.{.{ .name = "ztk_web", .module = ztk.webWasm(b, base, .{ .extensions = commands, .drop = "terminal,webview" }).root_module }},

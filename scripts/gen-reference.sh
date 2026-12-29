@@ -58,7 +58,7 @@ find_one() { find "$GO" \( -name .git -o -name worktrees -o -name node_modules \
 PC="${S101_PC:-}"
 FC="${S101_FC:-}"
 VPC="$ROOT/vendor/S-101_Portrayal-Catalogue/PortrayalCatalog"
-VFC="$ROOT/vendor/S-101-Documentation-and-FC/S-101FC/FeatureCatalogue.xml"
+VFC="$ROOT/vendor/S-101-Documentation-and-FC/S-101FC/version 2.1.0/101_Feature_Catalogue_2.1.0.20260612_Unsigned.xml"
 [[ -z "$PC" && -d "$VPC/LineStyles" ]] && PC="$VPC"
 [[ -z "$FC" && -f "$VFC" ]] && FC="$VFC"
 if [[ -z "$PC" ]]; then

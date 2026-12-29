@@ -730,6 +730,14 @@ fn buildCellBackend(files: source.Files, dir: []const u8) !CellBackend {
         defer if (ranks) |*r| r.deinit(gpa);
         const point_ranks: ?*const scene.PointRanks = if (ranks) |*r| r else null;
         cb.geo_world = scene.buildGeoWorld(pa.allocator(), g, point_ranks) catch null;
+        // The place of the sign of an area is the same in each view, as in a bake.
+        cb.cell.covered = cb.coverage;
+        cb.cell.label_cache = scene.buildLabelCache(pa.allocator(), gpa, &cb.cell, g, cb.portrayal) catch null;
+        cb.cell.sign_ground = scene.buildSignGround(pa.allocator(), gpa, &cb.cell, g, cb.portrayal) catch null;
+        cb.cell.sign_fits = if (pa.allocator().alloc(s57.SignFit, cb.cell.features.len)) |slots| blk: {
+            @memset(slots, .{});
+            break :blk slots;
+        } else |_| null;
         // The drawn lines keep the same points as the areas, as in a bake.
         cb.cell.drawn_boundary = scene.buildDrawnBoundary(pa.allocator(), gpa, &cb.cell, point_ranks) catch null;
         cb.cell.safety_runs = scene.buildSafetyRuns(pa.allocator(), &cb.cell, point_ranks) catch null;

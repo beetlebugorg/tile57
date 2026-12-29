@@ -125,7 +125,7 @@ pub const QuerySurface = struct {
         .endFeature = endFeature,
         .endScene = endScene,
         .pick_area = pickArea,
-        .store_complex_run = complexRun,
+        .pick_run = pickRun,
         .draw_figure = drawFigure,
         .wants_far = wantsFar,
     };
@@ -318,11 +318,13 @@ pub const QuerySurface = struct {
         self.parts.line = true;
     }
     /// A complex line answers along its whole length, and not only on its dashes.
-    fn complexRun(ctx: *anyopaque, _: []const u8, _: rs.ColorToken, _: f64, _: f64, run: []const rs.TilePoint) rs.Error!void {
+    fn pickRun(ctx: *anyopaque, run: []const rs.TilePoint) bool {
         const self = sp(ctx);
-        if (!self.nearLines(&.{run})) return;
+        if (!self.visible or self.parts.line) return true;
+        if (!self.nearLines(&.{run})) return self.store == null;
         self.hit = true;
         self.parts.line = true;
+        return true;
     }
     /// A figure of a light answers along its line, at the size that the view
     /// draws. A gap of a dashed leg counts, as for a dashed line.

@@ -107,6 +107,8 @@ expect("app::prefs set theme.choice system", (r) => r === "system", "app::prefs 
 check(messages.some((m) => m.startsWith("prefs {") && m.includes('"theme.choice": "system"')), "a change of a preference goes to the page");
 expect("app::route #lines/NAVARE51; app::source main.tcl; app::source web.tcl; set ::symbology::errors", (r) => r === "", "the app starts with no error");
 expect("list [symbology::state::get tab] [symbology::state::get item]", (r) => r === "lines NAVARE51", "the route of the start");
+// The page calls this after each file that it gives (web/symbology.mjs).
+expect("symbology::web::arrived ground.json", () => true, "the app hears of a file that arrived");
 // The Inspector on the sample chart, with no page: the file comes from here.
 give("symbology_file", "US5MD1MC.000", fs.readFileSync(path.join(dir, "data/US5MD1MC.000")));
 expect("symbology::web::go #inspector; for {set i 0} {$i < 5} {incr i} {update}; set d [symbology::inspector::shown]; list [dict get $d chart] [dict get $d error] [expr {[llength [dict get $d picks]] > 0}]",

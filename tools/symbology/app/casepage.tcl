@@ -388,6 +388,13 @@ proc symbology::casepage::Sync {} {
     }
     set d [symbology::cases look $kind $id]
     set title "No NOAA chart of this build shows $id."
+    # The charts of this page are a small set. The Where page knows them all.
+    if {[dict get $d state] ne "cases" && [symbology::placepage::Load]
+            && [set count [symbology::places count $kind $id]] ne ""} {
+        lassign $count n
+        return [Message elsewhere $kind $id $title \
+            "[symbology::cases number $n] other NOAA [expr {$n == 1 ? "chart has" : "charts have"}] it. The page Where shows them."]
+    }
     switch -- [dict get $d state] {
         cases {return [Case $kind $id $d]}
         variant {

@@ -8,6 +8,7 @@ exec tclsh "$0" "$@"
 #   scripts/catalogue-cases.sh build [-o OUT] [-cache DIR] [-j N]
 #   scripts/catalogue-cases.sh fetch [-cache DIR]
 #   scripts/catalogue-cases.sh charts ENC_ROOT OUT
+#   scripts/catalogue-cases.sh places [-o OUT] [-catalog DIR] ENC_DIR|INDEX...
 #
 # select runs rarely, on a machine with a large set of charts. It runs
 # `tile57 cases index` on each `.000` under the ENC_DIRs, and picks a small
@@ -46,6 +47,26 @@ exec tclsh "$0" "$@"
 # to the output folder, and writes charts.json with the ones that are there.
 # The Inspector of the symbology app shows them. charts does only this part,
 # from a folder of unpacked charts.
+#
+# places finds where each item is on a large set of charts, such as all the
+# charts of NOAA. The output folder (default zig-out/catalogue) gets the
+# folder places/ with text files, one record on a line:
+#
+#   charts.txt     NAME SCALE WEST SOUTH EAST NORTH
+#   items.txt      KIND ID CHARTS VARIANT
+#   KIND-ID.txt    NAME COUNT LON LAT
+#
+# A file of an item has one line for each chart and each square of one
+# degree: the count of the places there, and one of them. VARIANT is base,
+# or the mariner setting without which no chart draws the item. An INDEX is
+# a file with the output of `tile57 cases index --instances`, for a person
+# who runs that on many processors. All the charts of NOAA take about 5
+# minutes on one processor, and the folder has 13 MB.
+#
+# With DIR, the PortrayalCatalog folder, items.txt also has each item that
+# nothing draws, with 0 charts and the VARIANT norule. Its name is in no
+# file of DIR/Rules, in no line style or pattern that a rule uses, and not
+# in src/portray, where tile57 draws objects that no rule has.
 #
 # Environment: TILE57 is the tile57 program (default zig-out/bin/tile57).
 
@@ -113,6 +134,42 @@ proc readCatalogue {dir} {
     }
     if {![llength $items]} {die "no catalogue in $dir: give the PortrayalCatalog folder"}
     dict create items $items refs $refs
+}
+
+# The items that no rule and no code of tile57 can draw. A rule can join a
+# name from pieces, such as 'CRANES0' .. symbol: each item that begins with
+# such a piece counts as drawn. The digits of a depth are joined from
+# variables, so SOUNDG and SOUNDS are pieces too.
+proc unruled {dir} {
+    global root
+    set cat [readCatalogue $dir]
+    set used [dict create]
+    set pieces {SOUNDG SOUNDS}
+    foreach f [concat [glob -directory [file join $dir Rules] *.lua] \
+            [glob -directory [file join $root src portray] *.zig]] {
+        set ch [open $f]; set text [read $ch]; close $ch
+        if {[file extension $f] eq ".lua"} {regsub -all -line -- {--.*$} $text {} text}
+        foreach word [regexp -all -inline {[A-Za-z0-9_]+} $text] {dict set used $word 1}
+        foreach {- piece} [regexp -all -inline {([A-Z]{3,}[0-9]*)['"]\s*\.\.} $text] {lappend pieces $piece}
+    }
+    set drawn [lmap key [dict get $cat items] {
+        set id [string range $key 2 end]
+        if {![dict exists $used $id]} {
+            set at 0
+            foreach piece $pieces {if {[string match $piece* $id]} {set at 1; break}}
+            if {!$at} continue
+        }
+        set key
+    }]
+    lmap key [dict get $cat items] {
+        if {$key in $drawn} continue
+        set in 0
+        if {[dict exists $cat refs $key]} {
+            foreach c [dict get $cat refs $key] {if {$c in $drawn} {set in 1; break}}
+        }
+        if {$in} continue
+        set key
+    }
 }
 
 # The reason of an item with no case. A display item is drawn by the
@@ -682,10 +739,125 @@ proc inspectorCharts {enc out} {
     log "[llength $rows] source charts, [format %.1f [expr {$bytes / 1e6}]] MB in $out"
 }
 
+# ---- the places -----------------------------------------------------------
+
+# Reads the lines of an index from the channel CH into the arrays of
+# "places". A chart in two files counts one time.
+proc readPlaces {ch} {
+    upvar 1 box box place place
+    set new 0
+    while {[gets $ch line] >= 0} {
+        set f [split $line \t]
+        switch -- [lindex $f 0] {
+            C {
+                lassign $f - name ed up scale w s e n
+                set new [expr {![info exists box($name)]}]
+                if {$new} {set box($name) [list $scale $w $s $e $n]}
+            }
+            X {
+                if {!$new} continue
+                lassign $f - name kind id lon lat scamin prim variant
+                # A plain line, such as "dashed", is no item of the catalogue.
+                if {![regexp {^[A-Z][A-Z0-9_]*$} $id]} continue
+                set key [list $kind $id $variant]
+                set at $name,[expr {int(floor($lon))}],[expr {int(floor($lat))}]
+                if {[dict exists $place $key $at]} {
+                    lassign [dict get $place $key $at] n lon lat
+                    dict set place $key $at [list [expr {$n + 1}] $lon $lat]
+                } else {
+                    dict set place $key $at [list 1 $lon $lat]
+                }
+            }
+        }
+    }
+}
+
+proc places {argv} {
+    global root tile57
+    set out [file join $root zig-out catalogue]
+    set dirs {}
+    set files {}
+    set catalog ""
+    for {set i 0} {$i < [llength $argv]} {incr i} {
+        set a [lindex $argv $i]
+        if {$a eq "-o"} {
+            set out [lindex $argv [incr i]]
+        } elseif {$a eq "-catalog"} {
+            set catalog [lindex $argv [incr i]]
+        } elseif {[file isdirectory $a]} {
+            lappend dirs $a
+        } elseif {[file isfile $a]} {
+            lappend files $a
+        } else {
+            die "no folder of charts and no index: $a"
+        }
+    }
+    if {![llength $dirs] && ![llength $files]} {die "use: places ?-o OUT? ?-catalog DIR? ENC_DIR|INDEX..."}
+    set idle [expr {$catalog eq "" ? {} : [unruled $catalog]}]
+    array set box {}
+    set place [dict create]
+    foreach f $files {
+        set ch [open $f]
+        readPlaces $ch
+        close $ch
+    }
+    if {[llength $dirs]} {
+        set paths [findCells $dirs]
+        log "index [llength $paths] charts"
+        for {set i 0} {$i < [llength $paths]} {incr i 40} {
+            set ch [open [list | $tile57 cases index --instances {*}[lrange $paths $i [expr {$i + 39}]] 2>@stderr]]
+            readPlaces $ch
+            close $ch
+        }
+    }
+    set dir [file join $out places]
+    file delete -force $dir
+    file mkdir $dir
+    set ch [open [file join $dir charts.txt] w]
+    foreach name [lsort [array names box]] {puts $ch "$name $box($name)"}
+    close $ch
+    set words {s symbol l linestyle p pattern}
+    set items {}
+    foreach key [lsort [dict keys $place]] {
+        lassign $key kind id variant
+        # The base display comes first, then the setting with the most places.
+        dict lappend items [list $kind $id] $variant
+    }
+    set index [open [file join $dir items.txt] w]
+    dict for {item variants} $items {
+        lassign $item kind id
+        if {"base" in $variants} {
+            set variant base
+        } else {
+            set variant [lindex [lsort -integer -decreasing -index 1 \
+                [lmap v $variants {list $v [dict size [dict get $place [list $kind $id $v]]]}]] 0 0]
+        }
+        set all [dict get $place [list $kind $id $variant]]
+        set word [dict get $words $kind]
+        set charts [dict create]
+        set ch [open [file join $dir $word-$id.txt] w]
+        foreach at [lsort [dict keys $all]] {
+            set name [lindex [split $at ,] 0]
+            dict set charts $name 1
+            lassign [dict get $all $at] n lon lat
+            puts $ch "$name $n [format %.5f $lon] [format %.5f $lat]"
+        }
+        close $ch
+        puts $index "$word $id [dict size $charts] $variant"
+    }
+    foreach key $idle {
+        lassign [split $key :] kind id
+        if {![dict exists $items [list $kind $id]]} {puts $index "[dict get $words $kind] $id 0 norule"}
+    }
+    close $index
+    log "[dict size $items] items on [array size box] charts in $dir"
+}
+
 switch -- [lindex $argv 0] {
     select {select [lrange $argv 1 end]}
     build {build [lrange $argv 1 end]}
     fetch {fetch [lrange $argv 1 end]}
     charts {inspectorCharts {*}[lrange $argv 1 2]}
-    default {die "use: catalogue-cases.sh select|build|fetch|charts ..."}
+    places {places [lrange $argv 1 end]}
+    default {die "use: catalogue-cases.sh select|build|fetch|charts|places ..."}
 }
