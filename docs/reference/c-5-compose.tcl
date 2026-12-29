@@ -824,6 +824,31 @@ command tile57_compose_coarsest_scale_at_step {
     }
 }
 
+command tile57_compose_finest_scale {
+    group c:Compose
+    synopsis {int32_t tile57_compose_finest_scale(tile57_compose *c, double west, double south,
+                                    double east, double north);}
+    summary {Gives the compilation scale of the most detailed chart in a view.}
+    description {
+        A map can end its zoom at this scale, or at some times this scale. A chart that waits behind a wider one counts too, so the end never comes before that chart. The answer is the same at each zoom.
+
+        The view is as in `tile57_compose_coarsest_scale`, and the call looks at the same 16 by 16 places of it. Call it when the view has moved, and not for each frame.
+    }
+    returns {The denominator of the scale, or 0 where no chart has ground.}
+    see {tile57_compose_coarsest_scale tile57_compose_held}
+    zig {
+        function {tile57.compose.ComposeSource.finestScale}
+        errors tile57.compose.ComposeSource.finestScale {}
+        synopsis {pub fn ComposeSource.finestScale(self: *const ComposeSource, west: f64, south: f64, east: f64, north: f64) i32}
+        description {The method gives the denominator of the finest scale in a view.}
+        code {
+            fn closest(src: *tile57.compose.ComposeSource) i32 {
+                return @divTrunc(src.finestScale(-76.5, 38.95, -76.4, 39.0), 4);
+            }
+        }
+    }
+}
+
 command tile57_compose_held {
     group c:Compose
     synopsis {bool tile57_compose_held(tile57_compose *c, double west, double south, double east,

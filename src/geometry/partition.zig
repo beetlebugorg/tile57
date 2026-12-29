@@ -129,7 +129,7 @@ pub const Partition = struct {
         const n = 16;
         for ([_]f64{ west, south, east, north }) |v| if (!(@abs(v) <= 360)) return 0;
         const wide = if (east < west) east + 360 - west else east - west;
-        if (!(north >= south) or wide > 360) return 0;
+        if (!(north >= south) or wide < 0 or wide > 360) return 0;
         const governing = self.mapForZoom(z) orelse return 0;
         var xs: [n]i64 = undefined;
         for (&xs, 0..) |*x, i| {
@@ -1056,6 +1056,8 @@ test "coarsestScale: the coarsest cell of the places in a view, also over the 18
     for ([_]f64{ std.math.nan(f64), std.math.inf(f64), 1e300 }) |bad|
         try testing.expectEqual(@as(i32, 0), part.coarsestScale(bad, 0.1, 0.9, 0.9, 14));
     try testing.expectEqual(@as(i32, 0), part.coarsestScale(0.1, 0.9, 0.9, 0.1, 14));
+    // The east side stays west of the west side, also one turn of the world later.
+    try testing.expectEqual(@as(i32, 0), part.coarsestScale(360.9, 0.1, 0.1, 0.9, 14));
 }
 
 test "coarsestScale: the same as shownAt for each place, with random charts and views" {

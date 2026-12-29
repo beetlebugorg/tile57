@@ -2353,6 +2353,12 @@ export fn tile57_compose_coarsest_scale_at_step(handle: ?*compose.ComposeSource,
     return src.coarsestScaleAtStep(west, south, east, north, step);
 }
 
+/// The compilation scale of the most detailed chart in a view. See tile57.h.
+export fn tile57_compose_finest_scale(handle: ?*compose.ComposeSource, west: f64, south: f64, east: f64, north: f64) callconv(.c) i32 {
+    const src = handle orelse return 0;
+    return src.finestScale(west, south, east, north);
+}
+
 /// TILE57_LEVEL_OF_STEP: the map draws the tiles of the step of the view.
 const LEVEL_OF_STEP: u8 = 255;
 

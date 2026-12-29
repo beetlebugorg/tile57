@@ -1657,6 +1657,42 @@ pub const ComposeSource = struct {
         return self.part.coarsestScale(west, south, east, north, step);
     }
 
+    /// The compilation scale of the most detailed chart in a view, as the denominator, or 0
+    /// where no chart has ground. A chart that waits (`heldIn`) counts too, so the answer is
+    /// the same at each zoom of the display. The view and its places are those of
+    /// `coarsestScale`. It reads no tile.
+    pub fn finestScale(self: *const ComposeSource, west: f64, south: f64, east: f64, north: f64) i32 {
+        const n = 16;
+        for ([_]f64{ west, south, east, north }) |v| if (!(@abs(v) <= 360)) return 0;
+        const wide = if (east < west) east + 360 - west else east - west;
+        if (!(north >= south) or wide < 0 or wide > 360) return 0;
+        var xs: [n]i64 = undefined;
+        var ys: [n]i64 = undefined;
+        for (&xs, &ys, 0..) |*x, *y, i| {
+            const part = (@as(f64, @floatFromInt(i)) + 0.5) / n;
+            const lon = west + wide * part;
+            x.* = @intFromFloat((lon - 360 * @floor((lon + 180) / 360)) * 1e7);
+            y.* = @intFromFloat((south + (north - south) * part) * 1e7);
+        }
+        var finest: i32 = 0;
+        // The deepest charts come first, so most of the others end at their scale.
+        for (self.mz_order) |ci| {
+            const cell = self.part.cells[ci];
+            if (cell.cscl <= 0 or (finest > 0 and cell.cscl >= finest)) continue;
+            const b = self.mz_bbox[ci];
+            if (ys[n - 1] < b[1] or ys[0] > b[3]) continue;
+            const has = for (xs) |x| {
+                if (x < b[0] or x > b[2]) continue;
+                const hit = for (ys) |y| {
+                    if (y >= b[1] and y <= b[3] and pointInCoverage(x, y, cell.cov1)) break true;
+                } else false;
+                if (hit) break true;
+            } else false;
+            if (has) finest = cell.cscl;
+        }
+        return finest;
+    }
+
     /// A chart that waits in a view: a place that it covers, its scale, and the zoom, the
     /// level of the tiles, and the step at which it comes on the screen there.
     pub const Held = struct { lon: f64, lat: f64, zoom: f64, level: u8, step: u8, cscl: i32 };
