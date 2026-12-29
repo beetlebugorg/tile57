@@ -16,7 +16,7 @@ import { wireGestures } from "./gestures.mjs";
 import { keepGpu } from "./keep-gpu.mjs";
 import { ChartStore } from "./chart-store.mjs";
 import { ChartImporter } from "./import.mjs";
-import { isWithdrawn, lackingCharts, shortList } from "./report.mjs";
+import { countLine, lackingCharts, lacksLine, shortList } from "./report.mjs";
 import { loadStored, saveStored, SCHEMES } from "./mariner.mjs";
 import { renderSettings } from "./settings-panel.mjs";
 import { askAgreement, agreementText, AGREEMENT_STYLE, AGREEMENT_CHROME } from "./agreement.mjs";
@@ -60,7 +60,7 @@ const dpr = Math.min(devicePixelRatio || 1, 2);
 const SCENE_MARGIN = Math.min(3, Math.max(1, parseFloat(q.get("margin")) || 1.6));
 const store = new ChartStore(rpc, {
   margin: SCENE_MARGIN,
-  maxOpen: Math.min(128, Math.max(4, parseInt(q.get("open")) || 64)),
+  maxOpen: Math.min(256, Math.max(4, parseInt(q.get("open")) || 128)),
 });
 const importer = new ChartImporter(rpc, store, {
   workerUrl, wasmUrl,
@@ -185,8 +185,6 @@ async function rebuild() {
     if (!set.compose && !set.chart) {
       if (gpu) { gpu.disposeScene(); gpu.draw(cam); } else img.removeAttribute("src");
       sceneCam = { ...cam };
-      const withdrawn = store.chartsInView().some((c) => isWithdrawn(c.info));
-      sub(withdrawn ? "no charts cover this view: the producer withdrew the chart" : "no charts cover this view");
     } else {
       const view = { compose: set.compose, chart: set.chart, lon: cam.lon, lat: cam.lat, zoom: cam.zoom, w, h, mariner };
       if (gpu) {
@@ -205,10 +203,10 @@ async function rebuild() {
       }
       sceneCam = { ...cam };
       if (!gpu) pngPlace();
-      const el = $("db-sub"); // the view is drawn: an earlier fault is past
-      if (el.classList.contains("bad") || el.textContent.startsWith("no charts")) sub("");
       saveView();
     }
+    if ($("db-sub").classList.contains("bad")) sub(""); // an earlier fault is past
+    $("db-lacks").textContent = lacksLine(store.viewLacks());
   } catch (e) {
     console.error(e);
     sub(`render failed: ${e.message}`, true);
@@ -263,7 +261,7 @@ async function importFiles(files, { view = null, keep = true } = {}) {
   if (!added.length) { hud(); return { added, skipped }; }
   if (view) Object.assign(cam, view, { rot: 0 });
   else fitTo(added);
-  sub(`${store.catalog.length} chart${store.catalog.length > 1 ? "s" : ""} in the library`);
+  sub(countLine(store.catalog));
   await rebuild();
   return { added, skipped };
 }
@@ -353,7 +351,8 @@ async function applyMariner(patch) {
         // Await the swap: the rebuild below reads gpu.halo for the SDF text
         // pass and the clear colour, and an un-awaited swap left them one
         // scheme behind until the next camera move rebuilt again.
-        await gpu.setScheme(mariner.scheme, await rpc("spriteAtlas", { pixelRatio: dpr, scheme: schemeIdx() }));
+        await gpu.setScheme(mariner.scheme, await rpc("spriteAtlas", { pixelRatio: dpr, scheme: schemeIdx() }),
+          await rpc("noDataCell", { pixelRatio: dpr, scheme: schemeIdx() }));
       } catch (e) {
         console.warn("scheme atlas:", e);
       }
@@ -388,7 +387,7 @@ await store.loadSaved((n, total) => splash(`Indexing the library - ${n} of ${tot
 hud();
 if (store.catalog.length) {
   if (!restoreView()) fitTo(store.catalog);
-  sub(`${store.catalog.length} chart${store.catalog.length > 1 ? "s" : ""} in the library`);
+  sub(countLine(store.catalog));
   await rebuild();
   const lacks = lackingCharts(store.catalog);
   if (lacks.length) toast(shortList(lacks), true);

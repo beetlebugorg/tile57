@@ -13,6 +13,16 @@ import { Tile57 } from "./tile57.mjs";
 let t = null;
 const fsys = new MemFS("/enc");
 
+// S-52 NODATA03, the pattern of a place with no chart: the sheet, its cell, and
+// the size of the cell on the screen. The sheet has a pixel ratio of its own.
+function noDataCell(pixelRatio, scheme) {
+  const { json, png } = t.bakeSpritePatterns(pixelRatio, scheme);
+  const cell = JSON.parse(typeof json === "string" ? json : new TextDecoder().decode(json)).NODATA03;
+  if (!cell) return null;
+  const { x, y, width, height } = cell, size = (px) => Math.max(1, Math.round(px / cell.pixelRatio * pixelRatio));
+  return { png, x, y, width, height, drawWidth: size(width), drawHeight: size(height) };
+}
+
 const ops = {
   async init({ wasmUrl }) {
     const mod = await WebAssembly.compileStreaming(fetch(wasmUrl));
@@ -30,6 +40,7 @@ const ops = {
   // OWN colours, so a scheme change re-bakes the sprite atlas; the SDF glyph
   // atlases are colourless and scheme-independent.
   gpuAssets({ pixelRatio, scheme = 0 }) {
+    const noData = noDataCell(pixelRatio, scheme);
     const r = {
       layout: t.abiGpuLayout(),
       spritePng: t.bakeSpriteMln(pixelRatio, scheme).png,
@@ -37,14 +48,21 @@ const ops = {
       glyphBoldPng: t.bakeGlyphSdf(1).png,
       glyphItalicPng: t.bakeGlyphSdf(2).png,
       colortables: t.colortablesDefault(),
+      noData,
     };
-    return [r, [r.spritePng.buffer, r.glyphPng.buffer, r.glyphBoldPng.buffer, r.glyphItalicPng.buffer]];
+    return [r, [...(noData ? [noData.png.buffer] : []), r.spritePng.buffer, r.glyphPng.buffer, r.glyphBoldPng.buffer, r.glyphItalicPng.buffer]];
   },
 
   // The sprite atlas alone, for a scheme change on a standing renderer.
   spriteAtlas({ pixelRatio, scheme = 0 }) {
     const png = t.bakeSpriteMln(pixelRatio, scheme).png;
     return [png, [png.buffer]];
+  },
+
+  // The pattern of the ground with no chart, for a scheme change too.
+  noDataCell({ pixelRatio, scheme = 0 }) {
+    const cell = noDataCell(pixelRatio, scheme);
+    return [cell, cell ? [cell.png.buffer] : []];
   },
 
   // The engine's canonical default mariner settings.

@@ -15,7 +15,7 @@
 // usage:
 //   const r = await GpuRenderer.create(canvas, pixelRatio, assets);
 //     // assets: {layout, spritePng, glyphPng, glyphBoldPng, glyphItalicPng,
-//     //          colortables} - the engine-worker's gpuAssets op
+//     //          colortables, noData} - the engine-worker's gpuAssets op
 //   r.setScene(data);   // {vertex, index, quad, patterns, draws} - its gpuScene op
 //   r.draw(camera);     // {lon, lat, zoom}, any frame
 
@@ -100,6 +100,13 @@ struct PatOut { @builtin(position) pos: vec4f }
   let c = textureSample(tex, samp, uv);
   if c.a < 0.02 { discard; }
   return c;
+}
+
+// ---- ground: one triangle over the screen, under pattern_fs ---------------
+@vertex fn ground_vs(@builtin(vertex_index) i: u32) -> PatOut {
+  var out: PatOut;
+  out.pos = vec4f(f32((i << 1u) & 2u) * 2.0 - 1.0, f32(i & 2u) * 2.0 - 1.0, 0.0, 1.0);
+  return out;
 }
 
 // ---- textured quads: sprites and SDF text (sprite.vert, sprite/sdf.frag) --
@@ -209,8 +216,8 @@ export const worldToLonLat = (x, y) => [
 export const scaleDenom = (zoom, lat) =>
   (2 * 78271.516964020485 * Math.cos((lat * Math.PI) / 180)) / 0.0002645 / 2 ** zoom;
 
-async function texFromPng(device, png) {
-  const bmp = await createImageBitmap(new Blob([png], { type: "image/png" }));
+async function texFromPng(device, png, ...crop) {
+  const bmp = await createImageBitmap(new Blob([png], { type: "image/png" }), ...crop);
   const tex = device.createTexture({
     size: [bmp.width, bmp.height],
     format: "rgba8unorm",
@@ -294,6 +301,7 @@ export class GpuRenderer {
       pipeline("quad_vs", "sprite_fs", [QUAD_LAYOUT]),
       pipeline("quad_vs", "sdf_fs", [QUAD_LAYOUT]),
     ];
+    r.groundPipeline = pipeline("ground_vs", "pattern_fs", []);
     r.sampler = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "repeat", addressModeV: "repeat" });
     r.dummyTex = device.createTexture({ size: [1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
 
@@ -306,6 +314,8 @@ export class GpuRenderer {
     r.atlasHave = (1 << ATLAS.SPRITE) | (1 << ATLAS.GLYPH) | (1 << ATLAS.GLYPH_BOLD) | (1 << ATLAS.GLYPH_ITALIC);
     r.colortables = assets.colortables;
     r.halo = nodataColor(assets.colortables);
+    r.groundUniforms = device.createBuffer({ size: UNIFORM_SLOT, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    await r.setNoData(assets.noData);
     r.msaa = null;
     r.buffers = null;
     r.draws = [];
@@ -314,12 +324,55 @@ export class GpuRenderer {
 
   /** Swap to another colour scheme: the sprite atlas re-baked for it (the
    * engine-worker's spriteAtlas op) and the halo/clear colour from that
-   * scheme's NODTA. Scenes rebuilt with the new mariner bring the rest. */
-  async setScheme(scheme, spritePng) {
+   * scheme's NODTA. Scenes rebuilt with the new mariner bring the rest.
+   * `noData` is the pattern of the new scheme (its noDataCell op). */
+  async setScheme(scheme, spritePng, noData) {
     const old = this.atlases[ATLAS.SPRITE];
     this.atlases[ATLAS.SPRITE] = await texFromPng(this.device, spritePng);
     old?.destroy();
+    await this.setNoData(noData);
     this.halo = nodataColor(this.colortables, scheme.toUpperCase());
+  }
+
+  // The pattern of the ground with no chart (S-52 NODATA03): one cell of the
+  // pattern sheet {png, x, y, width, height}, and its size in framebuffer px
+  // {drawWidth, drawHeight}. With none, the ground is plain.
+  async setNoData(cell) {
+    const tex = cell ? await texFromPng(this.device, cell.png, cell.x, cell.y, cell.width, cell.height,
+      { resizeWidth: cell.drawWidth, resizeHeight: cell.drawHeight, resizeQuality: "high" }) : null;
+    this.noData?.destroy();
+    this.noData = tex;
+    this.groundGroup = tex && this.device.createBindGroup({
+      layout: this.bgl,
+      entries: [
+        { binding: 0, resource: { buffer: this.groundUniforms, size: 128 } },
+        { binding: 1, resource: this.sampler },
+        { binding: 2, resource: tex.createView() },
+      ],
+    });
+  }
+
+  // Draw the ground under the chart. Its pattern moves with the chart in a pan.
+  // In a zoom it stays where it is, because a phase from the origin of the world
+  // runs across the screen with each small step.
+  drawGround(pass, cam, S, w, h) {
+    if (!this.noData) return;
+    const [x, y] = lonLatToWorld(cam.lon, cam.lat), rot = cam.rot || 0;
+    const from = this.ground ?? { x: 0, y: 0, px: 0, py: 0 };
+    let dx = from.x - x;
+    if (this.ground) dx -= Math.round(dx);
+    dx *= S;
+    const dy = (from.y - y) * S, rc = Math.cos(rot), rs = Math.sin(rot);
+    const { width, height } = this.noData, mod = (v, m) => ((v % m) + m) % m;
+    const px = mod(from.px + rc * dx - rs * dy, width), py = mod(from.py + rs * dx + rc * dy, height);
+    this.ground = { x, y, px, py };
+    const f = new Float32Array(32);
+    f[28] = mod(px + w / 2, width); f[29] = mod(py + h / 2, height); // anchor_px
+    f[30] = width; f[31] = height;                                   // cell_px
+    this.device.queue.writeBuffer(this.groundUniforms, 0, f);
+    pass.setPipeline(this.groundPipeline);
+    pass.setBindGroup(0, this.groundGroup, [0]);
+    pass.draw(3);
   }
 
   // Upload one buffer (padded to 4 bytes) or null when empty.
@@ -392,11 +445,12 @@ export class GpuRenderer {
       this.msaa = this.device.createTexture({ size: [w, h], format: this.format, sampleCount: 4, usage: GPUTextureUsage.RENDER_ATTACHMENT });
     }
 
-    // No scene uploaded (or the last rebuild failed): paint the NODTA ground
+    // No scene uploaded (or the last rebuild failed): paint the ground
     // alone rather than touching buffers that are not there.
+    const S = 256 * 2 ** cam.zoom * this.pixelRatio; // framebuffer px per world unit
     if (!this.buffers || !this.uniforms) {
       const enc = this.device.createCommandEncoder();
-      enc.beginRenderPass({
+      const pass = enc.beginRenderPass({
         colorAttachments: [{
           view: this.msaa.createView(),
           resolveTarget: this.context.getCurrentTexture().createView(),
@@ -404,12 +458,13 @@ export class GpuRenderer {
           clearValue: { r: this.halo[0], g: this.halo[1], b: this.halo[2], a: 1 },
           storeOp: "discard",
         }],
-      }).end();
+      });
+      this.drawGround(pass, cam, S, w, h);
+      pass.end();
       this.device.queue.submit([enc.finish()]);
       return;
     }
 
-    const S = 256 * 2 ** cam.zoom * this.pixelRatio; // framebuffer px per world unit
     const [cx, cy] = lonLatToWorld(cam.lon, cam.lat);
     // View rotation (cam.rot, radians): the scene stays north-up in world
     // space - the camera turns, and the shaders turn the map-aligned local
@@ -471,6 +526,7 @@ export class GpuRenderer {
         storeOp: "discard",
       }],
     });
+    this.drawGround(pass, cam, S, w, h);
     for (let i = 0; i < this.draws.length; i++) {
       const d = this.draws[i];
       const tex = this.drawTexture(d);

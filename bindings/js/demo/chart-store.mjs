@@ -11,10 +11,48 @@ import { cam, cssWorld, viewW, viewH, lonLatToWorld, worldToLonLat, scaleDenom }
 // The sample charts that this page had until December 2026.
 const OLD_SAMPLE = ["US5MD1MC", "US5MD1MB", "US5MD1MD", "US5MD1LC", "US5MD13M", "US5MD12M", "US4MD1DD", "US3EC08M"];
 
+// The places of a view that charts cover. The sides of the charts are the lines
+// of the grid, each on the next 1/2048 of the view, so a thin strip between two
+// charts is a place too. A chart covers all of its bounds here, also a part
+// that it leaves empty.
+const FINE = 2048;
+class Ground {
+  constructor(vb, charts) {
+    this.vb = vb;
+    const xs = new Set([0, FINE]), ys = new Set([0, FINE]);
+    for (const { info } of charts) {
+      const [x0, y0, x1, y1] = this.at(info);
+      xs.add(x0).add(x1); ys.add(y0).add(y1);
+    }
+    const index = (set) => new Map([...set].sort((a, b) => a - b).map((v, i) => [v, i]));
+    this.xs = index(xs); this.ys = index(ys);
+    this.lines = [[...this.xs.keys()], [...this.ys.keys()]];
+    this.cells = new Uint8Array((xs.size - 1) * (ys.size - 1));
+  }
+  at({ west, south, east, north }) {
+    const v = this.vb;
+    const on = (p, from, to) => Math.min(FINE, Math.max(0, Math.round(((p - from) / (to - from)) * FINE)));
+    return [on(west, v.west, v.east), on(south, v.south, v.north), on(east, v.west, v.east), on(north, v.south, v.north)];
+  }
+  /** The part of `box` with no cover yet. With `cover` true, it has one now. */
+  open(box, cover = false) {
+    const [x0, y0, x1, y1] = this.at(box), wide = this.xs.size - 1, [xl, yl] = this.lines;
+    let area = 0;
+    for (let y = this.ys.get(y0); y < this.ys.get(y1); y++)
+      for (let x = this.xs.get(x0); x < this.xs.get(x1); x++) {
+        if (this.cells[y * wide + x]) continue;
+        area += (xl[x + 1] - xl[x]) * (yl[y + 1] - yl[y]);
+        if (cover) this.cells[y * wide + x] = 1;
+      }
+    return area;
+  }
+  full() { return this.cells.every((c) => c === 1); }
+}
+
 export class ChartStore {
   /** `rpc` is the primary engine worker's RPC; `margin` the scene prefetch
    * factor (selection covers the same box the scene request does). */
-  constructor(rpc, { margin = 1.6, maxOpen = 64 } = {}) {
+  constructor(rpc, { margin = 1.6, maxOpen = 128 } = {}) {
     this.rpc = rpc;
     this.margin = margin;
     this.maxOpen = maxOpen;
@@ -26,6 +64,7 @@ export class ChartStore {
     this.lastUsed = new Map(); // name -> viewSeq, for eviction
     this.compose = 0;
     this.composeKey = null;
+    this.broken = new Map(); // name -> why, a chart that does not open in this visit
     this.stale = []; // handles of charts that another one replaced
     this.viewSeq = 0;
     this.storedBytes = 0;
@@ -83,6 +122,7 @@ export class ChartStore {
   forget(name) {
     this.catalog = this.catalog.filter((c) => c.name !== name);
     this.sessionStore.delete(name);
+    this.broken.delete(name);
     if (this.openMap.has(name)) this.stale.push(this.openMap.get(name));
     this.openMap.delete(name);
     this.composeKey = null;
@@ -135,50 +175,95 @@ export class ChartStore {
   // The box the scene request covers: the rotated viewport's bounding box,
   // inflated by the prefetch margin - a chart is resident before the scene
   // needs it.
-  viewBounds() {
+  viewBounds(margin = this.margin) {
     const s = cssWorld();
     const [cx, cy] = lonLatToWorld(cam.lon, cam.lat);
     const c = Math.abs(Math.cos(cam.rot)), sn = Math.abs(Math.sin(cam.rot));
-    const hw = ((viewW() * c + viewH() * sn) * this.margin) / 2 / s;
-    const hh = ((viewW() * sn + viewH() * c) * this.margin) / 2 / s;
+    const hw = ((viewW() * c + viewH() * sn) * margin) / 2 / s;
+    const hh = ((viewW() * sn + viewH() * c) * margin) / 2 / s;
     const [west, north] = worldToLonLat(cx - hw, Math.max(0.0001, cy - hh));
     const [east, south] = worldToLonLat(cx + hw, Math.min(0.9999, cy + hh));
     return { west, south, east, north };
   }
 
   /** The charts of the library that lie in the view, withdrawn ones too. */
-  chartsInView() {
-    const vb = this.viewBounds();
+  chartsInView(vb = this.viewBounds()) {
     return this.catalog.filter(({ info }) => info?.hasBounds
       && info.west < vb.east && info.east > vb.west
       && info.south < vb.north && info.north > vb.south);
   }
 
-  /** The charts to draw. A withdrawn chart is one of them only as the one
-   * chart of the library: the engine draws it alone, with its marks, and
-   * refuses to compose a set of withdrawn charts. */
+  /** The charts of the view that can be drawn. A withdrawn chart is one of
+   * them only as the one chart of the library: the engine draws it alone, with
+   * its marks, and refuses to compose a set of withdrawn charts. */
+  drawable(vb) {
+    return this.chartsInView(vb)
+      .filter((c) => !this.broken.has(c.name) && (this.catalog.length === 1 || !isWithdrawn(c.info)));
+  }
+
+  /** The charts to draw: at most `maxOpen` of the drawable ones. */
   selectCharts() {
     const denom = scaleDenom(cam.zoom, cam.lat);
-    const hits = this.chartsInView().filter((c) => this.catalog.length === 1 || !isWithdrawn(c.info));
+    const vb = this.viewBounds();
     // g > 0: the chart is more GENERAL than the view's scale. Suitable charts
-    // first, most general leading - over the cap that order decides who
-    // draws, and generals cover the view in the fewest cells (the engine's
-    // partition gives detailed charts precedence on overlap). Slots left over
-    // go to out-of-window charts nearest the view's scale: an area only a
-    // detailed chart covers shows that chart overscaled, never a hole.
-    const scored = hits.map((c) => ({ c, g: Math.log2((c.info.nativeScale || denom) / denom) }));
+    // first, most general leading: generals cover the view in the fewest cells
+    // (the engine's partition gives detailed charts precedence on overlap).
+    // Then the out-of-window charts, nearest the view's scale first.
+    const scored = this.drawable(vb).map((c) => ({ c, g: Math.log2((c.info.nativeScale || denom) / denom) }));
     const inWin = scored.filter((sc) => Math.abs(sc.g) <= 3.5).sort((a, b) => b.g - a.g);
     const outWin = scored.filter((sc) => Math.abs(sc.g) > 3.5).sort((a, b) => Math.abs(a.g) - Math.abs(b.g));
-    return inWin.concat(outWin).slice(0, this.maxOpen).map((sc) => sc.c);
+    const order = inWin.concat(outWin).map((sc) => sc.c);
+    if (order.length <= this.maxOpen) return order;
+    // Over the cap, a chart that covers a place no earlier one covers goes
+    // before each chart that only adds detail. When even these are too many,
+    // in a view of a whole coast, the largest places go first.
+    const ground = new Ground(vb, order);
+    const fills = [], adds = [];
+    for (const c of order) {
+      const area = ground.open(c.info, true);
+      if (area) fills.push({ c, area }); else adds.push(c);
+    }
+    if (fills.length > this.maxOpen) fills.sort((a, b) => b.area - a.area);
+    return fills.map((f) => f.c).concat(adds).slice(0, this.maxOpen);
+  }
+
+  /** What the screen lacks: `gray` is true when no chart that can be drawn
+   * covers some of it, `withdrawn` and `broken` name the charts of those places
+   * that are not drawn, and `left` counts the charts that the cap leaves out. */
+  viewLacks() {
+    const vb = this.viewBounds(1);
+    const can = this.drawable(vb), drawn = new Set(this.selectCharts());
+    const all = this.chartsInView(vb), ground = new Ground(vb, all);
+    for (const c of can) ground.open(c.info, true);
+    const missed = all.filter((c) => !can.includes(c) && ground.open(c.info) > 0);
+    return {
+      gray: !ground.full(),
+      withdrawn: missed.filter((c) => isWithdrawn(c.info)).map((c) => c.name),
+      broken: missed.filter((c) => !isWithdrawn(c.info)).map((c) => c.name),
+      left: can.filter((c) => !drawn.has(c)).length,
+    };
+  }
+
+  /** Close the charts that were used longest ago, until the charts of `sel` can
+   * open under the cap. It runs before they open, so the memory of a phone
+   * never holds two full sets. */
+  makeRoom(sel) {
+    const names = new Set(sel.map((c) => c.name));
+    const victims = [...this.openMap.keys()].filter((n) => !names.has(n))
+      .sort((a, b) => (this.lastUsed.get(a) || 0) - (this.lastUsed.get(b) || 0));
+    for (const n of victims.slice(0, Math.max(0, names.size + victims.length - this.maxOpen))) {
+      this.rpc("closeChart", { handle: this.openMap.get(n) }).catch(() => {});
+      this.openMap.delete(n);
+    }
   }
 
   /** Make the view's charts resident and composed; evict beyond the cap.
    * Returns {compose, chart} - one nonzero when anything covers the view. */
   async ensureView() {
-    const sel = this.selectCharts();
+    let sel = this.selectCharts();
     this.viewSeq++;
-    for (const c of sel) this.lastUsed.set(c.name, this.viewSeq);
-    const key = sel.map((c) => c.name).sort().join(",");
+    const keyOf = (list) => list.map((c) => c.name).sort().join(",");
+    const key = keyOf(sel);
     if (key !== this.composeKey) {
       if (this.compose) {
         await this.rpc("composeClose", { handle: this.compose });
@@ -188,27 +273,31 @@ export class ChartStore {
       // so the next view composes again, also the view of before.
       this.composeKey = null;
       for (const handle of this.stale.splice(0)) this.rpc("closeChart", { handle }).catch(() => {});
-      for (const c of sel) {
-        if (this.openMap.has(c.name)) continue;
-        const bytes = await this.archiveBytes(c.name);
-        if (!bytes) continue;
-        const { handle } = await this.rpc("openChartBytes", { bytes }, [bytes.buffer]);
-        this.openMap.set(c.name, handle);
+      this.makeRoom(sel);
+      // A chart that does not open gives its place to the next one, and
+      // `broken` says why. When the memory is full, no chart is at fault.
+      for (let again = true; again;) {
+        again = false;
+        for (const c of sel) {
+          if (this.openMap.has(c.name)) continue;
+          const bytes = await this.archiveBytes(c.name);
+          try {
+            if (!bytes) throw new Error("its file is not in the library");
+            const { handle } = await this.rpc("openChartBytes", { bytes }, [bytes.buffer]);
+            this.openMap.set(c.name, handle);
+          } catch (e) {
+            if (/memory/i.test(e.message)) throw e;
+            this.broken.set(c.name, e.message);
+            again = true;
+          }
+        }
+        if (again) sel = this.selectCharts();
       }
       const handles = sel.map((c) => this.openMap.get(c.name)).filter((h) => h !== undefined);
       this.compose = handles.length > 1 ? await this.rpc("composeOpen", { handles }) : 0;
-      this.composeKey = key;
-      if (this.openMap.size > this.maxOpen) {
-        const inUse = new Set(sel.map((c) => c.name));
-        const victims = [...this.openMap.keys()].filter((n) => !inUse.has(n))
-          .sort((a, b) => (this.lastUsed.get(a) || 0) - (this.lastUsed.get(b) || 0));
-        while (this.openMap.size > this.maxOpen && victims.length) {
-          const n = victims.shift();
-          this.rpc("closeChart", { handle: this.openMap.get(n) }).catch(() => {});
-          this.openMap.delete(n);
-        }
-      }
+      this.composeKey = keyOf(sel);
     }
+    for (const c of sel) this.lastUsed.set(c.name, this.viewSeq);
     const sole = sel.length === 1 ? (this.openMap.get(sel[0].name) ?? 0) : 0;
     return { compose: this.compose, chart: this.compose ? 0 : sole };
   }

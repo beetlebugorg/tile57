@@ -30,3 +30,20 @@ export function lackingCharts(catalog) {
   return catalog.map(({ name, info }) => [name, info?.lacks ?? lacking(null)])
     .filter(([, lacks]) => lacks).map(([name, lacks]) => `${name}: ${lacks}`);
 }
+
+/** The count of the library. A withdrawn chart is never one of the charts. */
+export function countLine(catalog) {
+  const gone = catalog.filter((c) => isWithdrawn(c.info)).length, n = catalog.length - gone;
+  return `${n} chart${n === 1 ? "" : "s"} in the library` + (gone ? `, and ${gone} withdrawn` : "");
+}
+
+/** What a person must know of the places with no chart on the screen, or "". It
+ * takes what ChartStore.viewLacks returns. */
+export function lacksLine({ gray, withdrawn, broken, left }) {
+  const n = withdrawn.length, out = [];
+  if (gray) out.push("Your library has no chart where you see dashes.");
+  if (n) out.push(`The producer has withdrawn ${n === 1 ? "a chart" : `${n} charts`} here. ${n === 1 ? "It gets" : "They get"} no updates any more.`);
+  if (broken.length) out.push(`${shortList(broken)} did not open.`);
+  if (left) out.push(`Zoom in to see ${left} more chart${left === 1 ? "" : "s"}.`);
+  return out.join(" ");
+}

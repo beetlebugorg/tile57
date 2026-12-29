@@ -77,6 +77,9 @@ export const STYLE = `
   .db-sub { width:100%; text-align:center; color:var(--ui-text-dim); font-size:11px;
     overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .db-sub:empty { display:none; }
+  /* What the gray places on the screen are: always whole, never cut off. */
+  .db-lacks { width:100%; text-align:center; font-size:12px; font-weight:600; line-height:1.35; }
+  .db-lacks:empty { display:none; }
   .db-sub.bad { color:#c0392b; font-weight:600; }
   /* Job progress: title, action + count, track. Grows above the readout. */
   .db-prog { width:100%; box-sizing:border-box; display:flex; flex-direction:column; gap:7px;
@@ -237,6 +240,7 @@ export const CHROME = `
       <span id="hud-z" class="hud-z"></span><span class="hud-sep">·</span>
       <span id="hud-coord" class="hud-coord"></span><span id="hud-hdg" class="hud-hdg"></span>
     </div>
+    <div id="db-lacks" class="db-lacks" role="status"></div>
     <div id="db-sub" class="db-sub"></div>
   </div>
 
