@@ -537,6 +537,12 @@ test "S-65 2.2.5.1: the source date is the date of a report or of a sweep" {
     try t.expectEqualStrings("20190412", wreck.simpleValue("reportedDate").?);
     const swept = (try convertOne(arena.allocator(), SWPARE, 3, &date)).root;
     try t.expectEqualStrings("20190412", swept.simpleValue("sweptDate").?);
+    // Each date is there one time.
+    for ([_]@TypeOf(wreck){ wreck, swept }) |f| {
+        var n: usize = 0;
+        for (f.simple) |at| n += @intFromBool(std.mem.endsWith(u8, at.name, "Date"));
+        try t.expectEqual(1, n);
+    }
     // A buoy has no such date in S-101.
     const buoy = (try convertOne(arena.allocator(), BOYSPP, 1, &date)).root;
     try t.expectEqual(null, buoy.simpleValue("reportedDate"));
