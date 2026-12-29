@@ -108,10 +108,10 @@ test lab-11.1 {the first visit has the examples, one form, and no part for an ex
         [[paths::labfeature f1] cget -text] [winfo ismapped [paths::labfeature below]]
 } -result [list [lmap p [dict keys [symbology::labwords::examples]] {string cat e: $p}] 1 0 0 {1 1 1 1} {0 0} 0 {Green light} 0]
 
-test lab-11.2 {the picture is the largest part of the page, and its symbols are large} -body {
+test lab-11.2 {the picture is the largest part of the page, and its symbols have the size on a chart} -body {
     list [expr {[winfo width $paths::labwell] > 1.5 * [winfo width $paths::labrows]}] $symbology::lab::size \
         [labtest::fills]
-} -result {1 3 1}
+} -result {1 1 1}
 
 test lab-11.3 {a label is in plain words, and the acronym is after it} -body {
     set row [paths::labrow LITCHR]
@@ -795,8 +795,9 @@ test lab-6.6 {the size draws the symbols larger, and the picture stays in its fr
         [labtest::fills]]
     for {set i 0} {$i < 9} {incr i} {$paths::labsmaller invoke}
     labtest::settle
-    lappend out [expr {$start > 2}] $symbology::lab::size [$paths::labsmaller instate disabled]
-    # Another example has the size that fits it.
+    lappend out $start $symbology::lab::size [$paths::labsmaller instate disabled]
+    # Another example has the size on a chart again.
+    $paths::lablarger invoke
     labtest::open buoy-safe-water
     lappend out [expr {$symbology::lab::size == $start}]
     set out

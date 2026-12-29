@@ -78,10 +78,9 @@ namespace eval symbology::lab {
     # The key of the picture in the well, and the size of the well.
     variable drawn {}
     variable zoom 14
-    # The size of the picture: 2 draws each symbol two times as large. With
-    # fit 1, the size comes from the features and the well (Fit).
-    variable size 3
-    variable fit 1
+    # The size of the picture: 1 is the size on a chart, and 2 draws each
+    # symbol two times as large.
+    variable size 1
     variable sizes {1 6}
     variable widest 1000
     variable geometry P
@@ -800,7 +799,7 @@ proc symbology::lab::Start {class preset} {
     variable said {}
     variable edit {}
     variable adding {}
-    variable fit 1
+    variable size 1
     EffectStop
     set zoom [symbology::labmodel::get zoom]
     if {[symbology::state::get tab] eq "lab"} {
@@ -2565,31 +2564,6 @@ proc symbology::lab::Ratio {} {
     return [symbology::params screen]
 }
 
-# The size that shows the features well, in steps of 0.5: as large as the
-# well permits for the arcs of a sectored light and for the text, and small
-# for an area or a line. The numbers are px at the size 1.
-proc symbology::lab::Fit {w h} {
-    variable good
-    if {[dict get [lindex [symbology::labmodel::features] 0] prim] ne "P"} {return [expr {min($w, $h) < 300 ? 1 : 2}]}
-    set most 4
-    set high 50
-    foreach f [symbology::labmodel::features] {
-        if {[dict exists $f first SECTR1]} {
-            set most 3
-            set high 98
-        } elseif {[dict get $f class] eq "TOPMAR"} {
-            # The topmark is above its buoy, 29 px from the middle.
-            set high [expr {max($high, 60)}]
-        }
-    }
-    # The text starts right of the symbol. The symbol is at one third of the
-    # width (Middle).
-    set wide 40
-    foreach t [Items $good 1] {set wide [expr {max($wide, 26 + 7.8 * [string length [TextOf [lindex $t 1]]])}]}
-    set size [expr {min($most, $w * 0.66 / $wide, double($h) / $high)}]
-    return [expr {max(1, int($size * 2) / 2.0)}]
-}
-
 # The place in the middle of a picture that is WIDE chart px wide. The text
 # of a symbol is on its right, so the symbol is left of the middle.
 proc symbology::lab::Middle {wide} {
@@ -2618,7 +2592,6 @@ proc symbology::lab::Sides {w h screen} {
 proc symbology::lab::Resize {dir} {
     variable size
     variable sizes
-    variable fit 0
     set size [expr {max([lindex $sizes 0], min([lindex $sizes 1], $size + $dir))}]
 }
 
@@ -2631,18 +2604,12 @@ proc symbology::lab::Draw {} {
     variable zooms
     variable size
     variable sizes
-    variable fit
     after cancel $drawtimer
     set drawtimer {}
     if {$ran eq "" || [symbology::state::get tab] ne "lab"} return
     set w [winfo width $D.main.pic.well]
     set h [winfo height $D.main.pic.well]
     if {$w < 20 || $h < 20} return
-    if {$fit && [set to [Fit $w $h]] != $size} {
-        set size $to
-        after cancel $drawtimer
-        set drawtimer {}
-    }
     # A bad zoom keeps the last picture.
     if {![string is double -strict $zoom] || $zoom < [lindex $zooms 0] || $zoom > [lindex $zooms 1]} {
         return
