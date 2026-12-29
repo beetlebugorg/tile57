@@ -52,7 +52,7 @@ export const STYLE = `
   /* Compass, top-right: the needle tracks the view rotation. */
   #tr-controls { position:absolute; top:calc(12px + env(safe-area-inset-top,0px));
     right:calc(12px + env(safe-area-inset-right,0px)); z-index:7; display:flex; gap:8px; }
-  #needle { display:block; transition:transform .12s ease; }
+  #needle { display:block; }
   /* Right-edge vertical stack: zoom + fullscreen, above the corner cluster. */
   #mr-controls { position:absolute; right:calc(12px + env(safe-area-inset-right,0px));
     bottom:calc(env(safe-area-inset-bottom,0px) + 130px); z-index:7;

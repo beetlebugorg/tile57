@@ -52,6 +52,27 @@ export function pinchAt(mx, my, dz, dRot) {
   centerOn(p, mx, my);
 }
 
+/** Turn the view to north in `ms` milliseconds, the short way round: fast at first
+ * and soft at the end, as in the app (src/shell/glide.zig of Lookout Marine). A pan
+ * or a zoom on the way goes on with it. When something else turns the view, that wins.
+ * `onStep` runs after each step, and `onEnd` when the view stays. */
+export function turnNorth(ms, onStep, onEnd, frame = requestAnimationFrame) {
+  const from = cam.rot - 2 * Math.PI * Math.round(cam.rot / (2 * Math.PI));
+  let at = 0, last = null, mine = cam.rot;
+  const put = (rot) => { cam.rot = mine = rot; onStep(); };
+  if (ms <= 0 || Math.abs(from) < 1e-4) { put(0); onEnd(); return; }
+  const step = (now) => {
+    if (cam.rot !== mine) return;
+    at += last === null ? 0 : Math.min(33, now - last); // a late frame makes no jump
+    last = now;
+    const left = Math.max(0, 1 - at / ms);
+    put(left ? from * left ** 3 : 0);
+    if (left) frame(step);
+    else onEnd();
+  };
+  frame(step);
+}
+
 /** Fit the camera to a chart list ({info} entries). One overview chart can
  * span an ocean and drag the union's centre off the detailed cluster, so
  * charts with a footprint over ~8x the median stay out of the fit. */

@@ -11,7 +11,7 @@ import { STYLE, CHROME, SMALL_SCREEN, NOAA_ENC_URL } from "./view.mjs";
 import { PICK_STYLE, PICK_CHROME, PickReport } from "./pick-report.mjs";
 import {
   cam, viewW, viewH, screenToWorld, worldToScreen, worldToLonLat, lonLatToWorld,
-  scaleDenom, zoomAt, fitTo, restoreView, saveView,
+  scaleDenom, turnNorth, zoomAt, fitTo, restoreView, saveView,
 } from "./camera.mjs";
 import { wireGestures } from "./gestures.mjs";
 import { keepGpu } from "./keep-gpu.mjs";
@@ -373,7 +373,8 @@ const pick = new PickReport(root, { getAux: (chart, name) => store.getAux(chart,
 
 $("zi").addEventListener("click", () => { zoomAt(viewW() / 2, viewH() / 2, 1); afterCamera(); scheduleRebuild(0); });
 $("zo").addEventListener("click", () => { zoomAt(viewW() / 2, viewH() / 2, -1); afterCamera(); scheduleRebuild(0); });
-$("north").addEventListener("click", () => { cam.rot = 0; afterCamera(); scheduleRebuild(0); });
+$("north").addEventListener("click", () =>
+  turnNorth(matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 420, afterCamera, () => scheduleRebuild(0)));
 $("fs").addEventListener("click", () =>
   document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen());
 addEventListener("resize", () => { sizeCanvas(); if (gpu) redraw(); scheduleRebuild(200); });
