@@ -865,6 +865,45 @@ pub fn build(b: *std.Build) void {
         lib_only_step.dependOn(&b.addInstallArtifact(lib, .{}).step);
     }
 
+    // The DLL for Windows: `zig build lib -Dshared=true -Dtarget=x86_64-windows-gnu`
+    // installs bin/tile57.dll and its import library lib/tile57.lib. `dll-test`
+    // checks that the DLL exports the functions of include/tile57.h and no other
+    // name (tools/dll/exports.zig), on any host. On a Windows host of the same
+    // CPU it also draws a chart with the DLL from a C program (tools/dll/draw.c).
+    const dll_test_step = b.step("dll-test", "With -Dshared=true and a Windows target: check the exports of tile57.dll, and draw with it from C on Windows");
+    if (target.result.os.tag == .windows and shared_lib) {
+        const host = b.graph.host;
+        const exports_exe = b.addExecutable(.{ .name = "dll-exports", .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/dll/exports.zig"),
+            .target = host,
+            .optimize = .Debug,
+        }) });
+        const check_exports = b.addRunArtifact(exports_exe);
+        check_exports.addFileArg(lib.getEmittedBin());
+        check_exports.addFileArg(b.path("include/tile57.h"));
+        check_exports.expectExitCode(0);
+        dll_test_step.dependOn(&check_exports.step);
+        const draw = b.addExecutable(.{ .name = "dll-draw", .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }) });
+        draw.root_module.addCSourceFile(.{ .file = b.path("tools/dll/draw.c") });
+        draw.root_module.addIncludePath(b.path("include"));
+        draw.root_module.linkLibrary(lib);
+        if (host.result.os.tag == .windows and host.result.cpu.arch == target.result.cpu.arch) {
+            const run_draw = b.addRunArtifact(draw);
+            run_draw.addFileArg(b.path("bindings/go/testdata/US5MD1MC.000"));
+            _ = run_draw.addOutputFileArg("draw.png");
+            run_draw.expectExitCode(0);
+            dll_test_step.dependOn(&run_draw.step);
+        } else {
+            dll_test_step.dependOn(&draw.step);
+        }
+    } else {
+        dll_test_step.dependOn(&b.addFail("dll-test needs -Dshared=true and a Windows target, such as -Dtarget=x86_64-windows-gnu").step);
+    }
+
     // The offline baker / inspector CLI. It runs the embedded-Lua S-101 portrayal
     // so baked tiles get full S-101 styling (not the classify() fallback), so —
     // unlike the unit tests — its engine module is bake_root.zig (root.zig +
