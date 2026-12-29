@@ -223,6 +223,38 @@ test "the query answers on a light figure at the size of the view" {
     };
 }
 
+test "the query answers on the lines of a light figure for a map with a style" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var chart = try Chart.init(a, 100, 2048);
+    const layers = try chart.baked(a, X, Y);
+    const Hits = struct {
+        var n: usize = 0;
+        fn feature(_: *anyopaque, _: *const rs.FeatureMeta, _: render.query.Parts) void {
+            n += 1;
+        }
+    };
+    // 26 mm at 45 degrees on a tile of 512 px. The line is stretched with the tile, so it
+    // stays at the same place of the tile. The figure is there only at that size.
+    const at = 26 * PX_PER_MM * @sqrt(0.5) * tiles.tile.EXTENT / 512.0;
+    for ([_]f64{ Z + 0.4, Z + 1, Z + 1.5 }) |zoom| for ([_]bool{ true, false }) |lines| {
+        const units = render.query.unitsPerPx(tiles.tile.EXTENT, Z, zoom);
+        var q = render.query.QuerySurface{
+            .qx = 100 + at,
+            .qy = 2048 - at,
+            .radius = 4 * units,
+            .scale = .all,
+            .units_per_px = units,
+            .figure_lines = lines,
+            .hits = .{ .ctx = &chart, .feature = Hits.feature },
+        };
+        Hits.n = 0;
+        try scene.replayTile(a, q.asSurface(), layers);
+        try testing.expectEqual(@as(usize, if (lines or zoom == Z + 1) 2 else 0), Hits.n);
+    };
+}
+
 test "a tile keeps the lines of the figures for a style, with a mark" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();

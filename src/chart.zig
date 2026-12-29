@@ -2853,29 +2853,30 @@ pub fn composeQueryPoint(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zo
 pub fn composeQueryHeld(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, level: ?u8, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void {
     try tile.checkView(lon, lat, zoom, 1, 1);
     const held = src.heldIn(.{ lon, lat, lon, lat }, zoom, level) orelse return;
-    return composeQueryAtStep(src, lon, lat, zoom, held.step, held.level, settings, cb);
+    return composeQueryAtStep(src, lon, lat, zoom, held.step, held.level, false, settings, cb);
 }
 
 /// The same from the tiles of `level`, for a map that draws those at `zoom`. What a chart
 /// shows at a scale (SCAMIN) and the size of the pick stay those of `zoom`.
 pub fn composeQueryAtLevel(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, level: ?u8, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void {
     try tile.checkView(lon, lat, zoom, 1, 1);
-    return composeQueryAtStep(src, lon, lat, zoom, src.stepOnScreen(lat, zoom, level), level, settings, cb);
+    return composeQueryAtStep(src, lon, lat, zoom, src.stepOnScreen(lat, zoom, level), level, false, settings, cb);
 }
 
 /// The same from the charts of `step`, for a map whose tiles are still those of another
 /// scale than the one of its view (`ComposeSource.tileAtStep`).
 pub fn composeQueryOfStep(src: *compose_mod.ComposeSource, step: u8, lon: f64, lat: f64, zoom: f64, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void {
-    return composeQueryAtStep(src, lon, lat, zoom, step, null, settings, cb);
+    return composeQueryAtStep(src, lon, lat, zoom, step, null, false, settings, cb);
 }
 
 /// The same from the tiles of `level` with the charts of `step`: what a map has on the
-/// screen that draws `ComposeSource.tileAtStep` at a level of its own.
+/// screen that draws `ComposeSource.tileAtStep` at a level of its own, with the generated
+/// style. A ring, an arc, or a short leg of a light answers where the line of the tile is.
 pub fn composeQueryOfTiles(src: *compose_mod.ComposeSource, step: u8, level: ?u8, lon: f64, lat: f64, zoom: f64, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void {
-    return composeQueryAtStep(src, lon, lat, zoom, step, level, settings, cb);
+    return composeQueryAtStep(src, lon, lat, zoom, step, level, true, settings, cb);
 }
 
-fn composeQueryAtStep(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, step: u8, level: ?u8, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void {
+fn composeQueryAtStep(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, step: u8, level: ?u8, figure_lines: bool, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void {
     const memory = heap.Watch.start();
     try tile.checkView(lon, lat, zoom, 1, 1);
     var arena = std.heap.ArenaAllocator.init(gpa);
@@ -2903,6 +2904,7 @@ fn composeQueryAtStep(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom:
         .qy = @floatFromInt(local.y),
         .radius = PICK_RADIUS_PX * upp, // whatever the tile is stretched to
         .scale = .at(zoom, lat),
+        .figure_lines = figure_lines,
         .settings = settings,
         .cb = &inner_cb,
         .store = if (store) |st| st.asStore() else null,

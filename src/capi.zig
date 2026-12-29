@@ -2181,7 +2181,12 @@ export fn tile57_compose_query_at_level(handle: ?*compose.ComposeSource, lon: f6
 
 /// The same from the charts of `step`. See tile57.h.
 export fn tile57_compose_query_at_step(handle: ?*compose.ComposeSource, step: u8, lon: f64, lat: f64, zoom: f64, m: ?*const CMariner, cb: ?*const CQueryCb, err: ?*CError) callconv(.c) c_int {
-    return tile57_compose_query_at_tiles(handle, step, LEVEL_OF_STEP, lon, lat, zoom, m, cb, err);
+    const src = handle orelse return failWith(err, .badarg, "compose handle must not be null");
+    if (src.kind == .raster) return failWith(err, .unsupported, raster_tiles_only);
+    const cbp = cb orelse return failWith(err, .badarg, "cb must not be null");
+    const settings: ?mariner.Settings = if (m) |p| (marinerChecked(p) orelse return failWith(err, .badarg, bad_mariner)) else null;
+    chart.composeQueryOfStep(src, step, lon, lat, zoom, if (settings) |*s| s else null, cbp) catch |e| return fail(err, e);
+    return OK;
 }
 
 /// The same from the tiles of `level` with the charts of `step`. See tile57.h.

@@ -106,6 +106,10 @@ pub const QuerySurface = struct {
     /// rounded, clamped zoom, and a tile displayed above its own level is
     /// stretched. Callers set it with unitsPerPx.
     units_per_px: f64 = 16.0,
+    /// The view draws the ring, the arcs, and the short legs of a light as the lines of
+    /// the tile, stretched with it (`FeatureMeta.figure`), as a map with the generated
+    /// style does. False for a view that draws them at their size (Surface.draw_figure).
+    figure_lines: bool = false,
     cur: rs.FeatureMeta = .{},
     hit: bool = false,
     parts: Parts = .{},
@@ -127,6 +131,7 @@ pub const QuerySurface = struct {
         .pick_area = pickArea,
         .pick_run = pickRun,
         .draw_figure = drawFigure,
+        .keeps_figure_lines = true,
         .wants_far = wantsFar,
     };
 
@@ -304,6 +309,7 @@ pub const QuerySurface = struct {
     }
     fn strokeLine(ctx: *anyopaque, _: rs.ColorToken, _: f64, _: rs.Dash, lines: []const []const rs.TilePoint, _: ?f64) rs.Error!void {
         const self = sp(ctx);
+        if (self.cur.figure and !self.figure_lines) return; // drawFigure answers
         // The depth area answers for its safety contour lines, which hold every
         // edge and not only those that the view shows.
         if (self.cur.safety) |e| {
@@ -330,6 +336,7 @@ pub const QuerySurface = struct {
     /// draws. A gap of a dashed leg counts, as for a dashed line.
     fn drawFigure(ctx: *anyopaque, fig: *const rs.Figure, at: rs.TilePoint) rs.Error!void {
         const self = sp(ctx);
+        if (self.figure_lines) return;
         const units_per_mm = PX_PER_MM * self.units_per_px * self.size();
         const x = (self.qx - @as(f64, @floatFromInt(at.x))) / units_per_mm;
         const y = (self.qy - @as(f64, @floatFromInt(at.y))) / units_per_mm;

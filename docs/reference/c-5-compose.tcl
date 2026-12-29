@@ -544,7 +544,10 @@ command tile57_compose_query_at_tiles {
         A map that draws the tiles of `tile57_compose_tile_at_step` chooses their level itself.
         Between two levels it can draw either one, and each has the objects of its own scales.
         With the step and the level of the tiles on the screen, the answer is about those tiles.
-        With `TILE57_LEVEL_OF_STEP` the call is `tile57_compose_query_at_step`.
+        `TILE57_LEVEL_OF_STEP` is the level of `tile57_compose_query_at_step`.
+
+        A ring, an arc, or a short leg of a light answers where the line of the tile is, as a
+        map with the generated style draws it. The other calls take its size in millimeters.
     }
     status TILE57_ERR_BADARG {C or CB is NULL, or M has a value out of range.}
     status TILE57_ERR_UNSUPPORTED {The compositor holds raster charts.}
