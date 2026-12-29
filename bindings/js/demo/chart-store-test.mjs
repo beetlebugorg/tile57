@@ -17,10 +17,11 @@ async function storeOf(charts, options) {
   let last = 0;
   const engine = {
     failures: 0,
+    why: "the set does not open",
     async rpc(op, args) {
       if (op === "openChartBytes") { open.set(++last, args.bytes[0] === 1); return { handle: last }; }
       if (op === "composeOpen") {
-        if (engine.failures > 0) { engine.failures--; throw new Error("out of wasm memory"); }
+        if (engine.failures > 0) { engine.failures--; throw new Error(engine.why); }
         assert.ok(args.handles.every((h) => open.has(h)), "a closed chart in a set");
         if (args.handles.every((h) => open.get(h))) throw new Error("each chart is cancelled");
         return ++last;
@@ -52,10 +53,10 @@ const look = (store, lon, zoom) => { Object.assign(cam, { lon, lat: 0.5, zoom, r
   const { store, engine } = await storeOf({ A: [0, false], B: [1, false], E: [10, false] });
   assert.ok((await look(store, 1, 9)).compose);
   engine.failures = 1;
-  await assert.rejects(look(store, 5, 6), /out of wasm memory/);
+  await assert.rejects(look(store, 5, 6), /the set does not open/);
   assert.ok((await look(store, 1, 9)).compose, "the view of before has its set again");
   engine.failures = 1;
-  await assert.rejects(look(store, 5, 6), /out of wasm memory/);
+  await assert.rejects(look(store, 5, 6), /the set does not open/);
   assert.ok((await look(store, 5, 6)).compose, "the view that failed has its set");
 }
 // A withdrawn chart takes no place from a good one. Alone it is drawn, with
@@ -112,7 +113,7 @@ const look = (store, lon, zoom) => { Object.assign(cam, { lon, lat: 0.5, zoom, r
   assert.deepEqual(at(2.5, 11), { gray: true, withdrawn: ["C"], broken: [], left: 0 });
   assert.match(lacksLine(at(2.5, 11)), /no chart where.*withdrawn a chart here/);
   assert.deepEqual(at(5, 11), { gray: true, withdrawn: [], broken: [], left: 0 });
-  store.maxOpen = 1;
+  store.room = 1;
   assert.equal(at(1, 9).left, 1);
   assert.match(lacksLine(at(1, 9)), /Zoom in to see 1 more chart\./);
   assert.equal(countLine(store.catalog), "2 charts in the library, and 1 withdrawn");
@@ -132,6 +133,52 @@ const look = (store, lon, zoom) => { Object.assign(cam, { lon, lat: 0.5, zoom, r
   store.rpc = rpc;
   assert.ok(!store.broken.has("E"), "a full memory is not the fault of the chart");
   assert.ok((await look(store, 3.5, 11)).chart);
+}
+// The memory is full: the view has the charts that fit, and the page says that
+// there are more. The next view tries no larger set again.
+{
+  const wide = Object.fromEntries([...Array(20)].map((_, i) => [`C${i}`, [i % 4, false]]));
+  const { store, engine } = await storeOf(wide);
+  let open = 0;
+  const rpc = store.rpc;
+  store.rpc = async (op, args) => {
+    if (op === "openChartBytes" && open >= 12) throw new Error("out of wasm memory");
+    const got = await rpc(op, args);
+    if (op === "openChartBytes") open++;
+    if (op === "closeChart") open--;
+    return got;
+  };
+  assert.ok((await look(store, 2, 8)).compose, "the charts that fit are drawn");
+  assert.equal(store.openMap.size, 6);
+  assert.equal(store.viewLacks().left, 14);
+  for (const x of [0.5, 1.5, 2.5, 3.5]) {
+    const drawn = store.selectCharts().map((c) => c.info);
+    assert.ok(drawn.some((b) => b.west < x && x < b.east), `gray at ${x}`);
+  }
+  assert.equal(store.broken.size, 0);
+  // A set that finds no memory goes the same way.
+  Object.assign(engine, { failures: 1, why: "out of wasm memory" });
+  store.composeKey = null;
+  assert.ok((await look(store, 2, 8)).compose);
+  assert.equal(store.openMap.size, 3);
+}
+// The engine stops at each chart: the page gives the error, and no chart is at
+// fault. One chart that stops it is left out.
+{
+  const { store } = await storeOf({ A: [0, false], B: [1, false], D: [2, false], E: [3, false] });
+  const rpc = store.rpc;
+  store.rpc = async (op, args) => {
+    if (op === "openChartBytes") throw new Error("unreachable");
+    return rpc(op, args);
+  };
+  await assert.rejects(look(store, 2, 8), /unreachable/);
+  assert.equal(store.broken.size, 0);
+  store.rpc = async (op, args) => {
+    if (op === "openChartBytes" && store.openMap.size === 1 && !store.broken.size) throw new Error("unreachable");
+    return rpc(op, args);
+  };
+  assert.ok((await look(store, 2, 8)).compose);
+  assert.equal(store.broken.size, 1);
 }
 // The old charts close before the new ones open.
 {

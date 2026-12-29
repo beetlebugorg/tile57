@@ -48,6 +48,7 @@ const ops = {
       glyphBoldPng: t.bakeGlyphSdf(1).png,
       glyphItalicPng: t.bakeGlyphSdf(2).png,
       colortables: t.colortablesDefault(),
+      scheme: ["day", "dusk", "night"][scheme],
       noData,
     };
     return [r, [...(noData ? [noData.png.buffer] : []), r.spritePng.buffer, r.glyphPng.buffer, r.glyphBoldPng.buffer, r.glyphItalicPng.buffer]];

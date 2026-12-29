@@ -15,7 +15,7 @@
 // usage:
 //   const r = await GpuRenderer.create(canvas, pixelRatio, assets);
 //     // assets: {layout, spritePng, glyphPng, glyphBoldPng, glyphItalicPng,
-//     //          colortables, noData} - the engine-worker's gpuAssets op
+//     //          colortables, scheme, noData} - the engine-worker's gpuAssets op
 //   r.setScene(data);   // {vertex, index, quad, patterns, draws} - its gpuScene op
 //   r.draw(camera);     // {lon, lat, zoom}, any frame
 
@@ -313,9 +313,8 @@ export class GpuRenderer {
     r.atlases[ATLAS.GLYPH_ITALIC] = await texFromPng(device, assets.glyphItalicPng);
     r.atlasHave = (1 << ATLAS.SPRITE) | (1 << ATLAS.GLYPH) | (1 << ATLAS.GLYPH_BOLD) | (1 << ATLAS.GLYPH_ITALIC);
     r.colortables = assets.colortables;
-    r.halo = nodataColor(assets.colortables);
     r.groundUniforms = device.createBuffer({ size: UNIFORM_SLOT, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    await r.setNoData(assets.noData);
+    await r.setGround(assets.scheme ?? "day", assets.noData);
     r.msaa = null;
     r.buffers = null;
     r.draws = [];
@@ -330,16 +329,17 @@ export class GpuRenderer {
     const old = this.atlases[ATLAS.SPRITE];
     this.atlases[ATLAS.SPRITE] = await texFromPng(this.device, spritePng);
     old?.destroy();
-    await this.setNoData(noData);
-    this.halo = nodataColor(this.colortables, scheme.toUpperCase());
+    await this.setGround(scheme, noData);
   }
 
-  // The pattern of the ground with no chart (S-52 NODATA03): one cell of the
-  // pattern sheet {png, x, y, width, height}, and its size in framebuffer px
+  // The ground with no chart: the NODTA color of the scheme, and over it the
+  // pattern of S-52 (NODATA03). `cell` is one cell of the pattern sheet
+  // {png, x, y, width, height}, and its size in framebuffer px
   // {drawWidth, drawHeight}. With none, the ground is plain.
-  async setNoData(cell) {
+  async setGround(scheme, cell) {
     const tex = cell ? await texFromPng(this.device, cell.png, cell.x, cell.y, cell.width, cell.height,
       { resizeWidth: cell.drawWidth, resizeHeight: cell.drawHeight, resizeQuality: "high" }) : null;
+    this.halo = nodataColor(this.colortables, scheme.toUpperCase());
     this.noData?.destroy();
     this.noData = tex;
     this.groundGroup = tex && this.device.createBindGroup({

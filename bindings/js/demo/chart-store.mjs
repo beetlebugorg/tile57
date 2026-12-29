@@ -11,6 +11,10 @@ import { cam, cssWorld, viewW, viewH, lonLatToWorld, worldToLonLat, scaleDenom }
 // The sample charts that this page had until December 2026.
 const OLD_SAMPLE = ["US5MD1MC", "US5MD1MB", "US5MD1MD", "US5MD1LC", "US5MD13M", "US5MD12M", "US4MD1DD", "US3EC08M"];
 
+const NO_MEMORY = /memory/i;
+// The engine itself stopped in the middle of a call.
+const ENGINE_STOPPED = /unreachable|out of bounds|call stack/i;
+
 // The places of a view that charts cover. The sides of the charts are the lines
 // of the grid, each on the next 1/2048 of the view, so a thin strip between two
 // charts is a place too. A chart covers all of its bounds here, also a part
@@ -56,6 +60,7 @@ export class ChartStore {
     this.rpc = rpc;
     this.margin = margin;
     this.maxOpen = maxOpen;
+    this.room = maxOpen; // what fits into the memory here: less after a shortage
     this.catalog = []; // {name, info}
     this.library = null;
     this.sessionStore = new Map(); // archives of this visit: the sample, or all without OPFS
@@ -201,7 +206,7 @@ export class ChartStore {
       .filter((c) => !this.broken.has(c.name) && (this.catalog.length === 1 || !isWithdrawn(c.info)));
   }
 
-  /** The charts to draw: at most `maxOpen` of the drawable ones. */
+  /** The charts to draw: at most `room` of the drawable ones. */
   selectCharts() {
     const denom = scaleDenom(cam.zoom, cam.lat);
     const vb = this.viewBounds();
@@ -213,7 +218,7 @@ export class ChartStore {
     const inWin = scored.filter((sc) => Math.abs(sc.g) <= 3.5).sort((a, b) => b.g - a.g);
     const outWin = scored.filter((sc) => Math.abs(sc.g) > 3.5).sort((a, b) => Math.abs(a.g) - Math.abs(b.g));
     const order = inWin.concat(outWin).map((sc) => sc.c);
-    if (order.length <= this.maxOpen) return order;
+    if (order.length <= this.room) return order;
     // Over the cap, a chart that covers a place no earlier one covers goes
     // before each chart that only adds detail. When even these are too many,
     // in a view of a whole coast, the largest places go first.
@@ -223,8 +228,8 @@ export class ChartStore {
       const area = ground.open(c.info, true);
       if (area) fills.push({ c, area }); else adds.push(c);
     }
-    if (fills.length > this.maxOpen) fills.sort((a, b) => b.area - a.area);
-    return fills.map((f) => f.c).concat(adds).slice(0, this.maxOpen);
+    if (fills.length > this.room) fills.sort((a, b) => b.area - a.area);
+    return fills.map((f) => f.c).concat(adds).slice(0, this.room);
   }
 
   /** What the screen lacks: `gray` is true when no chart that can be drawn
@@ -245,21 +250,41 @@ export class ChartStore {
   }
 
   /** Close the charts that were used longest ago, until the charts of `sel` can
-   * open under the cap. It runs before they open, so the memory of a phone
+   * open in the room. It runs before they open, so the memory of a phone
    * never holds two full sets. */
   makeRoom(sel) {
     const names = new Set(sel.map((c) => c.name));
     const victims = [...this.openMap.keys()].filter((n) => !names.has(n))
       .sort((a, b) => (this.lastUsed.get(a) || 0) - (this.lastUsed.get(b) || 0));
-    for (const n of victims.slice(0, Math.max(0, names.size + victims.length - this.maxOpen))) {
+    for (const n of victims.slice(0, Math.max(0, names.size + victims.length - this.room))) {
       this.rpc("closeChart", { handle: this.openMap.get(n) }).catch(() => {});
       this.openMap.delete(n);
     }
   }
 
-  /** Make the view's charts resident and composed; evict beyond the cap.
+  /** After a shortage of memory: half as many charts from now on. It returns
+   * false when even one chart has no room, and then the next view tries all. */
+  takeLess() {
+    const less = Math.floor(Math.min(this.room, Math.max(2, this.openMap.size)) / 2);
+    this.room = less || this.maxOpen;
+    this.composeKey = null;
+    return less > 0;
+  }
+
+  /** Make the view's charts resident and composed; evict beyond the cap. When
+   * the memory is full, it takes half as many charts and tries again.
    * Returns {compose, chart} - one nonzero when anything covers the view. */
   async ensureView() {
+    for (;;) {
+      try {
+        return await this.openView();
+      } catch (e) {
+        if (!NO_MEMORY.test(e.message) || !this.takeLess()) throw e;
+      }
+    }
+  }
+
+  async openView() {
     let sel = this.selectCharts();
     this.viewSeq++;
     const keyOf = (list) => list.map((c) => c.name).sort().join(",");
@@ -276,6 +301,7 @@ export class ChartStore {
       this.makeRoom(sel);
       // A chart that does not open gives its place to the next one, and
       // `broken` says why. When the memory is full, no chart is at fault.
+      const stopped = []; // the charts at which the engine stopped, in a row
       for (let again = true; again;) {
         again = false;
         for (const c of sel) {
@@ -285,9 +311,15 @@ export class ChartStore {
             if (!bytes) throw new Error("its file is not in the library");
             const { handle } = await this.rpc("openChartBytes", { bytes }, [bytes.buffer]);
             this.openMap.set(c.name, handle);
+            stopped.length = 0;
           } catch (e) {
-            if (/memory/i.test(e.message)) throw e;
+            if (NO_MEMORY.test(e.message)) throw e;
             this.broken.set(c.name, e.message);
+            if (ENGINE_STOPPED.test(e.message) && stopped.push(c.name) === 3) {
+              // Three in a row: the engine is broken, and not the charts.
+              for (const name of stopped) this.broken.delete(name);
+              throw e;
+            }
             again = true;
           }
         }

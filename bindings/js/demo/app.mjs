@@ -16,7 +16,7 @@ import { wireGestures } from "./gestures.mjs";
 import { keepGpu } from "./keep-gpu.mjs";
 import { ChartStore } from "./chart-store.mjs";
 import { ChartImporter } from "./import.mjs";
-import { countLine, lackingCharts, lacksLine, shortList } from "./report.mjs";
+import { countLine, isWithdrawn, lackingCharts, lacksLine, shortList } from "./report.mjs";
 import { loadStored, saveStored, SCHEMES } from "./mariner.mjs";
 import { renderSettings } from "./settings-panel.mjs";
 import { askAgreement, agreementText, AGREEMENT_STYLE, AGREEMENT_CHROME } from "./agreement.mjs";
@@ -179,8 +179,9 @@ async function rebuild() {
   rebuilding = true;
   const t0 = performance.now();
   const [w, h] = renderDims();
+  let set = null;
   try {
-    const set = await store.ensureView();
+    set = await store.ensureView();
     lastSet = set;
     if (!set.compose && !set.chart) {
       if (gpu) { gpu.disposeScene(); gpu.draw(cam); } else img.removeAttribute("src");
@@ -209,7 +210,8 @@ async function rebuild() {
     $("db-lacks").textContent = lacksLine(store.viewLacks());
   } catch (e) {
     console.error(e);
-    sub(`render failed: ${e.message}`, true);
+    if (/memory/i.test(e.message) && set?.compose && store.takeLess()) rebuildAgain = true; // with fewer charts
+    else sub(`render failed: ${e.message}`, true);
     lastSet = { compose: store.compose, chart: 0 }; // a tap asks no closed set
   }
   rebuilding = false;
@@ -389,7 +391,8 @@ if (store.catalog.length) {
   if (!restoreView()) fitTo(store.catalog);
   sub(countLine(store.catalog));
   await rebuild();
-  const lacks = lackingCharts(store.catalog);
+  // The line about the view names the withdrawn charts.
+  const lacks = lackingCharts(store.catalog.filter((c) => !isWithdrawn(c.info)));
   if (lacks.length) toast(shortList(lacks), true);
 } else {
   splashDone();
