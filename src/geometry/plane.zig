@@ -1134,6 +1134,8 @@ pub const EdgeGrid = struct {
     // Occupied bucket bounds, so a ray walk knows where the geometry ends.
     min_gx: i64 = std.math.maxInt(i64),
     max_gx: i64 = std.math.minInt(i64),
+    min_gy: i64 = std.math.maxInt(i64),
+    max_gy: i64 = std.math.minInt(i64),
 
     const BKey = struct { gx: i64, gy: i64 };
     pub const Seg = struct { a: Pt, b: Pt };
@@ -1176,6 +1178,8 @@ pub const EdgeGrid = struct {
         self.max_gx = @max(self.max_gx, gx1);
         const gy0 = self.gridOf(@min(s.a.y, s.b.y));
         const gy1 = self.gridOf(@max(s.a.y, s.b.y));
+        self.min_gy = @min(self.min_gy, gy0);
+        self.max_gy = @max(self.max_gy, gy1);
         var gx = gx0;
         while (gx <= gx1) : (gx += 1) {
             var gy = gy0;
@@ -1187,12 +1191,20 @@ pub const EdgeGrid = struct {
         }
     }
 
+    /// The first and last column and row of the buckets that `box` meets, and that can have
+    /// an edge. A feature of a wide chart in a deep tile has a box of millions of buckets.
+    fn bucketsOf(self: *const EdgeGrid, box: Box) [4]i64 {
+        return .{
+            @max(self.gridOf(box.min_x), self.min_gx),
+            @min(self.gridOf(box.max_x), self.max_gx),
+            @max(self.gridOf(box.min_y), self.min_gy),
+            @min(self.gridOf(box.max_y), self.max_gy),
+        };
+    }
+
     /// Any covered edge that intersects (crosses or touches) the box.
     pub fn crossesBox(self: *const EdgeGrid, box: Box) bool {
-        const gx0 = self.gridOf(box.min_x);
-        const gx1 = self.gridOf(box.max_x);
-        const gy0 = self.gridOf(box.min_y);
-        const gy1 = self.gridOf(box.max_y);
+        const gx0, const gx1, const gy0, const gy1 = self.bucketsOf(box);
         var gx = gx0;
         while (gx <= gx1) : (gx += 1) {
             var gy = gy0;
@@ -1241,10 +1253,7 @@ pub const EdgeGrid = struct {
     /// split at intersections tolerate the duplicates — identical split points
     /// collapse in their sort — so no dedup set is paid here.
     pub fn eachNearBox(self: *const EdgeGrid, box: Box, ctx: anytype, comptime f: fn (@TypeOf(ctx), Seg) error{OutOfMemory}!void) !void {
-        const gx0 = self.gridOf(box.min_x);
-        const gx1 = self.gridOf(box.max_x);
-        const gy0 = self.gridOf(box.min_y);
-        const gy1 = self.gridOf(box.max_y);
+        const gx0, const gx1, const gy0, const gy1 = self.bucketsOf(box);
         var gx = gx0;
         while (gx <= gx1) : (gx += 1) {
             var gy = gy0;
@@ -1263,6 +1272,23 @@ pub const EdgeGrid = struct {
         return if (pointInEvenOddF(self.covered, cx, cy)) .empty else .full;
     }
 };
+
+test "a box far larger than the grid is as quick as a small one, and gives the same answer" {
+    const t = std.testing;
+    var ring = [_]Pt{ .{ .x = -64, .y = -64 }, .{ .x = 4160, .y = -64 }, .{ .x = 4160, .y = 4160 }, .{ .x = -64, .y = 4160 } };
+    var rings = [_][]Pt{&ring};
+    var g = try EdgeGrid.init(t.allocator, &rings, 512);
+    defer g.deinit();
+    const far = 1 << 40;
+    // With a look into each bucket of this box the test has no end.
+    try t.expect(g.crossesBox(.{ .min_x = 1000, .min_y = 1000, .max_x = far, .max_y = far }));
+    try t.expect(!g.crossesBox(.{ .min_x = 5000, .min_y = -far, .max_x = far, .max_y = far }));
+    try t.expect(g.crossesBox(.{ .min_x = -far, .min_y = -far, .max_x = far, .max_y = far }));
+    try t.expect(!g.crossesBox(.{ .min_x = 1000, .min_y = 1000, .max_x = 2000, .max_y = 2000 }));
+    var none = try EdgeGrid.init(t.allocator, &.{}, 512);
+    defer none.deinit();
+    try t.expect(!none.crossesBox(.{ .min_x = -far, .min_y = -far, .max_x = far, .max_y = far }));
+}
 
 /// Does segment a→b intersect the axis-aligned box (interior or boundary)?
 fn segIntersectsBox(a: Pt, b: Pt, box: Box) bool {
