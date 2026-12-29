@@ -572,6 +572,155 @@ proc fetch {argv} {
     download [lindex [readManifest $manifest] 0] $cache
 }
 
+# The candidates in turns: the first one of each chart, then the second one of
+# each chart, and so on.
+proc chartsInTurn {cand} {
+    set n [dict create]
+    set turns {}
+    foreach c $cand {
+        dict incr n [lindex $c 1]
+        lappend turns [list [dict get $n [lindex $c 1]] $c]
+    }
+    lmap t [lsort -index 0 -integer $turns] {lindex $t 1}
+}
+
+# The first $need candidates of each item that the engine really draws with the
+# settings of the app. The rules also name an item that the picture does not
+# have, such as a digit of a depth below the symbol of a danger. Each case gets
+# the place where the item stands in the picture. A withdrawn chart is only for
+# an item with no other place.
+proc pickDrawn {cands bake} {
+    global need
+    set cases [dict create]
+    set old [dict create]
+    dict for {key -} $cands {dict set cases $key {}; dict set old $key {}}
+    for {set from 0; set step 8} 1 {incr from $step; set step 40} {
+        set ask {}
+        dict for {key cand} $cands {
+            if {[llength [dict get $cases $key]] >= $need} continue
+            foreach c [lrange $cand $from [expr {$from + $step - 1}]] {
+                lappend ask [list $key $c [file join $bake [lindex $c 1] [lindex $c 1].pmtiles]]
+            }
+        }
+        if {![llength $ask]} break
+        foreach a $ask line [drawnCases $ask $bake] {
+            lassign $a key c
+            lassign $line n lon lat withdrawn
+            if {!$n} continue
+            lassign $c clutter name lon0 lat0 variant z
+            set c [list $clutter $name $lon $lat $variant $z $lon0 $lat0]
+            if {$withdrawn} {
+                dict lappend old $key $c
+            } elseif {[llength [dict get $cases $key]] < $need && ![shown [dict get $cases $key] $c]} {
+                dict lappend cases $key $c
+            }
+        }
+    }
+    dict for {key pick} $cases {
+        foreach c [dict get $old $key] {
+            if {[llength $pick] >= $need} break
+            if {![shown $pick $c]} {lappend pick $c}
+        }
+        dict set cases $key $pick
+        if {![llength $pick] && [llength [dict get $cands $key]]} {log "no picture has $key: [llength [dict get $cands $key]] places"}
+    }
+    return $cases
+}
+
+# True when a case of the pick is the same: the same variant, less than 32 px
+# away.
+proc shown {pick c} {
+    lassign $c - name lon lat variant z
+    lassign [worldPx $lon $lat $z] x y
+    foreach p $pick {
+        if {[lindex $p 1] ne $name || [lindex $p 4] ne $variant} continue
+        lassign [worldPx [lindex $p 2] [lindex $p 3] $z] px py
+        if {hypot($px - $x, $py - $y) < 32} {return 1}
+    }
+    return 0
+}
+
+# Writes the archives: the tiles of the views of each chart. Returns the count
+# of the archives, of the tiles, and of the bytes.
+proc writeArchives {cases bake out} {
+    global viewW viewH
+    set tiles [dict create]
+    dict for {key pick} $cases {
+        foreach c $pick {
+            lassign $c - name lon lat variant z lon0 lat0
+            # The engine moves the sign of a large area into the view. It reads
+            # the sign from the tile of its place in the chart.
+            foreach {vlon vlat} [list $lon $lat $lon0 $lat0] {
+                lassign [worldPx $vlon $vlat $z] x y
+                set x0 [expr {int(floor(($x - $viewW / 2.0) / 512))}]
+                set x1 [expr {int(floor(($x + $viewW / 2.0) / 512))}]
+                set y0 [expr {int(floor(($y - $viewH / 2.0) / 512))}]
+                set y1 [expr {int(floor(($y + $viewH / 2.0) / 512))}]
+                for {set tx $x0} {$tx <= $x1} {incr tx} {
+                    for {set ty $y0} {$ty <= $y1} {incr ty} {dict lappend tiles $name [tileId $z $tx $ty]}
+                }
+            }
+        }
+    }
+    set bytes 0
+    set ntiles 0
+    foreach f [glob -nocomplain -directory $out *.pmtiles] {file delete $f}
+    dict for {name ids} $tiles {
+        set path [file join $bake $name $name.pmtiles]
+        if {![file exists $path]} {log "no archive for $name"; continue}
+        set src [pmOpen $path]
+        incr ntiles [pmWrite $src $ids [file join $out $name.pmtiles]]
+        close [dict get $src ch]
+        incr bytes [file size [file join $out $name.pmtiles]]
+    }
+    list [dict size $tiles] $ntiles $bytes
+}
+
+# The chart, the place, and the variant of a case in the index of the rules.
+proc indexPlace {c} {
+    lassign $c - name - - variant - lon0 lat0
+    list $name $lon0 $lat0 $variant
+}
+
+# The cases that the archives of OUT do not draw: an item, and the places of the
+# index.
+proc emptyCases {cases out} {
+    set bad [dict create]
+    set ask {}
+    dict for {key pick} $cases {
+        foreach c $pick {lappend ask [list $key $c [file join $out [lindex $c 1].pmtiles]]}
+    }
+    foreach a $ask line [drawnCases $ask $out] {
+        lassign $a key c
+        if {![lindex $line 0]} {dict lappend bad $key [indexPlace $c]}
+    }
+    return $bad
+}
+
+# Runs `tile57 cases drawn`. Each question is an item, a case, and an archive.
+proc drawnCases {ask dir} {
+    global root tile57
+    if {![llength $ask]} {return {}}
+    if {![llength [info commands ::symbology::cases::settings]]} {
+        uplevel #0 [list source [file join $root tools symbology app cases.tcl]]
+    }
+    set list [file join $dir drawn.txt]
+    set ch [open $list w]
+    foreach a $ask {
+        lassign $a key c path
+        lassign $c - name lon lat variant z
+        lassign [split $key :] kind id
+        # The app draws tiles of 512 px, one zoom level less than its picture.
+        set f [list $path $kind $id $lon $lat [expr {$z + 1}]]
+        dict for {k v} [symbology::cases::settings $id $variant day] {lappend f $k=$v}
+        puts $ch [join $f \t]
+    }
+    close $ch
+    set lines [split [exec $tile57 cases drawn $list] \n]
+    file delete $list
+    return $lines
+}
+
 proc build {argv} {
     global root env noaa tile57 need viewW viewH
     set out [file join $root zig-out catalogue]
@@ -633,10 +782,12 @@ proc build {argv} {
         }
     }
     # 4. Pick the cases.
-    set cases [dict create]
+    set cands [dict create]
+    set want [dict create]
     foreach it $items {
         lassign $it key wantN in
         if {$in ne ""} continue
+        dict set want $key $wantN
         set cand {}
         foreach p [expr {[dict exists $places $key] ? [dict get $places $key] : {}}] {
             lassign $p name lon lat variant
@@ -652,48 +803,39 @@ proc build {argv} {
             }
             lappend cand [list $clutter $name $lon $lat $variant $z]
         }
-        set cand [lsort -index 0 -integer [lsort -index 2 -real [lsort -index 1 $cand]]]
-        # Different charts first.
-        set pick {}
-        set used {}
-        foreach pass {0 1} {
-            foreach c $cand {
-                if {[llength $pick] >= $need} break
-                if {$c in $pick} continue
-                if {$pass == 0 && [lindex $c 1] in $used} continue
-                lappend pick $c
-                lappend used [lindex $c 1]
-            }
-        }
-        if {[llength $pick] != $wantN} {log "coverage: $key has [llength $pick] cases, the manifest has $wantN"}
-        dict set cases $key $pick
+        dict set cands $key [chartsInTurn [lsort -index 0 -integer [lsort -index 2 -real [lsort -index 1 $cand]]]]
     }
-    # 5. The archives: the tiles of the views of each chart.
+    set cases [pickDrawn $cands $bake]
+    # 5. The archives. A case that its own archive does not draw gives way to
+    # the next candidate.
     file mkdir $out
-    set tiles [dict create]
-    dict for {key pick} $cases {
-        foreach c $pick {
-            lassign $c - name lon lat variant z
-            lassign [worldPx $lon $lat $z] x y
-            set x0 [expr {int(floor(($x - $viewW / 2.0) / 512))}]
-            set x1 [expr {int(floor(($x + $viewW / 2.0) / 512))}]
-            set y0 [expr {int(floor(($y - $viewH / 2.0) / 512))}]
-            set y1 [expr {int(floor(($y + $viewH / 2.0) / 512))}]
-            for {set tx $x0} {$tx <= $x1} {incr tx} {
-                for {set ty $y0} {$ty <= $y1} {incr ty} {dict lappend tiles $name [tileId $z $tx $ty]}
-            }
+    foreach pass {1 2 3} {
+        set size [writeArchives $cases $bake $out]
+        set bad [emptyCases $cases $out]
+        if {![dict size $bad]} break
+        set again [dict create]
+        dict for {key places} $bad {
+            dict set again $key [lmap c [dict get $cands $key] {
+                if {[lrange $c 1 4] in $places} continue
+                set c
+            }]
+        }
+        set cands [dict merge $cands $again]
+        if {$pass < 3} {
+            set cases [dict merge $cases [pickDrawn $again $bake]]
+            continue
+        }
+        dict for {key places} $bad {
+            log "the archives do not show [llength $places] cases of $key"
+            dict set cases $key [lmap c [dict get $cases $key] {
+                if {[indexPlace $c] in $places} continue
+                set c
+            }]
         }
     }
-    set bytes 0
-    set ntiles 0
-    foreach f [glob -nocomplain -directory $out *.pmtiles] {file delete $f}
-    dict for {name ids} $tiles {
-        set path [file join $bake $name $name.pmtiles]
-        if {![file exists $path]} {log "no archive for $name"; continue}
-        set src [pmOpen $path]
-        incr ntiles [pmWrite $src $ids [file join $out $name.pmtiles]]
-        close [dict get $src ch]
-        incr bytes [file size [file join $out $name.pmtiles]]
+    dict for {key pick} $cases {
+        set n [dict get $want $key]
+        if {[llength $pick] != $n} {log "coverage: $key has [llength $pick] cases, the manifest has $n"}
     }
     # 6. The index.
     set rows {}
@@ -715,7 +857,8 @@ proc build {argv} {
     set ch [open [file join $out index.json] w]
     puts $ch "\[\n[join $rows ",\n"]\n\]"
     close $ch
-    log "[dict size $tiles] archives, $ntiles tiles, [format %.1f [expr {$bytes / 1e6}]] MB in $out"
+    lassign $size narchives ntiles bytes
+    log "$narchives archives, $ntiles tiles, [format %.1f [expr {$bytes / 1e6}]] MB in $out"
     inspectorCharts [file join $enc ENC_ROOT] $out
 }
 

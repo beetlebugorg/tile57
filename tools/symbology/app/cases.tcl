@@ -50,6 +50,7 @@ namespace eval symbology::cases {
     variable base {
         display_base 1 display_standard 1 display_other 1
         show_overscale 0 date_dependent 0 ignore_scamin 1
+        show_isolated_dangers_shallow 0
     }
     # Variant -> its setting.
     variable variants {
@@ -64,6 +65,7 @@ namespace eval symbology::cases {
     variable special {
         DANGER0[12] {safety_contour 30 safety_depth 30}
         SOUND[SG]* {safety_contour 30 safety_depth 30}
+        ISODGR01 {show_isolated_dangers_shallow 1}
         INFORM01 {show_inform_callouts 1}
         DQUAL* {data_quality 1}
         NODATA03 {data_quality 1}
