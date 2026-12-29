@@ -72,6 +72,8 @@ pub const Streams = struct {
     geo: ?[]const ?[][]s57.LonLat = null,
     /// The points that a tile keeps, as for the areas on the same edges.
     ranks: ?*const scene.PointRanks = null,
+    /// Parsed from these exact base streams for this portrayal pass.
+    prepared: ?scene.ParsedFeatures = null,
 };
 
 /// The two passes of the boundaries, as bits.
@@ -129,10 +131,80 @@ const Segment = struct {
     }
 };
 
+// Sort by the first longitude in small, sequential passes. All ties
+// still use the full comparator so that grouping, winner selection and
+// the order of cuts are identical for reversed and repeated segments.
+fn ordered(coord: i32) u32 {
+    return @as(u32, @bitCast(coord)) ^ 0x8000_0000;
+}
+fn sortSegments(a: Allocator, rows: []Segment) void {
+    if (rows.len < 1024 or rows.len > std.math.maxInt(u32))
+        return std.mem.sortUnstable(Segment, rows, {}, Segment.less);
+    for (rows[1..]) |v| {
+        if (v.ends[0] != rows[0].ends[0]) return bucketFirst(0, a, rows);
+    }
+    // A vertical run has a constant longitude. Latitude is then the
+    // first field that can distinguish two rows.
+    return bucketFirst(1, a, rows);
+}
+fn bucketFirst(comptime axis: usize, a: Allocator, rows: []Segment) void {
+    var hist: [4][256]u32 = @splat(@splat(0));
+    for (rows) |r| {
+        const x = ordered(r.ends[axis]);
+        inline for (0..4) |i| hist[i][(x >> (8 * i)) & 255] += 1;
+    }
+    var start: usize = 0;
+    while (start < 4 and hist[start][(ordered(rows[0].ends[axis]) >> @intCast(8 * start)) & 255] == rows.len) : (start += 1) {}
+    if (start == 4) return std.mem.sortUnstable(Segment, rows, {}, Segment.less);
+    const scratch = a.alloc(Segment, rows.len) catch return std.mem.sortUnstable(Segment, rows, {}, Segment.less);
+    defer a.free(scratch);
+    var src = rows;
+    var out = scratch;
+    inline for (0..4) |i| {
+        const h = &hist[i];
+        if (h[(ordered(src[0].ends[axis]) >> (8 * i)) & 255] != src.len) {
+            var pos: u32 = 0;
+            for (h) |*v| {
+                const count = v.*;
+                v.* = pos;
+                pos += count;
+            }
+            for (src) |r| {
+                const p = &h[(ordered(r.ends[axis]) >> (8 * i)) & 255];
+                out[p.*] = r;
+                p.* += 1;
+            }
+            const t = out;
+            out = src;
+            src = t;
+        }
+    }
+    if (src.ptr != rows.ptr) @memcpy(rows, src);
+    var i: usize = 0;
+    while (i < rows.len) {
+        const lo = i;
+        i += 1;
+        while (i < rows.len and rows[i].ends[axis] == rows[lo].ends[axis]) i += 1;
+        const n = i - lo;
+        if (n > 2) {
+            std.mem.sortUnstable(Segment, rows[lo..i], {}, Segment.less);
+        } else if (n == 2 and Segment.less({}, rows[lo + 1], rows[lo])) {
+            std.mem.swap(Segment, &rows[lo], &rows[lo + 1]);
+        }
+    }
+}
+
 /// Finds the hidden segments of `cell`. The result is in `out`, and the work
 /// memory is free at the return.
 pub fn build(out: Allocator, cell: *const s57.Cell, streams: Streams) !Cuts {
-    var arena = std.heap.ArenaAllocator.init(out);
+    return buildWithScratch(out, out, cell, streams);
+}
+
+/// The sort and the table of hidden segments are temporary. When the output
+/// lives in a chart arena, use its backing allocator for the work arena so
+/// these allocations can actually be returned before the chart is evicted.
+pub fn buildWithScratch(out: Allocator, scratch: Allocator, cell: *const s57.Cell, streams: Streams) !Cuts {
+    var arena = std.heap.ArenaAllocator.init(scratch);
     defer arena.deinit();
     const a = arena.allocator();
 
@@ -147,7 +219,9 @@ pub fn build(out: Allocator, cell: *const s57.Cell, streams: Streams) !Cuts {
         const plain: ?[]const u8 = if (f.prim == 3) (if (streams.plain) |p| (if (fi < p.len) p[fi] else null) else null) else null;
         const two = if (plain) |p| !std.mem.eql(u8, base, p) else false;
         const own = if (f.objl == 163) try symins.buildSyminsPortrayal(a, f) else null;
-        try addUses(a, &uses, cell, streams.geo, fi, own orelse try instructions.parse(a, base), if (two and own == null) SYMBOLIZED else SYMBOLIZED | PLAIN);
+        const ready = if (streams.prepared) |all| (if (fi < all.len) all[fi] else null) else null;
+        const drawing = own orelse if (ready) |parsed| parsed.base else try instructions.parse(a, base);
+        try addUses(a, &uses, cell, streams.geo, fi, drawing, if (two and own == null) SYMBOLIZED else SYMBOLIZED | PLAIN);
         if (two and own == null) try addUses(a, &uses, cell, streams.geo, fi, try instructions.parse(a, plain.?), PLAIN);
     }
 
@@ -156,7 +230,7 @@ pub fn build(out: Allocator, cell: *const s57.Cell, streams: Streams) !Cuts {
         if (part.len < 2) continue;
         for (part[0 .. part.len - 1], part[1..]) |p, q| try segments.append(a, .of(p, q, @intCast(i)));
     };
-    std.mem.sortUnstable(Segment, segments.items, {}, Segment.less);
+    sortSegments(a, segments.items);
 
     var hidden: Hidden = .empty;
     var losers: std.AutoArrayHashMapUnmanaged(u32, void) = .empty;
@@ -302,7 +376,8 @@ fn testCuts(a: Allocator, coast_scamin: []const u8, anch: []const u8, anch_plain
     base[line] = coast;
     @memset(plain, null);
     plain[area] = anch_plain;
-    return build(a, cell, .{ .base = base, .plain = plain });
+    // The assertions on the result run after the work arena has gone.
+    return buildWithScratch(a, std.testing.allocator, cell, .{ .base = base, .plain = plain });
 }
 
 const under = "ViewingGroup:26220;DrawingPriority:9;DisplayPlane:UnderRadar;LineInstruction:ACHARE51";
@@ -425,4 +500,39 @@ test "shared edge: a line that can be off hides nothing" {
     // An unsuppressed line stays under a higher one.
     const kept = "ViewingGroup:26220;DrawingPriority:9;LineStyle:_simple_,,0.64,CHRVID02;LineInstructionUnsuppressed:_simple_";
     try std.testing.expectEqual(0, (try testCuts(a, "", kept, null, over)).count());
+}
+
+test "signed longitude buckets keep the original total order on ties and extremes" {
+    const t = std.testing;
+    var random = std.Random.DefaultPrng.init(22);
+    const rng = random.random();
+    for ([_]usize{ 0, 1, 2, 33, 1023, 1024, 1025, 4096, 16385 }) |n| {
+        const rows = try t.allocator.alloc(Segment, n);
+        defer t.allocator.free(rows);
+        const ref = try t.allocator.alloc(Segment, n);
+        defer t.allocator.free(ref);
+        for (0..10) |kind| {
+            for (rows, 0..) |*r, i| {
+                const x: i32 = switch (kind) {
+                    0 => rng.int(i32),
+                    1 => 0,
+                    2 => if (i % 2 == 0) std.math.minInt(i32) else std.math.maxInt(i32),
+                    3 => @as(i32, rng.int(i8)) * 65536,
+                    4 => @as(i32, rng.int(u8)) - 128,
+                    5 => @as(i32, rng.int(u16)) * 64 - 1234567890,
+                    6 => if (i == n - 1) 1 else -1,
+                    7 => @intCast(n - i),
+                    8 => @intCast(i),
+                    else => @as(i32, rng.int(u8)) * 256,
+                };
+                r.* = .{ .ends = .{ x, rng.int(i32), rng.int(i32), rng.int(i32) }, .use = @intCast(i) };
+                if (i >= 3 and i % 3 == 0) r.ends = rows[i - 3].ends;
+                if (i >= 5 and i % 5 == 0) r.* = rows[i - 5];
+            }
+            @memcpy(ref, rows);
+            std.mem.sortUnstable(Segment, ref, {}, Segment.less);
+            sortSegments(t.allocator, rows);
+            try t.expectEqualSlices(Segment, ref, rows);
+        }
+    }
 }

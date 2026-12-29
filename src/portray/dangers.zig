@@ -6,6 +6,7 @@ const s57 = @import("s57");
 const adapter = @import("s101").adapter;
 const host = @import("host.zig");
 const Ctx = host.Ctx;
+const dispatch = @import("dispatch.zig");
 const pass = @import("pass.zig");
 
 /// Run the rules one time for each outcome of each danger, in one pass.
@@ -51,6 +52,8 @@ pub const Dangers = struct {
             const water = depthAttr(ad, "surroundingDepth");
             const own_edges = pass.readsQuality(cell, ad);
             out[ad.feature_index] = .{ .choice = .{ .depth = depth, .water = water, .sounding = sounding, .shoal = @splat(null), .deep = @splat(null) } };
+            var row = ad;
+            if (dispatch.engine != .lua and own_edges) try row.attachEdges(arena, cell);
             const kind = if (own_edges or cell.native or !danger_test.share_kinds) "" else pass.dedupKeyAny(arena, ad, cell.features[ad.feature_index], &referenced);
             if (kind.len > 0) {
                 const gop = try kinds.getOrPut(kind);
@@ -65,7 +68,7 @@ pub const Dangers = struct {
                 const contour = contourFor(o, depth, water) orelse continue;
                 for ([_]bool{ false, true }) |below| {
                     if (below and sounding == null) continue;
-                    try runs.append(arena, ad);
+                    try runs.append(arena, row);
                     try by_edge.append(arena, own_edges);
                     try settings.append(arena, .{
                         .safety_contour = contour,
@@ -99,7 +102,10 @@ pub const Dangers = struct {
         ctx.arena = arena;
         ctx.first = k;
         ctx.step = of;
-        try host.run(&ctx, rules_dir, .bake);
+        const engine = try dispatch.choose(rules_dir, false);
+        if (engine == .zig) return dispatch.dangers(&ctx, false);
+        if (dispatch.has_lua) try host.run(&ctx, rules_dir, .bake);
+        if (engine == .compare) try dispatch.dangers(&ctx, true);
     }
 
     /// The outcome of each danger, after all parts ran.

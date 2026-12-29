@@ -52,8 +52,9 @@ pub fn build(b: *std.Build) void {
     gen_run.addDirectoryArg(ztk_dep.path("src/render/raster/shaders"));
     ztk_mod.import_table.get("raster").?.addImport("prim_lanes", b.createModule(.{ .root_source_file = prim_lanes, .target = target, .optimize = optimize }));
 
-    // The tile57:: commands, on the same ztcl.
-    const tcl_mod = b.dependency("tile57_tcl", .{ .target = target, .optimize = optimize }).module("tile57_tcl");
+    // The tile57:: commands, on the same ztcl. The view shows the steps of a
+    // rule, and only the Lua rules have a trace.
+    const tcl_mod = b.dependency("tile57_tcl", .{ .target = target, .optimize = optimize, .@"lua-rules" = true }).module("tile57_tcl");
     tcl_mod.addImport("ztcl", ztcl_mod);
 
     // The files of app/ go into the program with @embedFile. The list of
@@ -122,7 +123,7 @@ fn web(b: *std.Build, step: *std.Build.Step, ztk_dep: *std.Build.Dependency, opt
     const engine: std.builtin.OptimizeMode = if (base.optimize == .debug) .debug else .fast;
     const wasi = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .wasi, .abi = .musl });
 
-    const tcl_mod = b.dependency("tile57_tcl", .{ .target = wasi, .optimize = engine }).module("tile57_tcl");
+    const tcl_mod = b.dependency("tile57_tcl", .{ .target = wasi, .optimize = engine, .@"lua-rules" = true }).module("tile57_tcl");
     if (engine != .debug) small(b, tcl_mod, base.optimize);
     tcl_mod.addImport("ztcl", base.ztcl);
     const commands = b.createModule(.{

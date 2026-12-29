@@ -17,7 +17,12 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
-    const tile57_mod = b.dependency("tile57", .{ .target = target, .optimize = optimize }).module("tile57");
+    const lua_rules = b.option(bool, "lua-rules", "Keep the Lua rules in tile57 too, for the rule trace (default: as tile57 decides)");
+
+    const tile57_mod = (if (lua_rules) |keep|
+        b.dependency("tile57", .{ .target = target, .optimize = optimize, .@"lua-rules" = keep })
+    else
+        b.dependency("tile57", .{ .target = target, .optimize = optimize })).module("tile57");
     // No ztcl import: the program adds its own.
     _ = b.addModule("tile57_tcl", .{
         .root_source_file = b.path("src/binding.zig"),

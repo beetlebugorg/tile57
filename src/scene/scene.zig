@@ -2847,6 +2847,7 @@ fn coveredPart(a: Allocator, covered: []const []const []const s57.LonLat, pivot:
         const ground = try pointRings(a, rings);
         if (!geometry.boolean.pointInEvenOdd(ground, pivot.lon_e7, pivot.lat_e7)) continue;
         const all = try pointRings(a, area);
+        if (@import("coverage_proof.zig").prove(ground, all)) return null;
         const past = try geometry.boolean.computeOr(a, all, ground, .diff, all);
         if (past.len == 0) return null;
         const part = try geometry.boolean.computeOr(a, all, ground, .intersect, all);

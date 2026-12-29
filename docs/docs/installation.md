@@ -97,7 +97,7 @@ The submodule command gets the IHO S-101 Portrayal Catalogue in `vendor/`. `zig 
 | `zig-out/bin/tile57` | The `tile57` program: bake, render, and inspect charts, and write the portrayal assets ([The CLI](cli.md)). |
 | `zig-out/lib/libtile57.a` | The static library of the [C API](c-api.md) (`include/tile57.h`). |
 
-The catalogue is necessary at build time only. `zig build` embeds the catalogue in the program with `@embedFile`: the Lua portrayal rules, the symbols, the line styles, the area fills, and the color profile. The build also compiles Lua 5.4 from `vendor/lua`, so the host needs no Lua.
+The catalogue is necessary at build time only. `zig build` embeds the catalogue in the program with `@embedFile`: the symbols, the line styles, the area fills, and the color profile. The portrayal rules are in Zig. A build for development also has the Lua rules of the catalogue, with Lua 5.4 from `vendor/lua`, so the host needs no Lua. In a release build, `-Dlua-rules` keeps them.
 
 ## Use the Zig package
 
@@ -120,9 +120,9 @@ The fetcher of Zig does not get git submodules. The package gets the portrayal c
 
 | Name | Description |
 |---|---|
-| `TILE57_S101_RULES` | A folder of S-101 portrayal rules for raw S-57 charts. The rules are in the program, so set this variable only to use another catalogue. It applies when a caller gives `NULL` (C) or `null` (Zig) for the rules folder. |
+| `TILE57_S101_RULES` | A folder of S-101 portrayal rules for raw S-57 charts. The rules are in the program, so set this variable only to use another catalogue. It needs a build with the Lua rules (`-Dlua-rules`). It applies when a caller gives `NULL` (C) or `null` (Zig) for the rules folder. |
 | `TILE57_FONT_FALLBACK` | A TrueType file or collection for the scripts that the embedded font does not have. `tile57 png`, `tile57 pdf`, and `tile57 ascii` read it ([Known limitations](limitations.md)). |
 
-On the command line, `--rules DIR` sets the rules folder of one command, and a CATALOG argument sets the catalogue of the asset commands. An explicit path has priority over the embedded catalogue. The rules run without the io, os, and debug libraries of Lua.
+On the command line, `--rules DIR` sets the rules folder of one command, and a CATALOG argument sets the catalogue of the asset commands. An explicit path has priority over the embedded catalogue. Own rules are Lua files, and they need a build with the Lua rules (`-Dlua-rules`). They run without the io, os, and debug libraries of Lua.
 
 Next: [Getting started](getting-started.md) bakes a chart and gets a tile.

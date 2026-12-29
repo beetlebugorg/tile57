@@ -895,6 +895,36 @@ fn randomChart(a: std.mem.Allocator, name: []const u8, c: Random) ![]const u8 {
 // view from the sources shows the same chart at each place as the one from the archives.
 // A picture from archives paints the border of a tile over the next one, so a wide chart can
 // lie up to 8 px over the edge of a finer one. This is at most 7 % of the picture.
+test "a live source waits for geometry without delaying cache export" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const data = try rectangleData(a, "TS5RANK1.000", -76.5, 180_000, false);
+    const plain = try Chart.openSourceFiles(.{ .base = data, .looked = true });
+    defer plain.deinit();
+    const source = plain.backend.cell.live.?;
+    try t.expect(source.ranks_pending);
+    try t.expectEqual(@as(usize, 0), source.ranks.count());
+    try t.expectError(error.Unsupported, plain.sourceCacheBytes(a));
+    const settings = Settings{};
+    try plain.prepareView(&settings);
+    try t.expect(!source.ranks_pending);
+    try t.expect(source.ranks.count() > 0);
+    try t.expectEqual(source.ranks.points.ptr, source.geometry.ranks.points.ptr);
+    const first = source.ranks.points.ptr;
+    try plain.prepareView(&.{ .safety_contour = 20 });
+    try t.expectEqual(first, source.ranks.points.ptr);
+    const cacheable = try Chart.openCachedSourceFiles(.{ .base = data, .looked = true }, &.{});
+    defer cacheable.deinit();
+    try t.expect(!cacheable.backend.cell.live.?.ranks_pending);
+    const bytes = try cacheable.sourceCacheBytes(a);
+    const hit = try Chart.openCachedSourceFiles(.{ .base = data, .looked = true }, bytes);
+    defer hit.deinit();
+    try t.expectEqual(.hit, hit.sourceCacheStatus());
+    try t.expect(!hit.backend.cell.live.?.ranks_pending);
+    try t.expectEqual(source.ranks.count(), hit.backend.cell.live.?.ranks.count());
+}
+
 test "random charts give the ground to the same one, from sources and from archives" {
     const io = std.Io.Threaded.global_single_threaded.io();
     const w = 160;
