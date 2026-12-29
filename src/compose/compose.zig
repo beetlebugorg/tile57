@@ -1671,7 +1671,7 @@ pub const ComposeSource = struct {
         const n = 16;
         for ([_]f64{ west, south, east, north }) |v| if (!(@abs(v) <= 360)) return 0;
         const wide = if (east < west) east + 360 - west else east - west;
-        if (!(north >= south) or wide > 360) return 0;
+        if (!(north >= south) or wide < 0 or wide > 360) return 0;
         var xs: [n]i64 = undefined;
         var ys: [n]i64 = undefined;
         for (&xs, &ys, 0..) |*x, *y, i| {

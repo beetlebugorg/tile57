@@ -150,6 +150,7 @@ test "the finest scale of a view counts a chart that waits, and ends at its edge
         .{ .box = .{ LON - 0.001 - 360, LAT - 0.001, LON + 0.001 - 360, LAT + 0.001 }, .want = 12_000 },
         // No view.
         .{ .box = .{ LON, LAT + 0.1, LON, LAT }, .want = 0 },
+        .{ .box = .{ LON + 360.001, LAT - 0.001, LON - 0.001, LAT + 0.001 }, .want = 0 },
         .{ .box = .{ std.math.nan(f64), LAT, LON, LAT }, .want = 0 },
     }) |c| {
         errdefer std.debug.print("view {any}\n", .{c.box});
