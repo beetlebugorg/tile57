@@ -85,9 +85,9 @@ pub const ClassInfo = struct {
 pub const Error = error{ UnknownObjectClass, UnknownAttribute, OutOfMemory };
 
 /// The S-101 classes of the S-57 classes that are no alias in the catalogue.
-/// The adapter gives these classes (`adapter.resolveClass`). TOPMAR has no
-/// S-101 class: the adapter puts it in the complex attribute `topmark` of
-/// the buoy or beacon.
+/// The adapter gives these classes (`adapter.resolveClass`). The adapter
+/// puts a TOPMAR in the complex attribute `topmark` of the buoy or beacon, and
+/// makes a Daymark of it where there is none.
 const routes = [_]struct { []const u8, []const []const u8 }{
     .{ "CTRPNT", &.{"Landmark"} },
     .{ "MORFAC", &.{ "Dolphin", "Bollard", "MooringTrot", "MooringBuoy", "Pile" } },
@@ -384,9 +384,9 @@ test "each class: the enumerations have names, and the adapter classes are in th
             try testing.expectEqual(x.source == .dropped, x.s101.len == 0);
         }
         // The class that the adapter gives a point feature with no
-        // attributes. A point BRIDGE or DAMCON becomes a Landmark, which is
-        // no alias of them.
-        if (std.mem.eql(u8, class, "BRIDGE") or std.mem.eql(u8, class, "DAMCON")) continue;
+        // attributes. A point BRIDGE or DAMCON becomes a Landmark, and a point
+        // PIPSOL an Obstruction or a Landmark. They are no aliases of these.
+        if (std.mem.eql(u8, class, "BRIDGE") or std.mem.eql(u8, class, "DAMCON") or std.mem.eql(u8, class, "PIPSOL")) continue;
         const code = adapter.resolveClass(.{ .rcnm = 100, .rcid = 1, .prim = 1, .objl = e.key_ptr.* }) orelse continue;
         for (info.s101) |c| {
             if (std.mem.eql(u8, c, code)) break;

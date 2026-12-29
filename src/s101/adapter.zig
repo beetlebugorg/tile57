@@ -175,6 +175,7 @@ const DepthArea = struct {
 };
 
 const OBJL_UNSARE: u16 = 154;
+const OBJL_PIPSOL: u16 = 94;
 const OBJL_CTNARE: u16 = 27;
 const ATTR_SORDAT: u16 = 147;
 
@@ -666,8 +667,8 @@ fn segmentLength(p: s57.LonLat, q: s57.LonLat) f64 {
 // S-57 encodes a buoy/beacon topmark as a SEPARATE TOPMAR point feature
 // co-located with its parent; S-101 models it as a complex attribute ON the
 // parent (read by the TOPMAR02 CSP). Index TOPMAR features by location so each
-// can be folded into its co-located parent, and drop the standalone TOPMAR
-// (it has no S-101 feature class and would portray as a magenta unknown mark).
+// can be folded into its co-located parent. A TOPMAR with no such parent, for
+// example on a light vessel or a pile, is a Daymark (S-65 §12.6).
 // Port of internal/engine/portrayal/s101topmark.go + s101/complex.go.
 
 const TopmarkData = struct { shape: []const u8, colour: []const u8 };
@@ -692,10 +693,23 @@ fn buildTopmarkIndex(a: std.mem.Allocator, cell: *const s57.Cell) !std.StringHas
     return idx;
 }
 
-// A buoy/beacon (or light float) carries a topmark — its S-101 rule reads
-// feature.topmark. Matched by S-57 acronym, like the Go isTopmarkParent.
-fn isTopmarkParent(objl: u16) bool {
-    const acr = catalogue.acronymByObjl(objl) orelse return false;
+/// The places of the objects that take the TOPMAR at their position.
+fn buildTopmarkParents(a: std.mem.Allocator, cell: *const s57.Cell) !std.StringHashMap(void) {
+    var places = std.StringHashMap(void).init(a);
+    for (cell.features) |f| {
+        if (!isTopmarkParent(f)) continue;
+        try places.put(try pointLocKey(a, cell.pointGeometry(f) orelse continue), {});
+    }
+    return places;
+}
+
+/// True when a TOPMAR at the position of `f` is a part of `f`: a buoy, a beacon,
+/// or a light float. An installation buoy takes it too, and S-101 has no topmark
+/// for that class, so it goes nowhere (S-65 §12.4.1).
+fn isTopmarkParent(f: s57.Feature) bool {
+    if (f.prim != 1) return false;
+    if (f.objl == s57.OBJL_MORFAC) return std.mem.eql(u8, resolveClass(f) orelse "", "MooringBuoy");
+    const acr = catalogue.acronymByObjl(f.objl) orelse return false;
     return std.mem.startsWith(u8, acr, "BOY") or
         std.mem.startsWith(u8, acr, "BCN") or
         std.mem.eql(u8, acr, "LITFLT");
@@ -705,7 +719,7 @@ fn isTopmarkParent(objl: u16) bool {
 /// one position, and the class of `f` has a topmark. The display draws it with
 /// `f`, so no drawing names the TOPMAR feature itself.
 pub fn isTopmarkOf(cell: *const s57.Cell, topmark: s57.Feature, f: s57.Feature) bool {
-    if (topmark.objl != s57.OBJL_TOPMAR or f.prim != 1 or !isTopmarkParent(f.objl)) return false;
+    if (topmark.objl != s57.OBJL_TOPMAR or !isTopmarkParent(f)) return false;
     const x = cell.pointGeometry(topmark) orelse return false;
     const y = cell.pointGeometry(f) orelse return false;
     return x.lon_e7 == y.lon_e7 and x.lat_e7 == y.lat_e7;
@@ -808,6 +822,13 @@ const IN_THE_WATER_CLASSES = [_][]const u8{
     "Building", "BuiltUpArea", "Crane",        "FortifiedStructure",
     "Landmark", "SiloTank",    "SlopeTopline", "WindTurbine",
 };
+/// True when the point `f` is on a land area. A point with no area below it is
+/// not on land.
+fn onLand(cell: *const s57.Cell, f: s57.Feature, land: *const DepthIndex) bool {
+    const pt = cell.pointGeometry(f) orelse return false;
+    return land.containsPoint(pt.lon(), pt.lat());
+}
+
 fn readsInTheWater(code: []const u8) bool {
     return listHasStr(&IN_THE_WATER_CLASSES, code);
 }
@@ -980,7 +1001,10 @@ fn resolveLightClass(f: s57.Feature) []const u8 {
 // single dropped value) yields "" and the caller omits the attribute.
 fn s65RemapValue(a: std.mem.Allocator, code: u16, v: []const u8) ![]const u8 {
     if (code == s57.ATTR_CONRAD) return if (hasListVal(v, 1) or hasListVal(v, 3)) "true" else if (hasListVal(v, 2)) "false" else "";
-    if (code != s57.ATTR_TECSOU and code != s57.ATTR_QUASOU and code != s57.ATTR_CATCBL) return v;
+    switch (code) {
+        s57.ATTR_TECSOU, s57.ATTR_QUASOU, s57.ATTR_CATCBL, s57.ATTR_CATSPM, s57.ATTR_CATACH, ATTR_CATREA, ATTR_CATPIP => {},
+        else => return v,
+    }
     var out = std.ArrayList(u8).empty;
     var it = std.mem.splitScalar(u8, v, ',');
     while (it.next()) |p| {
@@ -996,8 +1020,13 @@ fn s65RemapValue(a: std.mem.Allocator, code: u16, v: []const u8) ![]const u8 {
                 4, 5 => 10, // telephone, telegraph -> telecommunications cable
                 else => n,
             },
+            s57.ATTR_CATSPM => if (n == 9) 10 else n, // ODAS -> recording mark
+            s57.ATTR_CATACH => if (n == 9) 10 else n, // up to 24 hours -> a limited time
+            ATTR_CATREA => if (n == 26) 32 else n, // water skiing -> recreation
+            ATTR_CATPIP => if (n == 5) 7 else n, // bubbler system -> bubble curtain
             s57.ATTR_TECSOU => switch (n) {
-                6, 7 => null, // prohibited in S-101
+                6 => 18, // swept by wire-drag -> mechanically swept
+                7 => 15, // found by laser -> found by LIDAR
                 14 => 17, // computer generated -> hyperspectral imagery
                 else => n,
             },
@@ -1016,16 +1045,15 @@ fn s65RemapValue(a: std.mem.Allocator, code: u16, v: []const u8) ![]const u8 {
 }
 
 /// S-65 §2.2.3 QUAPOS -> qualityOfHorizontalMeasurement value map (Gap A.1). The raw
-/// S-57 QUAPOS enumerate is NOT a valid S-101 value as-is: 3/6/7/8/9/11 collapse to 4
-/// (approximate), 4 and 5 pass through unchanged, and 1 (surveyed) / 2 (unsurveyed) /
+/// S-57 QUAPOS enumerate is NOT a valid S-101 value as-is: each of 3 to 9 and 11
+/// becomes 4 (approximate), and 1 (surveyed) / 2 (unsurveyed) /
 /// 10 (precisely known) have no S-101 quality-of-horizontal-measurement equivalent and
 /// drop (null, as does the 0 "absent" aggregate). Applied to the featureQuapos
 /// aggregate; the low-accuracy dashed-line switch reads that raw aggregate directly
 /// (scene), so this remap only shapes the value carried in the adapted feature model.
 pub fn s65RemapQuapos(q: i32) ?i64 {
     return switch (q) {
-        3, 4, 6, 7, 8, 9, 11 => 4,
-        5 => 5,
+        3...9, 11 => 4,
         else => null, // 0 absent; 1/2/10 have no S-101 equivalent
     };
 }
@@ -1125,22 +1153,38 @@ fn firstListVal(csv: []const u8) i64 {
 // dropping them is both conformance-correct and crash-safe.
 const NATURE_OF_SURFACE_ALLOWED = [_]i64{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 14, 17, 18 };
 
+const max_natures = 32;
+
 /// NATSUR (nature of surface) is an S-57 list; S-101 models each value as its own
-/// surfaceCharacteristics complex instance carrying one natureOfSurface (shared
-/// enum, no value remap). SeabedArea's rule iterates feature.surfaceCharacteristics
+/// surfaceCharacteristics complex instance: one natureOfSurface (shared enum, no
+/// value remap), its term from NATQUA, and the number of layers above it. No seabed
+/// has more than max_natures. SeabedArea's rule iterates feature.surfaceCharacteristics
 /// and reads [i].natureOfSurface for the SEABED abbreviation text and rock-ledge
 /// fill; without this it silent-defaults to the plain fill. Off-list values drop.
 fn buildSurfaceCharacteristics(a: std.mem.Allocator, children: *std.ArrayList(ChildEntry), f: s57.Feature) !void {
-    const natsur = attrTrim(f, s57.ATTR_NATSUR);
-    if (natsur.len == 0) return;
-    var it = std.mem.splitScalar(u8, natsur, ',');
-    while (it.next()) |p| {
-        const t = std.mem.trim(u8, p, " ");
-        const n = std.fmt.parseInt(i64, t, 10) catch continue;
-        if (std.mem.indexOfScalar(i64, &NATURE_OF_SURFACE_ALLOWED, n) == null) continue;
-        const subs = try a.alloc(NameVal, 1);
-        subs[0] = .{ .name = "natureOfSurface", .value = t };
-        try appendChild(a, children, "surfaceCharacteristics", .{ .simple = subs });
+    // A slash begins the next layer down, and a comma the next nature in one layer.
+    // NATQUA has the same separators, so its values are at the same places.
+    var layers = std.mem.splitScalar(u8, attrTrim(f, s57.ATTR_NATSUR), '/');
+    var layer_terms = std.mem.splitScalar(u8, attrTrim(f, s57.ATTR_NATQUA), '/');
+    var depth: usize = 0;
+    var count: usize = 0;
+    while (layers.next()) |layer| : (depth += 1) {
+        var natures = std.mem.splitScalar(u8, layer, ',');
+        var terms = std.mem.splitScalar(u8, layer_terms.next() orelse "", ',');
+        while (natures.next()) |p| {
+            const term = std.mem.trim(u8, terms.next() orelse "", " ");
+            const t = std.mem.trim(u8, p, " ");
+            const n = std.fmt.parseInt(i64, t, 10) catch continue;
+            if (std.mem.indexOfScalar(i64, &NATURE_OF_SURFACE_ALLOWED, n) == null) continue;
+            if (count == max_natures) return;
+            count += 1;
+            const term_value = std.fmt.parseInt(u8, term, 10) catch 0;
+            var subs = std.ArrayList(NameVal).empty;
+            try subs.append(a, .{ .name = "natureOfSurface", .value = t });
+            if (term_value >= 1 and term_value <= 10) try subs.append(a, .{ .name = "natureOfSurfaceQualifyingTerms", .value = term });
+            try subs.append(a, .{ .name = "underlyingLayer", .value = try std.fmt.allocPrint(a, "{d}", .{depth}) });
+            try appendChild(a, children, "surfaceCharacteristics", .{ .simple = subs.items });
+        }
     }
 }
 
@@ -1160,14 +1204,16 @@ fn resolveMooringClass(f: s57.Feature) ?[]const u8 {
 }
 
 /// True when BOYSPP `f` marks a new wreck: a general warning mark (CATSPM 27)
-/// in blue and yellow (COLOUR 5,6) vertical stripes (COLPAT 2), with a
+/// in blue and yellow (COLOUR 5,6 or 6,5) vertical stripes (COLPAT 2), with a
 /// buoy shape that the S-101 class permits (BOYSHP 1 to 6). S-65 §12.4.1.1.
 fn isEmergencyWreckBuoy(f: s57.Feature) bool {
     const shape = firstListVal(attrTrim(f, s57.ATTR_BOYSHP));
     if (shape < 1 or shape > 6) return false;
     if (!isOnlyVal(attrTrim(f, s57.ATTR_CATSPM), 27)) return false;
     if (!isOnlyVal(attrTrim(f, s57.ATTR_COLPAT), 2)) return false;
-    return std.mem.eql(u8, attrTrim(f, s57.ATTR_COLOUR), "5,6");
+    // The order of two vertical stripes has no meaning.
+    const colour = attrTrim(f, s57.ATTR_COLOUR);
+    return std.mem.eql(u8, colour, "5,6") or std.mem.eql(u8, colour, "6,5");
 }
 
 const OBJL_NEWOBJ: u16 = 163;
@@ -1248,6 +1294,23 @@ fn isOnlyVal(csv: []const u8, want: i64) bool {
     return std.mem.indexOfScalar(u8, csv, ',') == null and firstListVal(csv) == want;
 }
 
+const ATTR_CATREA: u16 = 56;
+const ATTR_CATPIP: u16 = 47;
+
+/// The categories that S-57 has only as a note (S-65 §6.2.2 and §11.7.4).
+const note_categories = [_]struct { class: []const u8, note: []const u8, attr: []const u8, value: []const u8 }{
+    .{ .class = "Obstruction", .note = "Wave energy device", .attr = "categoryOfObstruction", .value = "12" },
+    .{ .class = "Obstruction", .note = "Underwater turbine", .attr = "categoryOfObstruction", .value = "20" },
+    .{ .class = "OffshoreProductionArea", .note = "Wave farm", .attr = "categoryOfOffshoreProductionArea", .value = "2" },
+    .{ .class = "OffshoreProductionArea", .note = "Current farm", .attr = "categoryOfOffshoreProductionArea", .value = "3" },
+};
+
+/// True when `attrs` has a value for `name`.
+fn hasValue(attrs: []const NameVal, name: []const u8) bool {
+    for (attrs) |at| if (std.mem.eql(u8, at.name, name)) return true;
+    return false;
+}
+
 /// True when INFORM of `f` is the note `text`. S-57 has no value for some objects of
 /// S-101, so the producer writes a fixed note, and S-65 gives the object its class or its
 /// category by it. The note must be the whole text: a longer text can say the opposite.
@@ -1316,6 +1379,9 @@ pub fn resolveClass(f: s57.Feature) ?[]const u8 {
         OBJL_VEGATN => if (f.prim != 2 and isMangrove(f)) return "Obstruction", // S-65 §4.7.11
         s57.OBJL_WEDKLP => if (f.prim != 2 and isOnlyVal(attrTrim(f, s57.ATTR_CATWED), 3)) return "Seagrass", // S-65 §7.2.2
         s57.OBJL_ACHARE, s57.OBJL_ACHBRT => if (isSmallCraftMooring(f)) return "MooringArea",
+        // The class of a pipeline is a line only. A point is an obstruction in the
+        // water, and adaptCell makes a landmark of it on land (S-65 §11.6.1).
+        OBJL_PIPSOL => if (f.prim == 1) return "Obstruction",
         s57.OBJL_BOYSPP => if (isEmergencyWreckBuoy(f)) return "EmergencyWreckMarkingBuoy",
 
         // CTRPNT (control point) has no S-101 class of its own; S-65 §4.3 re-models it
@@ -1668,19 +1734,27 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
     // TOPMAR features (built from the FULL feature set) fold into co-located
     // buoys/beacons below; the standalone features are then skipped.
     var topmark_index = try buildTopmarkIndex(a, cell);
+    const topmark_parents: std.StringHashMap(void) = if (topmark_index.count() == 0) .init(a) else try buildTopmarkParents(a, cell);
     const sector_index = try buildSectorIndex(a, cell);
     for (cell.features, 0..) |f, i| {
         // SOUNDG (objl 129) is emitted directly as a multipoint by scene
         // (bypassing portrayal), so don't portray it — it would just error on the
         // multipoint primitive the rule path doesn't model.
         if (f.objl == 129) continue;
-        // TOPMAR is folded into its co-located buoy/beacon as the topmark complex
-        // (below); the standalone feature has no S-101 class, so don't portray it.
-        if (f.objl == s57.OBJL_TOPMAR) continue;
         // S-57 object class -> S-101 feature class, including the attribute-dependent
         // aliases (LIGHTS, MORFAC, ADMARE, TSELNE/TSEZNE) and the meta classes (M_*);
         // an unmapped class is skipped.
-        const code = resolveClass(f) orelse continue;
+        const code = if (f.objl == s57.OBJL_TOPMAR) code: {
+            // A buoy or a beacon at the position has it as its topmark complex (below).
+            // On a light vessel, a pile, or anything else it is a mark of its own: S-65
+            // §12.6 names the first two, and no mark may go with no word about it.
+            const pt = cell.pointGeometry(f) orelse continue;
+            if (topmark_parents.contains(try pointLocKey(a, pt))) continue;
+            break :code "Daymark";
+        } else if (f.objl == OBJL_PIPSOL and f.prim == 1 and onLand(cell, f, &land_index))
+            "Landmark"
+        else
+            resolveClass(f) orelse continue;
         const prim = primitiveName(f.prim);
         if (prim.len == 0) continue;
         // S-65 Annex B §10.1.1: surface is NOT an allowable geometric primitive for
@@ -1747,6 +1821,10 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
                 // attribute so the adapted model never carries a value the class
                 // rejects. Precedes the value-level filters below.
                 if (isDroppedAttr(f.objl, at.code)) continue;
+                // A Wreck has a depth or a category, and not the two (S-65 §6.2.1). With
+                // the category "distributed remains" the drawing has no depth and is no
+                // isolated danger, however little water there is.
+                if (at.code == s57.ATTR_CATWRK and f.attrFloat(s57.ATTR_VALSOU) != null) continue;
                 // The class has its own category, built below.
                 if (at.code == s57.ATTR_CATPRA and std.mem.eql(u8, code, "OffshoreProductionArea")) continue;
                 // S-65 Annex B value-level conversion: some raw S-57 values are
@@ -1890,6 +1968,17 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
             } else try attrs.append(a, .{ .name = "categoryOfObstruction", .value = "21" });
         }
 
+        // A category that the chart gives stays: it can be that of a foul area.
+        for (note_categories) |n| {
+            if (!std.mem.eql(u8, code, n.class) or !hasNote(f, n.note) or hasValue(attrs.items, n.attr)) continue;
+            try attrs.append(a, .{ .name = n.attr, .value = n.value });
+        }
+
+        // An anchorage for explosives is a category of the cargo (S-65 §9.2.1).
+        if ((f.objl == s57.OBJL_ACHARE or f.objl == s57.OBJL_ACHBRT) and !std.mem.eql(u8, code, "MooringArea") and
+            hasListVal(attrTrim(f, s57.ATTR_CATACH), 4))
+            try attrs.append(a, .{ .name = "categoryOfCargo", .value = "7" });
+
         // The source date of a dredged area is the date of its depth (S-65 §5.5).
         if (std.mem.eql(u8, code, "DredgedArea")) {
             const date = try sourceDate(a, attrTrim(f, ATTR_SORDAT));
@@ -1934,6 +2023,18 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
             };
             if (mapped) |m| try attrs.append(a, .{ .name = "categoryOfLandmark", .value = m });
         }
+        // A point bridge and a point dam are landmarks of these categories (S-65
+        // §4.8.10 and §4.8.5). The rule draws the mark of a landmark with no symbol.
+        if (std.mem.eql(u8, code, "Landmark")) {
+            if (f.objl == s57.OBJL_BRIDGE) try attrs.append(a, .{ .name = "categoryOfLandmark", .value = "26" });
+            if (f.objl == s57.OBJL_DAMCON) try attrs.append(a, .{ .name = "categoryOfLandmark", .value = "27" });
+            const made = f.objl == s57.OBJL_CTRPNT or f.objl == s57.OBJL_DAMCON;
+            if (made and !hasValue(attrs.items, "visualProminence"))
+                try attrs.append(a, .{ .name = "visualProminence", .value = "2" });
+        }
+        // A post of a mooring is a pile of that category (S-65 §4.6.7.1).
+        if (f.objl == s57.OBJL_MORFAC and std.mem.eql(u8, code, "Pile") and hasListVal(attrTrim(f, s57.ATTR_CATMOR), 5))
+            try attrs.append(a, .{ .name = "categoryOfPile", .value = "8" });
 
         // LocalMagneticAnomaly writes valueOfLocalMagneticAnomaly[1].magneticAnomalyValue
         // beside its symbol. S-57 has no direction (east or west) for it, so
@@ -1962,7 +2063,7 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
         // TOPMAR folding: a co-located TOPMAR's shape/colour -> the parent's
         // S-101 `topmark` complex (read by the TOPMAR02 CSP, which picks the
         // topmark symbol from topmarkDaymarkShape). Mirrors s101/complex.go.
-        if (isTopmarkParent(f.objl)) {
+        if (isTopmarkParent(f) and !std.mem.eql(u8, code, "InstallationBuoy")) {
             if (cell.pointGeometry(f)) |pt| {
                 const key = try pointLocKey(a, pt);
                 if (topmark_index.get(key)) |tm| {
@@ -2021,11 +2122,10 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
         // aggregate of the edges. Expose it as the
         // S-101 qualityOfHorizontalMeasurement, remapped per S-65 §2.2.3 (the raw
         // S-57 QUAPOS enumerate is not a valid S-101 value — s65RemapQuapos drops
-        // 1/2/10 and collapses 3/6/7/8/9/11 to 4). The approximate-position dashed
+        // 1/2/10 and makes 4 of the others). The approximate-position dashed
         // line style is applied separately in the instruction-translation layer,
         // which reads the raw aggregate directly (scene cell.featureQuapos), so it
-        // is unaffected by this remap. The per-class permitted list still applies —
-        // Quality of Survey allows only 4 (§2.2.3.2), so a doubtful-position 5 drops.
+        // is unaffected by this remap. The per-class permitted list still applies.
         const quapos = if (f.prim == 1) cell.pointQuapos(f) else cell.featureQuapos(f);
         if (s65RemapQuapos(quapos)) |m| {
             const qv = try std.fmt.allocPrint(a, "{d}", .{m});
@@ -2651,22 +2751,18 @@ test "s65RemapValue: TECSOU/QUASOU S-65 value conversion" {
 
     // Non-remapped code passes through untouched.
     try std.testing.expectEqualStrings("5", try s65RemapValue(a, s57.ATTR_VALSOU, "5"));
-    // TECSOU: 6/7 drop, 14->17, list order preserved, in-list values kept.
-    try std.testing.expectEqualStrings("3", try s65RemapValue(a, s57.ATTR_TECSOU, "3,6"));
+    // TECSOU: 6->18, 7->15, 14->17, list order preserved, in-list values kept.
+    try std.testing.expectEqualStrings("3,18", try s65RemapValue(a, s57.ATTR_TECSOU, "3,6"));
     try std.testing.expectEqualStrings("17", try s65RemapValue(a, s57.ATTR_TECSOU, "14"));
-    try std.testing.expectEqualStrings("3,17", try s65RemapValue(a, s57.ATTR_TECSOU, "3,7,14"));
-    try std.testing.expectEqualStrings("", try s65RemapValue(a, s57.ATTR_TECSOU, "6,7")); // all dropped -> omit
+    try std.testing.expectEqualStrings("3,15,17", try s65RemapValue(a, s57.ATTR_TECSOU, "3,7,14"));
     // QUASOU: 5 dropped, others kept.
     try std.testing.expectEqualStrings("", try s65RemapValue(a, s57.ATTR_QUASOU, "5"));
     try std.testing.expectEqualStrings("6", try s65RemapValue(a, s57.ATTR_QUASOU, "6"));
 }
 
 test "s65RemapQuapos: S-65 §2.2.3 QUAPOS -> qualityOfHorizontalMeasurement map" {
-    // 3/6/7/8/9/11 -> 4 (approximate); 4 and 5 pass through; 1/2/10 (+ 0 absent) drop.
-    try std.testing.expectEqual(@as(?i64, 4), s65RemapQuapos(3));
-    try std.testing.expectEqual(@as(?i64, 4), s65RemapQuapos(4));
-    try std.testing.expectEqual(@as(?i64, 5), s65RemapQuapos(5));
-    for ([_]i32{ 6, 7, 8, 9, 11 }) |q| try std.testing.expectEqual(@as(?i64, 4), s65RemapQuapos(q));
+    // 3 to 9 and 11 -> 4 (approximate); 1/2/10 (+ 0 absent) drop.
+    for ([_]i32{ 3, 4, 5, 6, 7, 8, 9, 11 }) |q| try std.testing.expectEqual(@as(?i64, 4), s65RemapQuapos(q));
     for ([_]i32{ 0, 1, 2, 10 }) |q| try std.testing.expectEqual(@as(?i64, null), s65RemapQuapos(q));
 }
 
@@ -2736,7 +2832,7 @@ test "prohibited QUASOU=5 is dropped from an adapted Wreck" {
     const node_ref = [_]s57.SpatialRef{.{ .name = .{ .rcnm = s57.RCNM_VI, .rcid = 1 }, .ornt = 255 }};
     const attrs = [_]s57.Attr{
         .{ .code = s57.ATTR_QUASOU, .value = "5" }, // prohibited -> dropped
-        .{ .code = s57.ATTR_TECSOU, .value = "3,6" }, // 6 dropped -> "3"
+        .{ .code = s57.ATTR_TECSOU, .value = "3,6" }, // 6 becomes 18
     };
     const feats = [_]s57.Feature{
         .{ .rcnm = 100, .rcid = 1, .prim = 1, .objl = 159, .refs = &node_ref, .attrs = &attrs }, // WRECKS
@@ -2758,7 +2854,7 @@ test "prohibited QUASOU=5 is dropped from an adapted Wreck" {
     try std.testing.expectEqualStrings("Wreck", adapted[0].code);
     const root = adapted[0].root.resolve("").?;
     try std.testing.expect(root.simpleValue("qualityOfVerticalMeasurement") == null); // dropped
-    try std.testing.expectEqualStrings("3", root.simpleValue("techniqueOfVerticalMeasurement").?);
+    try std.testing.expectEqualStrings("3,18", root.simpleValue("techniqueOfVerticalMeasurement").?);
 }
 
 test "off-list enum values drop per the FC permitted-value list" {
@@ -3159,9 +3255,9 @@ test "inTheWater predicate: containsPoint over water and land indices" {
 
 /// A feature of `squaresCell`: a square with the corner (x, y) and the side `size`, or a
 /// point when `size` is 0.
-const TestShape = struct { objl: u16, x: f64, y: f64, size: f64 = 0, attrs: []const s57.Attr = &.{} };
+pub const TestShape = struct { objl: u16, x: f64, y: f64, size: f64 = 0, attrs: []const s57.Attr = &.{} };
 
-fn squaresCell(a: std.mem.Allocator, shapes: []const TestShape) !s57.Cell {
+pub fn squaresCell(a: std.mem.Allocator, shapes: []const TestShape) !s57.Cell {
     var nodes = std.AutoHashMap(u64, s57.LonLat).init(a);
     var edges = std.AutoHashMap(u32, usize).init(a);
     const vecs = try a.alloc(s57.VectorRecord, shapes.len);
@@ -3203,7 +3299,7 @@ test "a point has the position quality of its node" {
     const Case = struct { quapos: i32, want: ?[]const u8 };
     for ([_]Case{
         .{ .quapos = 4, .want = "4" }, // approximate
-        .{ .quapos = 5, .want = "5" }, // position doubtful
+        .{ .quapos = 5, .want = "4" }, // position doubtful
         .{ .quapos = 8, .want = "4" }, // reported, not confirmed
         .{ .quapos = 1, .want = null }, // surveyed
         .{ .quapos = 0, .want = null },
@@ -3474,13 +3570,13 @@ test "Gap D: M_SREL adapts to QualityOfSurvey with surveyDateRange (render-neutr
     try std.testing.expectEqual(@as(?[]const u8, null), root.simpleValue("dateEnd"));
 }
 
-test "Gap D: QualityOfSurvey restricts qualityOfHorizontalMeasurement to 4 (doubtful 5 drops)" {
+test "Gap D: QualityOfSurvey has qualityOfHorizontalMeasurement 4 for a doubtful edge" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
 
-    // A drawn VE edge with QUAPOS=5 (position doubtful): the aggregate remaps to 5,
-    // which the Quality of Survey permitted list [4] rejects — attribute absent.
+    // A drawn VE edge with QUAPOS=5 (position doubtful): the aggregate becomes 4,
+    // the one value that Quality of Survey permits (§2.2.3).
     const vectors = try a.alloc(s57.VectorRecord, 1);
     vectors[0] = .{ .rcnm = s57.RCNM_VE, .rcid = 10, .points = &.{}, .soundings = &.{}, .quapos = 5 };
     var edges = std.AutoHashMap(u32, usize).init(a);
@@ -3501,7 +3597,7 @@ test "Gap D: QualityOfSurvey restricts qualityOfHorizontalMeasurement to 4 (doub
     const adapted = try adaptCell(a, &cell);
     try std.testing.expectEqual(@as(usize, 1), adapted.len);
     try std.testing.expectEqualStrings("QualityOfSurvey", adapted[0].code);
-    try std.testing.expectEqual(@as(?[]const u8, null), adapted[0].root.simpleValue("qualityOfHorizontalMeasurement"));
+    try std.testing.expectEqualStrings("4", adapted[0].root.simpleValue("qualityOfHorizontalMeasurement").?);
 }
 
 test "NOBJNM becomes a featureName the portrayal can select" {

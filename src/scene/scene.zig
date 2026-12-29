@@ -132,7 +132,7 @@ const safconSyms = @import("render").sndfrm.safconSyms;
 const depthText = @import("render").sndfrm.depthText;
 const depthTrailer = @import("render").sndfrm.depthTrailer;
 
-/// SNDFRM04 quality flags for the whole feature: swept (TECSOU∈{4,18}) → B1 ring;
+/// SNDFRM04 quality flags for the whole feature: swept (TECSOU∈{4,6}, S-101 {4,18}) → B1 ring;
 /// low-accuracy (QUASOU∈{3,4,8,9}, no-bottom, or STATUS∈{18}) → C2/C3 ring.
 fn soundingQualityFlags(f: s57.Feature) struct { swept: bool, low_acc: bool } {
     const quasou = f.attr(s57.ATTR_QUASOU) orelse "";
@@ -145,7 +145,7 @@ fn soundingQualityFlags(f: s57.Feature) struct { swept: bool, low_acc: bool } {
     // into the generic low-accuracy set) so the no-bottom mark survives changes to it.
     const no_bottom = listHasAny(quasou, &.{5});
     return .{
-        .swept = listHasAny(f.attr(s57.ATTR_TECSOU) orelse "", &.{ 4, 18 }),
+        .swept = listHasAny(f.attr(s57.ATTR_TECSOU) orelse "", &.{ 4, 6, 18 }),
         .low_acc = no_bottom or listHasAny(quasou, &.{ 3, 4, 8, 9 }) or
             listHasAny(f.attr(s57.ATTR_STATUS) orelse "", &.{18}),
     };
@@ -5877,6 +5877,14 @@ test "QUASOU=5 no-bottom sounding draws the low-accuracy ring (S-65 DepthNoBotto
     try std.testing.expect(!q_ok.low_acc);
     try std.testing.expect(std.mem.startsWith(u8, try sndfrmSyms(a, "SOUNDG", 20.0, q_ok.swept, q_ok.low_acc, false), "SOUNDG"));
     try std.testing.expect(!std.mem.startsWith(u8, try sndfrmSyms(a, "SOUNDG", 20.0, q_ok.swept, q_ok.low_acc, false), "SOUNDGC2"));
+}
+
+test "a sounding that was swept by a diver or a wire has the bar below it" {
+    // 4 and 6 are of S-57. S-101 has 18 in the place of 6 (S-65 §2.2.3.5).
+    for ([_]struct { []const u8, bool }{ .{ "4", true }, .{ "6", true }, .{ "3,6", true }, .{ "18", true }, .{ "3", false }, .{ "1", false } }) |c| {
+        const f = s57.Feature{ .rcnm = 100, .rcid = 1, .prim = 1, .objl = 129, .attrs = &.{.{ .code = s57.ATTR_TECSOU, .value = c[0] }} };
+        try std.testing.expectEqual(c[1], soundingQualityFlags(f).swept);
+    }
 }
 
 test "DANGER01/02 on a VALSOU danger normalizes + tags danger_depth/sym_deep for the live safety-contour swap" {

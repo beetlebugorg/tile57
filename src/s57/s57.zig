@@ -809,6 +809,7 @@ pub const ATTR_CATPRA: u16 = 48; // category of production area -> also category
 pub const ATTR_CONRAD: u16 = 82; // radar conspicuous -> the boolean radarConspicuous
 pub const ATTR_CURVEL: u16 = 84; // current velocity (knots) -> speed.speedMaximum
 pub const ATTR_NATSUR: u16 = 113; // nature of surface (list) -> surfaceCharacteristics[].natureOfSurface
+pub const ATTR_NATQUA: u16 = 114; // terms for the nature of surface (list, by the same places)
 pub const ATTR_VALLMA: u16 = 175; // value of local magnetic anomaly (minutes; S-101 has degrees) -> valueOfLocalMagneticAnomaly.magneticAnomalyValue
 pub const ATTR_SECTR1: u16 = 136; // sector limit one -> sectorLimitOne.sectorBearing
 pub const ATTR_SECTR2: u16 = 137; // sector limit two -> sectorLimitTwo.sectorBearing
