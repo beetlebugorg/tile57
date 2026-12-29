@@ -719,7 +719,8 @@ fn buildTopmarkIndex(a: std.mem.Allocator, cell: *const s57.Cell) !std.StringHas
         if (f.objl != s57.OBJL_TOPMAR) continue;
         const pt = cell.pointGeometry(f) orelse continue;
         const shape = std.mem.trim(u8, f.attr(s57.ATTR_TOPSHP) orelse "", " ");
-        const colour = std.mem.trim(u8, f.attr(s57.ATTR_COLOUR) orelse "", " ");
+        const raw = attrTrim(f, s57.ATTR_COLOUR);
+        const colour = if (allNumbers(raw)) raw else "";
         if (shape.len == 0 and colour.len == 0) continue;
         try idx.put(try pointLocKey(a, pt), .{ .shape = shape, .colour = colour });
     }
@@ -1057,10 +1058,13 @@ fn ofClass(a: std.mem.Allocator, class: []const u8, simple: []const NameVal, chi
             continue;
         }
         const binding = bindingOf(bindings, attr.name) orelse for (bindings) |b| {
+            // The topmark of a buoy or a beacon is an object of its own in S-57.
+            if (std.mem.eql(u8, b.ref, "topmark")) continue;
             if (catalogue.isComplex(b.ref)) if (bindingOf(catalogue.bindings(b.ref), attr.name)) |part| break part;
         } else continue;
         // A complex attribute with the name of an S-57 attribute has its own node.
         const kind = catalogue.valueType(attr.name) orelse continue;
+        if (isOfColours(attr.name) and !allNumbers(attr.value)) continue;
         const value = if (std.mem.eql(u8, kind, "enumeration"))
             try numbersOf(a, attr.value, binding.upper == 1) orelse continue
         else
@@ -1092,6 +1096,18 @@ fn numbersOf(a: std.mem.Allocator, value: []const u8, first: bool) !?[]const u8 
     return if (out.items.len > 0) out.items else null;
 }
 
+fn isOfColours(name: []const u8) bool {
+    return listHasStr(&.{ "colour", "colourPattern" }, name);
+}
+
+/// The colours of a mark or a light say in their order which one it is. With one of
+/// them lost, the others are another mark, so all of them count as absent.
+fn allNumbers(value: []const u8) bool {
+    var parts = std.mem.splitScalar(u8, value, ',');
+    while (parts.next()) |part| _ = std.fmt.parseInt(u16, std.mem.trim(u8, part, " "), 10) catch return value.len == 0;
+    return true;
+}
+
 fn bindingOf(bindings: []const catalogue.Binding, name: []const u8) ?catalogue.Binding {
     for (bindings) |b| if (std.mem.eql(u8, b.ref, name)) return b;
     return null;
@@ -1115,7 +1131,11 @@ fn filterPermitted(a: std.mem.Allocator, class: []const u8, attr: []const u8, v:
             try out.appendSlice(a, t);
             continue;
         };
-        if (std.mem.indexOfScalar(i64, allowed, n) == null) continue; // off-list -> drop
+        if (std.mem.indexOfScalar(i64, allowed, n) == null) {
+            // One colour less is another mark (see allNumbers).
+            if (isOfColours(attr)) return "";
+            continue; // off-list -> drop
+        }
         if (out.items.len > 0) try out.append(a, ',');
         try out.appendSlice(a, t);
     }
@@ -1451,7 +1471,8 @@ fn buildLightSectors(a: std.mem.Allocator, children: *std.ArrayList(ChildEntry),
     var ls = NodeBuilder{ .a = a };
     // colour / lightVisibility are S-57 list values; addSimple stores the raw value and
     // the host splits it by the catalogue value type (== Go splitValue).
-    try ls.addSimple("colour", attrTrim(f, s57.ATTR_COLOUR));
+    const colour = attrTrim(f, s57.ATTR_COLOUR);
+    if (allNumbers(colour)) try ls.addSimple("colour", colour);
     try ls.addSimple("valueOfNominalRange", attrTrim(f, s57.ATTR_VALNMR));
     try ls.addSimple("lightVisibility", attrTrim(f, s57.ATTR_LITVIS));
 
@@ -2168,10 +2189,16 @@ test "a feature keeps only what its class has, with one value where S-101 has on
     const plants = try ofClass(a, "Vegetation", &.{ .{ .name = "categoryOfVegetation", .value = "16,13" }, .{ .name = "colour", .value = "4" } }, &.{});
     try std.testing.expectEqual(1, plants.simple.len);
     try std.testing.expectEqualStrings("16", plants.simple[0].value);
-    // A value that is no number is as absent.
-    const buoy = try ofClass(a, "LateralBuoy", &.{ .{ .name = "buoyShape", .value = "x" }, .{ .name = "colour", .value = "3,x,1" } }, &.{});
+    // A value that is no number is as absent. A list keeps its other parts, but a mark
+    // with one lost colour has no colours, because the others are another mark.
+    const buoy = try ofClass(a, "LateralBuoy", &.{ .{ .name = "buoyShape", .value = "x" }, .{ .name = "status", .value = "8,x,18" }, .{ .name = "colour", .value = "3,x,1" }, .{ .name = "colourPattern", .value = "1,,2" } }, &.{});
     try std.testing.expectEqual(1, buoy.simple.len);
-    try std.testing.expectEqualStrings("3,1", buoy.simple[0].value);
+    try std.testing.expectEqualStrings("8,18", buoy.simple[0].value);
+    try std.testing.expectEqualStrings("", try filterPermitted(a, "LateralBuoy", "colour", "3,99,1"));
+    try std.testing.expectEqualStrings("3,1", try filterPermitted(a, "LateralBuoy", "colour", "3,1"));
+    try std.testing.expectEqual(0, (try ofClass(a, "LateralBuoy", &.{.{ .name = "topmarkDaymarkShape", .value = "1" }}, &.{})).simple.len);
+    const good = try ofClass(a, "LateralBuoy", &.{.{ .name = "colour", .value = "3, 1" }}, &.{});
+    try std.testing.expectEqualStrings("3,1", good.simple[0].value);
     // The rule of a tidal stream reads the angle on the feature.
     const stream = try ofClass(a, "TidalStreamFloodEbb", &.{.{ .name = "orientationValue", .value = "90" }}, &.{});
     try std.testing.expectEqualStrings("90", stream.simple[0].value);

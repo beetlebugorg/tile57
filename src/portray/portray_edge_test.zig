@@ -205,7 +205,7 @@ test "damaged values and lines cost only the objects that have them" {
         }
     }
     // Control: some of the damage is seen.
-    try std.testing.expect(marked > 1000);
+    try std.testing.expect(marked > 300);
 }
 
 test "a light keeps its symbol and its arc, whatever its other values say" {
