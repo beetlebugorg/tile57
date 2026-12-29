@@ -127,7 +127,7 @@ pub const table = std.StaticStringMap(Class).initComptime(.{
     .{ "LightFlareAndDescription", Class{ .shapes = "", .reads = "colour flareBearing height lightCharacteristic rhythmOfLight signalGeneration signalGroup signalPeriod status valueOfNominalRange" } },
     .{ "LightFloat", Class{ .shapes = "P", .reads = "topmark topmarkDaymarkShape" } },
     .{ "LightFogDetector", Class{ .shapes = "P", .reads = "colour flareBearing height lightCharacteristic rhythmOfLight signalGeneration signalGroup signalPeriod status valueOfNominalRange" } },
-    .{ "LightSectored", Class{ .shapes = "P", .reads = "categoryOfLight colour height lightCharacteristic lightVisibility orientation orientationValue sectorCharacteristics signalGroup signalPeriod status valueOfNominalRange" } },
+    .{ "LightSectored", Class{ .shapes = "P", .reads = "categoryOfLight colour height lightCharacteristic lightVisibility moireEffect orientation orientationValue sectorArcExtension sectorBearing sectorCharacteristics sectorInformation sectorLimitOne sectorLimitTwo sectorLineLength signalGroup signalPeriod status valueOfNominalRange" } },
     .{ "LightVessel", Class{ .shapes = "P" } },
     .{ "LocalDirectionOfBuoyage", Class{ .shapes = "S", .reads = "marksNavigationalSystemOf orientationValue" } },
     .{ "LocalMagneticAnomaly", Class{ .shapes = "PCS", .reads = "valueOfLocalMagneticAnomaly" } },

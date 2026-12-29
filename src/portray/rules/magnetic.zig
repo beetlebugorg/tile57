@@ -54,7 +54,7 @@ fn anomaly(out: *c.Stream, shape: Shape, root: anytype, plain: bool) c.Error!voi
         var directed = true;
         var complete = true;
         for (nodes) |node| {
-            try c.check(node.simple, &.{ "magneticAnomalyValue", "referenceDirection" });
+            try c.checkFor("LocalMagneticAnomaly", node.simple, &.{ "magneticAnomalyValue", "referenceDirection" });
             if (!known(node)) complete = false;
             if (try c.code(node.simple, "referenceDirection") == null) directed = false;
         }

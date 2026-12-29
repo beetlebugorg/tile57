@@ -87,7 +87,7 @@ pub fn quality(out: *c.Stream, row: anytype, settings: c.Settings) c.Error!void 
                 try out.dates(zone.children);
                 for (zone.children) |part| dated = dated or c.eq(part.code, "fixedDateRange");
             }
-            try c.check(zone.simple, &.{"categoryOfZoneOfConfidenceInData"});
+            try c.checkFor("QualityOfBathymetricData", zone.simple, &.{"categoryOfZoneOfConfidenceInData"});
             const code = try c.code(zone.simple, "categoryOfZoneOfConfidenceInData");
             const pattern: []const u8 = if (code) |known| switch (known) {
                 1 => "DQUALA11",

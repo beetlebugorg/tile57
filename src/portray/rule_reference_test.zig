@@ -203,6 +203,13 @@ const Maker = struct {
             2 => try children.append(m.a, try m.child("fixedDateRange", &.{.{ "dateEnd", "20300101" }})),
             else => {},
         }
+        // The preparation of a chart gives each tidal stream a speed, an empty one if the
+        // chart has none.
+        if (std.mem.eql(u8, m.class, "TidalStreamFloodEbb")) {
+            for (children.items) |ch| {
+                if (std.mem.eql(u8, ch.code, "speed")) break;
+            } else try children.append(m.a, try m.child("speed", &.{}));
+        }
         // The catalogue says which attributes a class has. The preparation of a
         // chart drops the others.
         var n: usize = 0;
@@ -246,6 +253,151 @@ fn sameButPlace(got: Str, want: Str) bool {
         b = b[std.mem.indexOfScalar(u8, b, '#') orelse return false ..];
     }
     return std.mem.eql(u8, a, b);
+}
+
+/// Values that a chart can have for a simple attribute: each permitted one, and for a
+/// list all of them together.
+fn samples(a: std.mem.Allocator, class: Str, b: s101.catalogue.Binding) ![]const Str {
+    const name = b.ref;
+    const kind = s101.catalogue.valueType(name) orelse "text";
+    var out = std.ArrayList(Str).empty;
+    if (std.mem.eql(u8, kind, "enumeration")) {
+        const all = s101.catalogue.permittedValues(class, name) orelse &[_]i64{1};
+        for (all) |v| try out.append(a, try std.fmt.allocPrint(a, "{d}", .{v}));
+        if (b.upper != 1 and all.len > 1) try out.append(a, try std.mem.join(a, ",", out.items));
+        return out.items;
+    }
+    if (std.mem.eql(u8, name, "signalGroup")) return a.dupe(Str, &.{ "(2)", "(2)(1)", "()(1)" });
+    if (std.mem.eql(u8, kind, "boolean")) return a.dupe(Str, &.{ "true", "false" });
+    if (std.mem.eql(u8, kind, "integer")) return a.dupe(Str, &.{ "0", "3" });
+    if (std.mem.eql(u8, kind, "real")) return a.dupe(Str, &.{ "0", "3.5" });
+    if (std.mem.indexOf(u8, kind, "ate") != null) return a.dupe(Str, &.{ "20200131", "2019----" });
+    return a.dupe(Str, &.{"Alpha"});
+}
+
+/// A row for each value that one attribute of a class can have, also inside of a complex
+/// attribute. `around` has the complex attributes that hold it, the outer one first.
+/// Beside it are only the attributes that each of its holders must have.
+fn eachAttribute(a: std.mem.Allocator, class: Str, around: []const Str, rows: *std.ArrayList(portray.Adapted)) !void {
+    const holder = if (around.len == 0) class else around[around.len - 1];
+    for (s101.catalogue.bindings(holder)) |b| {
+        if (s101.catalogue.isComplex(b.ref)) {
+            if (in(around, b.ref)) continue;
+            const deeper = try std.mem.concat(a, Str, &.{ around, &.{b.ref} });
+            try eachAttribute(a, class, deeper, rows);
+            continue;
+        }
+        for (try samples(a, class, b)) |value| {
+            const own = [_]Pair{.{ .name = b.ref, .value = value }};
+            var node = try complete(a, class, holder, &own, &.{});
+            var i = around.len;
+            while (i > 0) {
+                i -= 1;
+                const child = [_]Child{.{ .code = around[i], .nodes = try a.dupe(Node, &.{node}) }};
+                node = try complete(a, class, if (i == 0) class else around[i - 1], &.{}, &child);
+            }
+            for ([_]Str{ "Point", "Curve", "Surface" }) |primitive| {
+                if (!portray.rule_reads.accepts(class, primitive)) continue;
+                try rows.append(a, .{ .feature_index = rows.items.len, .code = class, .primitive = primitive, .root = node });
+            }
+        }
+    }
+}
+
+/// A node with what it must have besides the given attributes.
+fn complete(a: std.mem.Allocator, class: Str, holder: Str, simple: []const Pair, children: []const Child) error{OutOfMemory}!Node {
+    var pairs = std.ArrayList(Pair).empty;
+    var nodes = std.ArrayList(Child).empty;
+    try pairs.appendSlice(a, simple);
+    try nodes.appendSlice(a, children);
+    for (s101.catalogue.bindings(holder)) |b| {
+        if (b.lower == 0) continue;
+        for (simple) |p| {
+            if (std.mem.eql(u8, p.name, b.ref)) break;
+        } else for (children) |ch| {
+            if (std.mem.eql(u8, ch.code, b.ref)) break;
+        } else if (s101.catalogue.isComplex(b.ref)) {
+            const node = try complete(a, class, b.ref, &.{}, &.{});
+            try nodes.append(a, .{ .code = b.ref, .nodes = try a.dupe(Node, &.{node}) });
+        } else {
+            const all = try samples(a, class, b);
+            if (all.len != 0) try pairs.append(a, .{ .name = b.ref, .value = all[0] });
+        }
+    }
+    return .{ .simple = pairs.items, .children = nodes.items };
+}
+
+/// A TextPlacement is only a place for the text of another object, and has no drawing.
+fn drawnElsewhere(class: Str) bool {
+    return in(&elsewhere, class) or std.mem.eql(u8, class, "TextPlacement");
+}
+
+test "every native rule reads each attribute that its class can have" {
+    s101.catalogue.warmUp() catch return error.OutOfMemory;
+    var classes: usize = 0;
+    var missed: usize = 0;
+    for (s101.catalogue.featureCodes()) |class| {
+        if (drawnElsewhere(class)) continue;
+        classes += 1;
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var rows = std.ArrayList(portray.Adapted).empty;
+        try eachAttribute(a, class, &.{}, &rows);
+        for (rows.items) |row| if (!try portray.readable(a, row, .{})) {
+            missed += 1;
+            std.debug.print("UNREAD {s} {s} ", .{ class, row.primitive });
+            print(row.root, 0);
+            std.debug.print("\n", .{});
+        };
+    }
+    try std.testing.expect(classes > 150);
+    try std.testing.expectEqual(0, missed);
+}
+
+test "each attribute that a class can have draws the same with the native rules" {
+    if (portray.engine != .lua) return error.SkipZigTest;
+    portray.setQuiet(true);
+    const gpa = std.testing.allocator;
+    s101.catalogue.warmUp() catch return error.OutOfMemory;
+    var different: usize = 0;
+    for (s101.catalogue.featureCodes()) |class| {
+        if (drawnElsewhere(class)) continue;
+        var arena = std.heap.ArenaAllocator.init(gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var rows = std.ArrayList(portray.Adapted).empty;
+        try eachAttribute(a, class, &.{}, &rows);
+        if (rows.items.len == 0) continue;
+        var b = try s57.write.Builder.init(gpa, .{ .dsnm = "TEST01.000", .isdt = "20261221", .params = .{ .cscl = 12000 } });
+        defer b.deinit();
+        const code = try b.objectCode("LNDMRK");
+        for (rows.items, 0..) |*row, i| {
+            const at = .{ @as(f64, @floatFromInt(i)) * 0.01, 10.0 };
+            _ = try b.point(code, .{ .lon = at[0], .lat = at[1] }, &.{});
+            const points = try a.alloc([3]f64, 1);
+            points[0] = .{ at[0], at[1], 0 };
+            row.points = points;
+        }
+        const cell = try s57.parseCell(a, try b.write(a, null));
+        for (0..4) |mode| {
+            const out = try portray.bothEngines(a, &cell, rows.items, .{
+                .radar_overlay = mode & 1 != 0,
+                .simplified_symbols = mode & 1 != 0,
+                .plain_boundaries = mode & 2 != 0,
+                .full_light_lines = mode & 2 != 0,
+                .shared_edges = false,
+            });
+            for (rows.items, out.native, out.reference) |row, got, want| {
+                if (sameButPlace(got, want orelse "")) continue;
+                different += 1;
+                std.debug.print("ONE {s} {s} mode {d}: ", .{ class, row.primitive, mode });
+                print(row.root, 0);
+                std.debug.print("\n   want {s}\n   have {s}\n", .{ want orelse "", got });
+            }
+        }
+    }
+    try std.testing.expectEqual(0, different);
 }
 
 test "made-up features of every class draw the same with the native rules" {

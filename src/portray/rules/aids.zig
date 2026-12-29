@@ -224,8 +224,7 @@ fn buoy(buf: *[8]u8, kind: Kind, shape: u16, purpose: Purpose, col: Colours, sim
 const fixed_topmarks = [_]u8{ 0, 22, 24, 30, 32, 33, 34, 85, 86, 36, 28, 27, 14, 25, 26, 88, 87, 0, 30, 33, 34, 33, 34, 34, 22, 24, 30, 86, 89, 22, 86, 14, 30 };
 const floating_topmarks = [_]u8{ 0, 2, 4, 10, 12, 13, 14, 65, 17, 16, 8, 7, 14, 5, 6, 0, 0, 0, 10, 13, 14, 13, 14, 14, 2, 4, 10, 17, 18, 2, 17, 14, 10 };
 
-fn topmark(out: *Stream, fixed: bool, group: Str, children: anytype, settings: c.Settings) Error!void {
-    if (settings.simplified_symbols) return;
+pub fn topmark(out: *Stream, fixed: bool, group: Str, children: anytype) Error!void {
     for (children) |child| {
         if (!c.eq(child.code, "topmark")) continue;
         if (child.nodes.len != 1) return error.Unsupported;
@@ -279,7 +278,7 @@ pub fn draw(out: *Stream, kind: Kind, _: usize, row: anytype, s: c.Settings) Err
     if (!vessel) try out.add("Hover:true");
     try out.start(group, 24, s.plane());
     try out.print("PointInstruction:{s}", .{mark});
-    if (kind != .InstallationBuoy and kind != .LightVessel) try topmark(out, fixed, group, row.root.children, s);
+    if (kind != .InstallationBuoy and kind != .LightVessel and !s.simplified_symbols) try topmark(out, fixed, group, row.root.children);
     if (notes.name) |name| {
         const x: Str = if (c.oneOf(mark, &.{ "BOYSUP01", "BOYSUP03" }) or (kind == .SpecialPurposeGeneralBuoy and shape == 8 and !s.simplified_symbols)) "-7.02" else "-3.51";
         // The name goes lower at a tall mark that has no colour. At an

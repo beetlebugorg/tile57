@@ -51,7 +51,7 @@ pub fn draw(out: *c.Stream, row: anytype, s: c.Settings) c.Error!void {
     var buf: [256]u8 = undefined;
     var text = std.Io.Writer.fixed(&buf);
     for (surfaces) |node| {
-        try c.check(node.simple, &.{ "natureOfSurface", "natureOfSurfaceQualifyingTerms" });
+        try c.checkFor("SeabedArea", node.simple, &.{ "natureOfSurface", "natureOfSurfaceQualifyingTerms" });
         const word = material(try c.code(node.simple, "natureOfSurface") orelse 0);
         if (word.len == 0) continue;
         text.print("{s}{s}", .{ if (text.end != 0) " " else "", word }) catch return error.Unsupported;

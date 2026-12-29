@@ -8,6 +8,7 @@
 const std = @import("std");
 const c = @import("common.zig");
 const span = @import("span.zig");
+const topmark = @import("aids.zig").topmark;
 const Stream = c.Stream;
 const Error = c.Error;
 const Str = []const u8;
@@ -250,7 +251,7 @@ pub fn draw(out: *Stream, kind: Kind, _: usize, row: anytype, s: c.Settings) Err
         st.group = "33020";
         st.commands = "LineInstruction:CLIFFSUB2";
     }
-    const notes = try c.Annotations.read(row.code, row.root, s.preferred_language, if (kind == .Canal) &span.complexes else if (kind == .DistanceMark) &.{"measuredDistanceValue"} else &.{});
+    const notes = try c.Annotations.read(row.code, row.root, s.preferred_language, if (kind == .Canal) &span.complexes else if (kind == .MooringBuoy) &.{"topmark"} else if (kind == .DistanceMark) &.{"measuredDistanceValue"} else &.{});
     if (st.scale) try out.scale(attrs, s);
     switch (st.hazard) {
         .none => {},
@@ -260,12 +261,13 @@ pub fn draw(out: *Stream, kind: Kind, _: usize, row: anytype, s: c.Settings) Err
     try out.start(st.group, st.priority, if (st.radar) s.plane() else "UnderRadar");
     const on_structure = kind == .DistanceMark and @hasField(@TypeOf(row), "on_structure") and row.on_structure;
     if (!on_structure) try out.add(st.commands);
+    if (kind == .MooringBuoy and shape == .Point) try topmark(out, false, st.group, row.root.children);
     if (kind == .DistanceMark) try distance(out, row.root.children, on_structure, value == 1);
     if (kind == .FogSignal and (value == 3 or value == 5 or value == 6)) {
         try out.add("LocalOffset:-14,-5;FontSize:10;FontColor:CHBLK;ViewingGroup:23,27080;DrawingPriority:24;TextInstruction:(man);ViewingGroup:27080;DrawingPriority:18");
     }
     if (kind == .Canal) {
-        const clearances = try span.Clearances.read(row.root.children);
+        const clearances = try span.Clearances.read(row.code, row.root.children);
         const name = notes.name orelse "";
         if (name.len != 0 or clearances.horizontal()) {
             try out.add("LocalOffset:0,0;TextAlignHorizontal:Center;TextAlignVertical:Center;FontColor:CHBLK");

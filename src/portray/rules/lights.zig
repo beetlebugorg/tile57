@@ -138,7 +138,6 @@ const Rhythm = struct {
     period: ?f64 = null,
 
     fn read(a: anytype) Error!Rhythm {
-        try c.check(a, &.{ "lightCharacteristic", "signalGroup", "signalPeriod" });
         return .{
             .characteristic = std.fmt.parseInt(u16, c.value(a, "lightCharacteristic") orelse "", 10) catch 0,
             .group = c.value(a, "signalGroup") orelse "",
@@ -288,7 +287,7 @@ pub fn draw(out: *Stream, kind: Kind, place: Placement, row: anytype, s: c.Setti
     const colours = try Colour.parse(c.value(a, "colour"));
     const major = try c.flag(a, "majorLight");
     const rhythm = if (rhythm_node) |node| blk: {
-        try c.checkNode(node, &.{ "lightCharacteristic", "signalGroup", "signalPeriod" }, &.{});
+        try c.checkNode(row.code, node, &.{ "lightCharacteristic", "signalGroup", "signalPeriod" }, &.{});
         break :blk try Rhythm.read(node.simple);
     } else Rhythm{};
     const generation = c.codes(8, a, "signalGeneration") catch std.StaticBitSet(8).empty;
@@ -388,7 +387,7 @@ fn obscured(raw: ?Str) Error!bool {
     return false;
 }
 
-fn arc(out: *Stream, start: f64, end: f64, range: ?f64, colour: Colour, hidden: bool, extended: bool) Error!void {
+fn arc(out: *Stream, start: f64, end: f64, ranges: [2]?f64, colour: Colour, hidden: bool, extended: bool) Error!void {
     const a = try opposite(start);
     var b = try opposite(end);
     if (b < a) b += 360;
@@ -397,8 +396,8 @@ fn arc(out: *Stream, start: f64, end: f64, range: ?f64, colour: Colour, hidden: 
     var dbuf: [32]u8 = undefined;
     const x = try geographic(&xbuf, a);
     const y = try geographic(&ybuf, b);
-    try drawRay(out, x, range, true);
-    try drawRay(out, y, range, false);
+    try drawRay(out, x, ranges[0], true);
+    try drawRay(out, y, ranges[1], false);
     try out.print("ArcByRadius:0,0,{d},{s},{s};AugmentedPath:LocalCRS,GeographicCRS,LocalCRS", .{ @as(u8, if (extended) 25 else 20), x, try geographic(&dbuf, b - a) });
     if (hidden) try out.add("LineInstruction:_simple_;ClearGeometry") else try arcStyle(out, colour.line());
 }
@@ -407,10 +406,9 @@ fn sector(out: *Stream, place: Placement, row: anytype, s: c.Settings) Error!voi
     const a = row.root.simple;
     const sc = try c.single(row.root.children, "sectorCharacteristics") orelse return;
     if (comptime !@hasField(@TypeOf(sc.*), "children")) return error.Unsupported;
-    try c.checkNode(sc, &.{ "lightCharacteristic", "signalGroup", "signalPeriod" }, &.{"lightSector"});
+    try c.checkNode(row.code, sc, &.{ "lightCharacteristic", "signalGroup", "signalPeriod" }, &.{"lightSector"});
     const ls = try c.single(sc.children, "lightSector") orelse return error.Unsupported;
-    try c.checkNode(ls, &.{ "colour", "valueOfNominalRange", "lightVisibility", "sectorArcExtension" }, &.{ "sectorLimit", "directionalCharacter" });
-    if (ls.children.len > 1) return error.Unsupported;
+    try c.checkNode(row.code, ls, &.{ "colour", "valueOfNominalRange", "lightVisibility", "sectorArcExtension" }, &.{ "sectorLimit", "directionalCharacter", "sectorInformation" });
     const desc = Description{
         .category = try Category.parse(c.value(a, "categoryOfLight")),
         .colours = try Colour.parseOnce(c.value(ls.simple, "colour")),
@@ -422,18 +420,22 @@ fn sector(out: *Stream, place: Placement, row: anytype, s: c.Settings) Error!voi
     const miles = Description.shown(desc.range) orelse 9;
     const range = if (miles < 0) 9 else miles;
     if (try c.single(ls.children, "sectorLimit")) |limits| {
-        try c.checkNode(limits, &.{}, &.{ "sectorLimitOne", "sectorLimitTwo" });
+        try c.checkNode(row.code, limits, &.{}, &.{ "sectorLimitOne", "sectorLimitTwo" });
         const first = try c.single(limits.children, "sectorLimitOne") orelse return error.Unsupported;
         const second = try c.single(limits.children, "sectorLimitTwo") orelse return error.Unsupported;
-        try c.checkNode(first, &.{"sectorBearing"}, &.{});
-        try c.checkNode(second, &.{"sectorBearing"}, &.{});
+        try c.checkNode(row.code, first, &.{ "sectorBearing", "sectorLineLength" }, &.{});
+        try c.checkNode(row.code, second, &.{ "sectorBearing", "sectorLineLength" }, &.{});
         const a1 = try scaled(c.value(first.simple, "sectorBearing") orelse return error.Unsupported);
         const a2 = try scaled(c.value(second.simple, "sectorBearing") orelse return error.Unsupported);
-        try arc(out, a1, a2, if (s.full_light_lines) range else null, desc.colours, try obscured(c.value(ls.simple, "lightVisibility")), try c.flag(ls.simple, "sectorArcExtension"));
+        // The chart can give each line its length. The second one is as long as
+        // the first without its own.
+        const one = if (s.full_light_lines) range else c.numberIf(first.simple, "sectorLineLength");
+        const two = if (s.full_light_lines) range else c.numberIf(second.simple, "sectorLineLength") orelse one;
+        try arc(out, a1, a2, .{ one, two }, desc.colours, try obscured(c.value(ls.simple, "lightVisibility")), try c.flag(ls.simple, "sectorArcExtension"));
     } else if (try c.single(ls.children, "directionalCharacter")) |dir| {
-        try c.checkNode(dir, &.{"moireEffect"}, &.{"orientation"});
+        try c.checkNode(row.code, dir, &.{"moireEffect"}, &.{"orientation"});
         const node = try c.single(dir.children, "orientation") orelse return error.Unsupported;
-        try c.checkNode(node, &.{"orientationValue"}, &.{});
+        try c.checkNode(row.code, node, &.{"orientationValue"}, &.{});
         const angle = if (c.value(node.simple, "orientationValue")) |raw| try scaled(raw) else null;
         try directional(out, angle, try c.flag(dir.simple, "moireEffect"), range, desc);
     } else {
@@ -441,18 +443,21 @@ fn sector(out: *Stream, place: Placement, row: anytype, s: c.Settings) Error!voi
     }
     try out.add("ClearGeometry");
     try desc.label(out, place, 24, false);
+    for (ls.children) |child| if (c.eq(child.code, "sectorInformation") and child.nodes.len != 0) {
+        try out.add("LocalOffset:0,0;ViewingGroup:27070,90020;DrawingPriority:24;PointInstruction:INFORM01");
+    };
 }
 
 test "a sector crosses north and a narrow arc survives a decimal reciprocal" {
     var out = Stream{};
     const red = try Colour.parse("3");
-    try arc(&out, 179.9, 180.1, 6, red, false, false);
+    try arc(&out, 179.9, 180.1, .{ 6, 6 }, red, false, false);
     try std.testing.expect(std.mem.indexOf(u8, out.slice(), "359.9,GeographicCRS,11112.0") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.slice(), "360.1,GeographicCRS,11112.0") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.slice(), "ArcByRadius:0,0,20,359.9,0.20000000000005") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.slice(), "LITRD") != null);
     out.len = 0;
-    try arc(&out, try scaled("180.931"), 359.5, null, red, true, false);
+    try arc(&out, try scaled("180.931"), 359.5, .{ null, null }, red, true, false);
     try std.testing.expect(std.mem.indexOf(u8, out.slice(), "ArcByRadius:0,0,20,0.93099999999998,178.569") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.slice(), "LITRD") == null);
 }

@@ -91,7 +91,7 @@ pub fn draw(out: *c.Stream, kind: Kind, id: usize, row: anytype, ctx: c.Settings
                 try out.add("ClearGeometry");
             }
         }
-        const clearances = try span.Clearances.read(row.root.children);
+        const clearances = try span.Clearances.read(row.code, row.root.children);
         const name = notes.name orelse "";
         if (name.len != 0 or clearances.horizontal()) {
             try out.add("TextAlignVertical:Center");

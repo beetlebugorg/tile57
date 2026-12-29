@@ -2034,8 +2034,6 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
                 // reads them. First the global value remaps (TECSOU/QUASOU), then the
                 // per-class permitted-value restriction. "" => every value dropped, so
                 // omit the attribute.
-                // S-101 has some attributes no more in a class: S-65 does not convert them.
-                if (!catalogue.classHasAttr(code, aname)) continue;
                 const tv = try s65RemapValue(a, at.code, v);
                 const pv = try filterPermitted(a, code, aname, tv);
                 if (pv.len > 0) try attrs.append(a, .{ .name = aname, .value = pv });

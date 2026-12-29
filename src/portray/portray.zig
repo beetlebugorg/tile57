@@ -74,6 +74,17 @@ comptime {
     _ = host;
 }
 
+/// True when the native rule of a row can read all of it. For tests.
+pub fn readable(arena: std.mem.Allocator, row: Adapted, ctx: Context) error{OutOfMemory}!bool {
+    const native = @import("native.zig");
+    var scratch = native.Stream{ .arena = arena };
+    _ = native.render(&scratch, 0, row, .fromContext(ctx)) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Unsupported => return false,
+    };
+    return true;
+}
+
 /// The stream of each row from the native rules, and from the reference rules.
 /// The native one is empty when no native rule takes the row. For tests: a
 /// program uses one engine. Each row needs a feature of its own.

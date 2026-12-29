@@ -103,7 +103,7 @@ pub const Stream = struct {
         for ([_][]const u8{ "periodicDateRange", "fixedDateRange" }, [_]bool{ false, true }) |name, fixed| {
             const range = try single(children, name) orelse continue;
             const attrs = range.simple;
-            try check(attrs, &.{ "dateStart", "dateEnd" });
+            try checkFor("", attrs, &.{ "dateStart", "dateEnd" });
             const start_ = readable(value(attrs, "dateStart"));
             const end = readable(value(attrs, "dateEnd"));
             if (start_ == null and end == null) continue;
@@ -248,10 +248,6 @@ pub fn oneOf(v: []const u8, names: []const []const u8) bool {
     return false;
 }
 
-pub fn check(attrs: anytype, allowed: []const []const u8) Error!void {
-    return checkFor("", attrs, allowed);
-}
-
 /// S-57 keeps source metadata alongside the attributes used for portrayal.
 /// Ignore an attribute only when the reference rule of this class does not
 /// read it. One that it reads and this rule does not know, declines. Repeated
@@ -266,6 +262,7 @@ pub fn checkFor(feature: []const u8, attrs: anytype, allowed: []const []const u8
 pub const Annotations = struct {
     /// Empty if the object has a name, and none for the mariner.
     name: ?[]const u8 = null,
+    /// Also for the note about the shape of a topmark or a daymark.
     has_text: bool = false,
     has_file: bool = false,
     dated: bool = false,
@@ -289,7 +286,14 @@ pub const Annotations = struct {
                 }
             } else if (oneOf(child.code, &.{ "fixedDateRange", "periodicDateRange" })) {
                 result.dated = true;
+            } else if (eq(child.code, "shapeInformation")) {
+                result.has_text = result.has_text or child.nodes.len != 0;
             } else if (feature.len != 0 and !oneOf(child.code, other) and reads(feature, child.code)) return error.Unsupported;
+        }
+        if (comptime @hasField(std.meta.Elem(@FieldType(std.meta.Elem(@TypeOf(children)), "nodes")), "children")) {
+            for (children) |child| if (eq(child.code, "topmark")) for (child.nodes) |mark| for (mark.children) |note| {
+                if (eq(note.code, "shapeInformation") and note.nodes.len != 0) result.has_text = true;
+            };
         }
         if (result.name == null and named) result.name = "";
         return result;
@@ -363,15 +367,20 @@ test "names escape separators once" {
     try std.testing.expectEqualStrings("TextInstruction:Fort&m No&c 4&s &as", out.slice());
 }
 
-/// Check a nested node at precisely its own level. No root metadata,
-/// scale, repeated fields or extra complex attributes are implicit here.
-pub fn checkNode(node: anytype, fields: []const []const u8, children: []const []const u8) Error!void {
+/// Check a nested node of a class at precisely its own level. As on the feature, a
+/// field or a complex attribute that the reference rule of the class does not read
+/// changes nothing, and one that it reads here has to be known.
+pub fn checkNode(class: []const u8, node: anytype, fields: []const []const u8, children: []const []const u8) Error!void {
     for (node.simple, 0..) |field, i| {
-        if (!oneOf(field.name, fields) or value(node.simple[0..i], field.name) != null) return error.Unsupported;
+        if ((!oneOf(field.name, fields) and reads(class, field.name)) or value(node.simple[0..i], field.name) != null) return error.Unsupported;
     }
     if (comptime @hasField(@TypeOf(node.*), "children")) {
         for (node.children, 0..) |child, i| {
-            if (!oneOf(child.code, children) or child.nodes.len != 1) return error.Unsupported;
+            if (!oneOf(child.code, children)) {
+                if (reads(class, child.code)) return error.Unsupported;
+                continue;
+            }
+            if (child.nodes.len != 1) return error.Unsupported;
             for (node.children[0..i]) |earlier| if (eq(earlier.code, child.code)) return error.Unsupported;
         }
     }
@@ -402,7 +411,10 @@ test "nested checks reject extra fields, extra children and repeats" {
         .{ .children = &.{.{ .code = "orientation", .nodes = "" }} },
         .{ .children = &.{.{ .code = "orientation", .nodes = "xy" }} },
         .{ .children = &.{ .{ .code = "orientation" }, .{ .code = "orientation" } } },
-    }) |bad| try std.testing.expectError(error.Unsupported, checkNode(&bad, &.{"sectorBearing"}, &.{"orientation"}));
+    }) |bad| try std.testing.expectError(error.Unsupported, checkNode("", &bad, &.{"sectorBearing"}, &.{"orientation"}));
     const valid = N{ .simple = &.{good}, .children = &.{.{ .code = "orientation" }} };
-    try checkNode(&valid, &.{"sectorBearing"}, &.{"orientation"});
+    try checkNode("", &valid, &.{"sectorBearing"}, &.{"orientation"});
+    // The rule of the class does not read these two.
+    const more = N{ .simple = &.{ good, .{ .name = "reportedDate" } }, .children = &.{.{ .code = "signalSequence" }} };
+    try checkNode("LightSectored", &more, &.{"sectorBearing"}, &.{"orientation"});
 }

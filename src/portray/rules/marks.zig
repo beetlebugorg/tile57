@@ -23,6 +23,11 @@ pub fn daymark(out: *Stream, row: anytype, settings: c.Settings) Error!void {
     };
     try out.scale(attrs, settings);
     try out.add("AlertReference:NavHazard");
+    // A painted board also gets the dot of a fixed position under its shape.
+    if (!settings.simplified_symbols and (try c.codes(16, attrs, "natureOfConstruction")).isSet(9)) {
+        try out.start("27025", 21, settings.plane());
+        try out.add("PointInstruction:POSGEN01");
+    }
     try out.start("27025", 21, settings.plane());
     try out.print("PointInstruction:{s}", .{symbol});
     if (notes.name) |name| {

@@ -13,20 +13,24 @@ const Str = []const u8;
 
 pub const complexes = [_]Str{ "verticalClearanceFixed", "verticalClearanceClosed", "verticalClearanceOpen", "horizontalClearanceFixed", "horizontalClearanceOpen" };
 
+/// The height of an open bridge that lets everything pass.
+const unlimited = "\u{221E}";
+
 /// The heights and widths of one feature. A node can be there with no value.
 pub const Clearances = struct {
     // The order of `complexes`.
     present: [5]bool = @splat(false),
     raw: [5]?Str = @splat(null),
 
-    pub fn read(children: anytype) c.Error!Clearances {
+    pub fn read(class: Str, children: anytype) c.Error!Clearances {
         var self = Clearances{};
         for (complexes, 0..) |name, i| {
             const node = try c.single(children, name) orelse continue;
             const field: Str = if (i < 3) "verticalClearanceValue" else "horizontalClearanceValue";
-            try c.check(node.simple, &.{field});
+            const open = i == 2;
+            try c.checkFor(class, node.simple, if (open) &.{ field, "verticalClearanceUnlimited" } else &.{field});
             self.present[i] = true;
-            self.raw[i] = c.value(node.simple, field);
+            self.raw[i] = if (open and try c.flag(node.simple, "verticalClearanceUnlimited")) unlimited else c.value(node.simple, field);
         }
         return self;
     }
@@ -92,12 +96,16 @@ const Lines = struct {
         try self.offset();
     }
 
+    fn number(buf: *[32]u8, raw: Str) c.Error!Str {
+        return if (c.eq(raw, unlimited)) raw else fixed(buf, raw, 1, 4);
+    }
+
     fn write(self: Lines, prefix: Str, raw: Str, open: ?Str) c.Error!void {
         var buf: [32]u8 = undefined;
-        try self.out.print("ViewingGroup:11,{s};DrawingPriority:24;TextInstruction:{s}{s}", .{ self.group, prefix, try fixed(&buf, raw, 1, 4) });
+        try self.out.print("ViewingGroup:11,{s};DrawingPriority:24;TextInstruction:{s}{s}", .{ self.group, prefix, try number(&buf, raw) });
         if (open) |v| {
             try self.out.escaped("; op ");
-            try self.out.append(try fixed(&buf, v, 1, 4));
+            try self.out.append(try number(&buf, v));
         }
         try self.out.print("ViewingGroup:{s};DrawingPriority:24", .{self.group});
     }
@@ -110,7 +118,7 @@ pub fn draw(out: *c.Stream, row: anytype, settings: c.Settings) c.Error!void {
     const opens = c.eq(row.code, "SpanOpening");
     try c.checkFor(row.code, attrs, &.{ "verticalClearanceFixed", "verticalClearanceClosed", "verticalClearanceOpen", "horizontalClearanceValue", "categoryOfOpeningBridge", "openingBridge" });
     const notes = try c.Annotations.read(row.code, row.root, settings.preferred_language, &complexes);
-    const clearances = try Clearances.read(row.root.children);
+    const clearances = try Clearances.read(row.code, row.root.children);
     // The alert depends on this height. The adapter always supplies it, and
     // an unknown height needs the alert as much as a low one. Without it the
     // reference cannot draw the span and shows the unknown mark.

@@ -151,7 +151,7 @@ pub fn draw(out: *c.Stream, kind: Kind, row: anytype, s: c.Settings) c.Error!voi
             if (notes.name) |n| try out.pointName(n, f.group);
         },
         .DockArea, .LockBasin, .StructureOverNavigableWater, .Tunnel, .Gate => {
-            const clearances = try span.Clearances.read(row.root.children);
+            const clearances = try span.Clearances.read(row.code, row.root.children);
             const any = if (kind == .DockArea or kind == .LockBasin) clearances.horizontal() else clearances.any();
             if (name.len != 0 or any) {
                 var at = span.Place{ .x = "0", .y = 0 };

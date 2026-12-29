@@ -12,15 +12,15 @@ const Str = []const u8;
 
 pub const Kind = enum { CableOverhead, PipelineOverhead, CableSubmarine, PipelineSubmarineOnLand };
 
-fn clearance(children: anytype, field: Str) c.Error!?Str {
+fn clearance(class: Str, children: anytype, field: Str) c.Error!?Str {
     const child = try c.single(children, field) orelse return null;
-    try c.check(child.simple, &.{ "verticalClearanceValue", "verticalClearanceUncertainty" });
-    return c.value(child.simple, "verticalClearanceValue") orelse error.Unsupported;
+    try c.checkFor(class, child.simple, &.{"verticalClearanceValue"});
+    return c.value(child.simple, "verticalClearanceValue");
 }
 
-fn overhead(out: *c.Stream, cable: bool, category: u16, conspicuous: bool, children: anytype, s: c.Settings) c.Error!void {
-    const safe = if (cable) try clearance(children, "verticalClearanceSafe") else null;
-    const height = safe orelse try clearance(children, "verticalClearanceFixed");
+fn overhead(out: *c.Stream, class: Str, cable: bool, category: u16, conspicuous: bool, children: anytype, s: c.Settings) c.Error!void {
+    const safe = if (cable) try clearance(class, children, "verticalClearanceSafe") else null;
+    const height = safe orelse try clearance(class, children, "verticalClearanceFixed");
     const marked = (height != null or (cable and conspicuous)) and (category == 1 or category == 3);
     try out.add("AlertReference:NavHazard");
     try out.start("12210", 24, s.plane());
@@ -55,7 +55,7 @@ pub fn draw(out: *c.Stream, kind: Kind, row: anytype, s: c.Settings) c.Error!voi
     switch (kind) {
         .CableOverhead, .PipelineOverhead => {
             group = "12210";
-            try overhead(out, cable, try c.code(a, "categoryOfCable") orelse 0, try c.flag(a, "radarConspicuous"), children, s);
+            try overhead(out, row.code, cable, try c.code(a, "categoryOfCable") orelse 0, try c.flag(a, "radarConspicuous"), children, s);
         },
         .CableSubmarine => {
             const category = try c.code(a, "categoryOfCable") orelse 0;
@@ -91,19 +91,19 @@ test "when both clearances are given the cable marks the safe one" {
     };
     const s = c.Settings{ .shared_edges = false, .contours = .{ .shallow = 2, .safety = 10, .deep = 30, .four_shades = true } };
     var out = c.Stream{};
-    try overhead(&out, true, 1, false, &children, s);
+    try overhead(&out, "CableOverhead", true, 1, false, &children, s);
     const std = @import("std");
     try std.testing.expect(std.mem.indexOf(u8, out.slice(), "LineInstruction:CBLOHD01;") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.slice(), "ViewingGroup:11,15110;") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.slice(), "TextInstruction:sf clr  8.7;") != null);
     out.len = 0;
-    try overhead(&out, true, 3, false, children[0..1], s);
+    try overhead(&out, "CableOverhead", true, 3, false, children[0..1], s);
     try std.testing.expect(std.mem.indexOf(u8, out.slice(), "ViewingGroup:11,12210;") != null);
     out.len = 0;
-    try overhead(&out, true, 1, false, @as([]const Child, &.{}), s);
+    try overhead(&out, "CableOverhead", true, 1, false, @as([]const Child, &.{}), s);
     try std.testing.expect(std.mem.indexOf(u8, out.slice(), "CBLOHD01") == null);
     try std.testing.expect(std.mem.indexOf(u8, out.slice(), "TextInstruction:") == null);
     out.len = 0;
-    try overhead(&out, false, 0, false, &children, s);
+    try overhead(&out, "PipelineOverhead", false, 0, false, &children, s);
     try std.testing.expect(std.mem.indexOf(u8, out.slice(), "TextInstruction:clr 12.4;") != null);
 }
