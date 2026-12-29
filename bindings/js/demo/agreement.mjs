@@ -40,6 +40,12 @@ export const AGREEMENT_STYLE = `
   @media (max-width:600px) {
     #agreement { width:100%; max-width:none; margin:auto 0 0; max-height:calc(100dvh - 20px); border-radius:18px 18px 0 0; }
     #agreement .in { padding:22px 20px 0; } #agreement .ends { padding-left:20px; padding-right:20px; } }
+  /* A phone on its side: the text gets each line that it can. */
+  @media (max-height:500px) {
+    #agreement { width:min(620px, 100vw - 24px); max-height:calc(100dvh - 12px); margin:auto auto 0; border-radius:16px 16px 0 0; }
+    #agreement .in { padding-top:14px; }
+    #agreement .ends { padding-top:8px; padding-bottom:calc(8px + env(safe-area-inset-bottom,0px)); }
+    #agreement .ends button { min-height:44px; } }
 `;
 
 export const AGREEMENT_CHROME = `

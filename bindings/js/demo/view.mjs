@@ -127,6 +127,7 @@ export const STYLE = `
   #welcome { position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
     z-index:4; pointer-events:none; }
   #welcome[hidden] { display:none; }
+  #root:has(#agreement[open]) #welcome { visibility:hidden; }
   #welcome .card { pointer-events:auto; background:var(--ui-surface); color:var(--ui-text);
     border-radius:16px; padding:30px 30px 24px; max-width:380px; text-align:center;
     box-shadow:0 8px 34px rgba(0,0,0,.22); }
