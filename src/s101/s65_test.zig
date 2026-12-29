@@ -278,6 +278,19 @@ test "an unsurveyed area stays an area" {
     try t.expectEqualStrings("UnsurveyedArea", out[0].code);
 }
 
+test "S-65 5.8.1: the note of a sudden change of depth makes a line of the area" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const out = try convert(arena.allocator(), &.{
+        .{ .objl = UNSARE, .prim = 3, .attrs = &.{.{ .code = s57.ATTR_INFORM, .value = "Depth discontinuity" }} },
+        .{ .objl = UNSARE, .prim = 3, .attrs = &.{.{ .code = s57.ATTR_INFORM, .value = "No depth discontinuity is known" }} },
+    });
+    try t.expectEqualStrings("DepthDiscontinuity", out[0].code);
+    try t.expectEqualStrings("Curve", out[0].primitive);
+    try t.expectEqualStrings("UnsurveyedArea", out[1].code);
+    try t.expectEqualStrings("Surface", out[1].primitive);
+}
+
 test "S-65 6.1: a rock deeper than the water around it keeps that" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();

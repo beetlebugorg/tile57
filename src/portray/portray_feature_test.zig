@@ -1178,8 +1178,8 @@ test "a note of S-65 gives an object its class of S-101" {
         .{ .obj = "OBSTRN", .prim = .area, .note = "submerged weir", .yes = "ColorFill:CHBRN", .no = "ISODGR01" },
         .{ .obj = "OBSTRN", .prim = .point, .note = "Active submarine volcano", .yes = "VOLCANO01", .no = "ISODGR01" },
         .{ .obj = "CTNARE", .prim = .area, .note = "Discoloured water", .yes = "DSCWTR51", .no = "CTNARE51" },
-        // S-65 §5.8.4: a gap between two surveys stays an unsurveyed area, with its fill.
-        .{ .obj = "UNSARE", .prim = .area, .note = "Depth discontinuity", .yes = "ColorFill:NODTA", .no = "ViewingGroup:33020;" },
+        // S-65 §5.8.1: the place between two surveys is a line, with no unsurveyed fill.
+        .{ .obj = "UNSARE", .prim = .area, .note = "Depth discontinuity", .yes = "ViewingGroup:33020;", .no = "ColorFill:NODTA" },
         // Each other text leaves the object as it is.
         .{ .obj = "OBSTRN", .prim = .line, .note = "Submerged weir removed", .yes = "ISODGR01", .no = "ViewingGroup:22010;" },
         .{ .obj = "OBSTRN", .prim = .point, .note = "No active submarine volcano", .yes = "ISODGR01", .no = "VOLCANO01" },

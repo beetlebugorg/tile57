@@ -1364,6 +1364,9 @@ pub fn resolveClass(f: s57.Feature) ?[]const u8 {
         OBJL_NEWOBJ => if (f.prim == 1 and !isVirtualAid(f)) return null,
         s57.OBJL_TSELNE, s57.OBJL_TSEZNE => if (catalogue.hasFeature("SeparationZoneOrLine")) return "SeparationZoneOrLine",
 
+        // A place where the depth changes between two surveys. S-65 §5.8.1.
+        OBJL_UNSARE => if (f.prim == 3 and hasNote(f, "Depth discontinuity")) return "DepthDiscontinuity",
+
         // One S-57 class, two S-101 classes: a value of the category gives the
         // class of its own. S-101 removed the value from the first class, so
         // the object must not stay there with no category. A primitive that the
@@ -1755,7 +1758,8 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
             "Landmark"
         else
             resolveClass(f) orelse continue;
-        const prim = primitiveName(f.prim);
+        // A depth discontinuity is a line only: the boundary of its area.
+        const prim = if (std.mem.eql(u8, code, "DepthDiscontinuity")) "Curve" else primitiveName(f.prim);
         if (prim.len == 0) continue;
         // S-65 Annex B §10.1.1: surface is NOT an allowable geometric primitive for
         // Recommended Track, so "RECTRC of geometric primitive area will not be converted
