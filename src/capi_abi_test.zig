@@ -442,6 +442,11 @@ test "a compositor keeps its partition in the file that the host names" {
                 try eq(c.TILE57_OK, c.tile57_compose_query_at_step(comp, c.tile57_compose_step(comp, 38.97, 15), -76.45, 38.97, 15, null, &cb[1], &err));
                 try testing.expect(hits[0] > 0);
                 try testing.expectEqual(hits[0], hits[1]);
+                try eq(c.TILE57_ERR_BADARG, c.tile57_compose_query_at_tiles(null, 9, 15, -76.45, 38.97, 15, null, &cb[0], &err));
+                try eq(c.TILE57_ERR_BADARG, c.tile57_compose_query_at_tiles(comp, 9, 15, -76.45, 38.97, 15, null, null, &err));
+                hits[1] = 0;
+                try eq(c.TILE57_OK, c.tile57_compose_query_at_tiles(comp, c.tile57_compose_step(comp, 38.97, 15), c.TILE57_LEVEL_OF_STEP, -76.45, 38.97, 15, null, &cb[1], &err));
+                try testing.expectEqual(hits[0], hits[1]);
             }
             try eq(c.TILE57_ERR_BADARG, c.tile57_compose_query_held(null, -76.45, 38.97, 15, 14, null, null, &err));
             try eq(c.TILE57_ERR_BADARG, c.tile57_compose_query_held(comp, -76.45, 38.97, 15, 14, null, null, &err));

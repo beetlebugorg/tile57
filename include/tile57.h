@@ -788,6 +788,9 @@ typedef struct {
  * zoom of the views below, with tiles of 256 px: a host whose map has tiles of
  * 512 px (MapLibre) gives its own zoom + 1.
  *
+ * An object answers within 17 px of the point. A line counts from its middle and not from
+ * its edge, however wide it is.
+ *
  * `m` has the settings of the view. The query then reports only what the view
  * shows (S-52 PresLib 10.8, rule 7): no object of a display category or a viewing
  * group that is off, or outside its dates. An object counts when one part of it
@@ -2044,6 +2047,17 @@ tile57_status tile57_compose_query_at_level(tile57_compose *c, double lon, doubl
 tile57_status tile57_compose_query_at_step(tile57_compose *c, uint8_t step, double lon, double lat,
                                            double zoom, const tile57_mariner *m,
                                            const tile57_query_cb *cb, tile57_error *err);
+
+/* tile57_compose_query for a map that draws the tiles of tile57_compose_tile_at_step: from the
+ * tiles of LEVEL with the charts of STEP. Between two levels a map can draw either one, and
+ * each has the objects of its own scales, so the answer needs both to be about the tiles on
+ * the screen. With TILE57_LEVEL_OF_STEP it reads the level of tile57_compose_query_at_step.
+ * A ring, an arc, or a short leg of a light answers where the line of the tile is, as a map
+ * with the generated style draws it. The other calls take its size in millimeters. */
+tile57_status tile57_compose_query_at_tiles(tile57_compose *c, uint8_t step, uint8_t level,
+                                            double lon, double lat, double zoom,
+                                            const tile57_mariner *m, const tile57_query_cb *cb,
+                                            tile57_error *err);
 
 /* tile57_chart_water across the whole composed set. */
 tile57_status tile57_compose_water(tile57_compose *c, double lon, double lat, double zoom,
