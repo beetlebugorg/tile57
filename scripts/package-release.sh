@@ -44,6 +44,8 @@ if [ -n "$deb_arch" ]; then
   # dpkg reads `0.4.0-rc1` as upstream 0.4.0 with revision rc1, which sorts
   # AFTER plain 0.4.0 and makes the final release look like a downgrade. `~`
   # is the separator that sorts before, so 0.4.0~rc1 upgrades to 0.4.0.
+  # The name of the file keeps the dash: GitHub changes a `~` in the name of
+  # a release file, and SHA256SUMS would then name another file.
   deb_version="$(printf '%s' "$version" | sed 's/-/~/')"
   pkg="$out/deb"
   rm -rf "$pkg"
@@ -71,7 +73,7 @@ Description: Nautical chart engine for IHO S-101 and S-57 charts
  .
  Not for navigation.
 EOF
-  dpkg-deb --build --root-owner-group "$pkg" "$out/tile57_${deb_version}_${deb_arch}.deb"
+  dpkg-deb --build --root-owner-group "$pkg" "$out/tile57_${version}_${deb_arch}.deb"
   rm -rf "$pkg"
 fi
 
