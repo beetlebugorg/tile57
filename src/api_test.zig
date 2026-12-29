@@ -377,6 +377,46 @@ test "trimCaches runs with no scene built" {
     tile57.trimCaches();
 }
 
+test "a scene follows the display: 1x, 2x, and 1x again give the scene of a fresh start" {
+    const a = testing.allocator;
+    const chart = try tile57.Chart.openFile(testIo(), sample, null);
+    defer chart.deinit();
+    const pm = (try tile57.bake.chartBytes(sample, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    const baked = try tile57.Chart.openBytes(pm, .pmtiles, null);
+    defer baked.deinit();
+    const src = (try tile57.compose.ComposeSource.open(a, &.{.{ .reader = baked.pmtilesReader().?, .cov = baked.decodedCoverage().? }}, null)) orelse return error.NoCoverage;
+    defer src.deinit();
+    const settings: tile57.render.resolve.Settings = .{};
+    const Quads = struct {
+        fn of(c: ?*tile57.Chart, s: *tile57.compose.ComposeSource, m: *const tile57.render.resolve.Settings, ratio: f64) ![]u8 {
+            const made = if (c) |one|
+                try one.renderGpuScene(-76.4828, 38.9764, 15.25, 640, 420, .day, m, ratio)
+            else
+                try tile57.compose.renderGpuScene(s, -76.4828, 38.9764, 15.25, 640, 420, .day, m, ratio);
+            defer made.deinit();
+            return testing.allocator.dupe(u8, std.mem.sliceAsBytes(made.scene.quads));
+        }
+    };
+    for ([_]?*tile57.Chart{ chart, null }) |one| {
+        var fresh: [2][]u8 = .{ &.{}, &.{} };
+        defer for (fresh) |f| a.free(f);
+        for (&fresh, [_]f64{ 1, 2 }) |*f, ratio| {
+            tile57.trimCaches();
+            f.* = try Quads.of(one, src, &settings, ratio);
+            try testing.expect(f.len > 0);
+        }
+        // The control: the two sheets have the symbols at different places.
+        try testing.expect(!std.mem.eql(u8, fresh[0], fresh[1]));
+        tile57.trimCaches();
+        for ([_]usize{ 0, 1, 1, 0, 1 }) |i| {
+            const got = try Quads.of(one, src, &settings, @floatFromInt(i + 1));
+            defer a.free(got);
+            try testing.expectEqualSlices(u8, fresh[i], got);
+        }
+    }
+}
+
 const QueryClasses = struct {
     var seen: [8][16]u8 = undefined;
     var n: usize = 0;
