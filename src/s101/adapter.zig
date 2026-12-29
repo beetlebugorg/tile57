@@ -673,7 +673,42 @@ fn segmentLength(p: s57.LonLat, q: s57.LonLat) f64 {
 // example on a light vessel or a pile, is a Daymark (S-65 §12.6).
 // Port of internal/engine/portrayal/s101topmark.go + s101/complex.go.
 
-const TopmarkData = struct { shape: []const u8, colour: []const u8, note: []const u8 };
+const TopmarkData = struct { shape: []const u8, colour: []const u8, note: []const u8, dates: u64 };
+
+/// The topmarks at each place, in the order of the chart.
+const TopmarkIndex = std.StringHashMap(std.ArrayList(TopmarkData));
+
+/// A number for the dates on which the feature is there. 0 for one without dates.
+fn datesOf(f: s57.Feature) u64 {
+    var h = std.hash.Wyhash.init(1);
+    var any = false;
+    for ([_]u16{ s57.ATTR_DATSTA, s57.ATTR_DATEND, s57.ATTR_PERSTA, s57.ATTR_PEREND }) |code| {
+        const v = attrTrim(f, code);
+        any = any or v.len > 0;
+        h.update(v);
+        h.update(",");
+    }
+    return if (any) h.final() else 0;
+}
+
+/// False for a topmark and a buoy that each have dates of their own. The buoy of the
+/// summer and the one of the winter stand at one place, each with its topmark, and the
+/// dates say which topmark is of which buoy.
+fn datesFit(a: u64, b: u64) bool {
+    return a == 0 or b == 0 or a == b;
+}
+
+/// The topmark of an object with these dates: the last one with the same dates, or else
+/// the last one that fits. Null when each topmark at the place is of other dates.
+fn topmarkFor(topmarks: []const TopmarkData, dates: u64) ?TopmarkData {
+    var found: ?TopmarkData = null;
+    for (topmarks) |t| {
+        if (!datesFit(t.dates, dates)) continue;
+        if (found) |old| if (old.dates == dates and t.dates != dates) continue;
+        found = t;
+    }
+    return found;
+}
 
 // A stable location key for a point feature's vertex, quantized so a parent and
 // its topmark (which share the vertex) collide. Mirrors the Go pointLocKey
@@ -682,25 +717,27 @@ fn pointLocKey(a: std.mem.Allocator, pt: s57.LonLat) ![]const u8 {
     return std.fmt.allocPrint(a, "{d:.7},{d:.7}", .{ pt.lon(), pt.lat() });
 }
 
-fn buildTopmarkIndex(a: std.mem.Allocator, cell: *const s57.Cell) !std.StringHashMap(TopmarkData) {
-    var idx = std.StringHashMap(TopmarkData).init(a);
+fn buildTopmarkIndex(a: std.mem.Allocator, cell: *const s57.Cell) !TopmarkIndex {
+    var idx = TopmarkIndex.init(a);
     for (cell.features) |f| {
         if (f.objl != s57.OBJL_TOPMAR) continue;
         const pt = cell.pointGeometry(f) orelse continue;
         const shape = std.mem.trim(u8, f.attr(s57.ATTR_TOPSHP) orelse "", " ");
         const colour = std.mem.trim(u8, f.attr(s57.ATTR_COLOUR) orelse "", " ");
         if (shape.len == 0 and colour.len == 0) continue;
-        try idx.put(try pointLocKey(a, pt), .{ .shape = shape, .colour = colour, .note = attrTrim(f, s57.ATTR_INFORM) });
+        const at = try idx.getOrPutValue(try pointLocKey(a, pt), .empty);
+        try at.value_ptr.append(a, .{ .shape = shape, .colour = colour, .note = attrTrim(f, s57.ATTR_INFORM), .dates = datesOf(f) });
     }
     return idx;
 }
 
-/// The places of the objects that take the TOPMAR at their position.
-fn buildTopmarkParents(a: std.mem.Allocator, cell: *const s57.Cell) !std.StringHashMap(void) {
-    var places = std.StringHashMap(void).init(a);
+/// The objects that take the TOPMAR at their position, as their dates at each place.
+fn buildTopmarkParents(a: std.mem.Allocator, cell: *const s57.Cell) !std.StringHashMap(std.ArrayList(u64)) {
+    var places = std.StringHashMap(std.ArrayList(u64)).init(a);
     for (cell.features) |f| {
         if (!isTopmarkParent(f)) continue;
-        try places.put(try pointLocKey(a, cell.pointGeometry(f) orelse continue), {});
+        const at = try places.getOrPutValue(try pointLocKey(a, cell.pointGeometry(f) orelse continue), .empty);
+        try at.value_ptr.append(a, datesOf(f));
     }
     return places;
 }
@@ -718,10 +755,11 @@ fn isTopmarkParent(f: s57.Feature) bool {
 }
 
 /// True when the TOPMAR feature `topmark` is the topmark of `f`: the two are at
-/// one position, and the class of `f` has a topmark. The display draws it with
+/// one position, the class of `f` has a topmark, and the dates fit. The display draws it with
 /// `f`, so no drawing names the TOPMAR feature itself.
 pub fn isTopmarkOf(cell: *const s57.Cell, topmark: s57.Feature, f: s57.Feature) bool {
     if (topmark.objl != s57.OBJL_TOPMAR or !isTopmarkParent(f)) return false;
+    if (!datesFit(datesOf(topmark), datesOf(f))) return false;
     const x = cell.pointGeometry(topmark) orelse return false;
     const y = cell.pointGeometry(f) orelse return false;
     return x.lon_e7 == y.lon_e7 and x.lat_e7 == y.lat_e7;
@@ -1846,7 +1884,7 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
     // TOPMAR features (built from the FULL feature set) fold into co-located
     // buoys/beacons below; the standalone features are then skipped.
     var topmark_index = try buildTopmarkIndex(a, cell);
-    const topmark_parents: std.StringHashMap(void) = if (topmark_index.count() == 0) .init(a) else try buildTopmarkParents(a, cell);
+    const topmark_parents: std.StringHashMap(std.ArrayList(u64)) = if (topmark_index.count() == 0) .init(a) else try buildTopmarkParents(a, cell);
     const sector_index = try buildSectorIndex(a, cell);
     for (cell.features, 0..) |f, i| {
         // SOUNDG (objl 129) is emitted directly as a multipoint by scene
@@ -1859,9 +1897,14 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
         const code = if (f.objl == s57.OBJL_TOPMAR) code: {
             // A buoy or a beacon at the position has it as its topmark complex (below).
             // On a light vessel, a pile, or anything else it is a mark of its own: S-65
-            // §12.6 names the first two, and no mark may go with no word about it.
+            // §12.6 names the first two, and no mark may go with no word about it. The
+            // same holds when it has dates, and each buoy there has other ones.
             const pt = cell.pointGeometry(f) orelse continue;
-            if (topmark_parents.contains(try pointLocKey(a, pt))) continue;
+            const dates = datesOf(f);
+            const has_buoy = if (topmark_parents.get(try pointLocKey(a, pt))) |marks| for (marks.items) |d| {
+                if (datesFit(dates, d)) break true;
+            } else false else false;
+            if (has_buoy) continue;
             break :code "Daymark";
         } else if (f.objl == OBJL_PIPSOL and f.prim == 1 and onLand(cell, f, &land_index))
             "Landmark"
@@ -2239,7 +2282,7 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
         if (isTopmarkParent(f) and !std.mem.eql(u8, code, "InstallationBuoy")) {
             if (cell.pointGeometry(f)) |pt| {
                 const key = try pointLocKey(a, pt);
-                if (topmark_index.get(key)) |tm| {
+                if (topmarkFor(if (topmark_index.get(key)) |t| t.items else &.{}, datesOf(f))) |tm| {
                     var subs = std.ArrayList(NameVal).empty;
                     try subs.append(a, .{ .name = "topmarkDaymarkShape", .value = tm.shape });
                     if (tm.colour.len > 0) try subs.append(a, .{ .name = "colour", .value = tm.colour });
@@ -2591,6 +2634,65 @@ test "TOPMAR folds into co-located buoy as the topmark complex" {
     try std.testing.expectEqual(@as(usize, 1), root.childCount("topmark"));
     const tm = root.resolve("topmark:1").?;
     try std.testing.expectEqualStrings("2", tm.simpleValue("topmarkDaymarkShape").?);
+}
+
+test "a topmark goes to the buoy with its dates" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const node_ref = [_]s57.SpatialRef{.{ .name = .{ .rcnm = s57.RCNM_VI, .rcid = 1 }, .ornt = 255 }};
+    const Of = struct {
+        fn f(id: u32, objl: u16, attrs: []const s57.Attr) s57.Feature {
+            return .{ .rcnm = 100, .rcid = id, .prim = 1, .objl = objl, .refs = &node_ref, .attrs = attrs };
+        }
+    };
+    const summer = [_]s57.Attr{ .{ .code = s57.ATTR_PERSTA, .value = "--0401" }, .{ .code = s57.ATTR_PEREND, .value = "--1031" } };
+    const winter = [_]s57.Attr{ .{ .code = s57.ATTR_PERSTA, .value = "--1101" }, .{ .code = s57.ATTR_PEREND, .value = "--0331" } };
+    const spring = [_]s57.Attr{.{ .code = s57.ATTR_PERSTA, .value = "--0301" }};
+    const Shp = struct {
+        fn of(comptime v: []const u8) [1]s57.Attr {
+            return .{.{ .code = s57.ATTR_TOPSHP, .value = v }};
+        }
+    };
+    const TOP = s57.OBJL_TOPMAR;
+    // The features, and what each object of the chart has then: the shape of its
+    // topmark, "-" for a buoy with none, or "D" for a topmark that is drawn by itself.
+    const cases = [_]struct { feats: []const s57.Feature, want: []const []const u8 }{
+        // Each its own, in both orders.
+        .{ .feats = &.{ Of.f(1, 17, &summer), Of.f(2, 17, &winter), Of.f(3, TOP, &(Shp.of("1") ++ summer)), Of.f(4, TOP, &(Shp.of("2") ++ winter)) }, .want = &.{ "1", "2" } },
+        .{ .feats = &.{ Of.f(4, TOP, &(Shp.of("2") ++ winter)), Of.f(3, TOP, &(Shp.of("1") ++ summer)), Of.f(1, 17, &summer), Of.f(2, 17, &winter) }, .want = &.{ "1", "2" } },
+        // Only the buoy of the summer has a topmark.
+        .{ .feats = &.{ Of.f(1, 17, &summer), Of.f(2, 17, &winter), Of.f(3, TOP, &(Shp.of("1") ++ summer)) }, .want = &.{ "1", "-" } },
+        // One without dates is of each buoy, and one with the dates of the buoy goes first.
+        .{ .feats = &.{ Of.f(1, 17, &summer), Of.f(2, 17, &winter), Of.f(3, TOP, &Shp.of("1")) }, .want = &.{ "1", "1" } },
+        .{ .feats = &.{ Of.f(1, 17, &summer), Of.f(2, 17, &winter), Of.f(3, TOP, &(Shp.of("1") ++ summer)), Of.f(4, TOP, &Shp.of("2")) }, .want = &.{ "1", "2" } },
+        // A buoy without dates has a topmark with dates.
+        .{ .feats = &.{ Of.f(1, 17, &.{}), Of.f(3, TOP, &(Shp.of("1") ++ summer)) }, .want = &.{"1"} },
+        // A topmark of other dates than each buoy is drawn by itself.
+        .{ .feats = &.{ Of.f(1, 17, &summer), Of.f(2, 17, &winter), Of.f(3, TOP, &(Shp.of("1") ++ spring)) }, .want = &.{ "-", "-", "D" } },
+    };
+    for (cases) |c| {
+        var cell = s57.Cell{
+            .params = .{},
+            .vectors = &.{},
+            .features = c.feats,
+            .nodes = std.AutoHashMap(u64, s57.LonLat).init(a),
+            .edges = std.AutoHashMap(u32, usize).init(a),
+            .sounding_vecs = std.AutoHashMap(u64, usize).init(a),
+            .arena = std.heap.ArenaAllocator.init(std.testing.allocator),
+        };
+        defer cell.arena.deinit();
+        try cell.nodes.put((@as(u64, s57.RCNM_VI) << 32) | 1, s57.LonLat.init(-76.5, 39.0));
+        const adapted = try adaptCell(a, &cell);
+        try std.testing.expectEqual(c.want.len, adapted.len);
+        for (adapted, c.want) |o, want| {
+            const got = if (std.mem.eql(u8, o.code, "Daymark")) "D" else if (o.root.resolve("topmark:1")) |t| t.simpleValue("topmarkDaymarkShape").? else "-";
+            try std.testing.expectEqualStrings(want, got);
+        }
+        // A tap says the same: which buoy has the topmark.
+        for (c.feats) |t| if (t.objl == TOP and c.want.len == 3) for (c.feats) |f| try std.testing.expect(!isTopmarkOf(&cell, t, f));
+    }
 }
 
 test "CURVEL synthesizes the speed complex (speed.speedMaximum)" {
