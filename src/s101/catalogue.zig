@@ -365,6 +365,12 @@ pub fn bindings(code: []const u8) []const Binding {
     return c.feature_bindings.get(code) orelse c.complex_bindings.get(code) orelse &.{};
 }
 
+/// True when the feature class `code` has the attribute `ref`.
+pub fn classHasAttr(code: []const u8, ref: []const u8) bool {
+    for (bindings(code)) |b| if (std.mem.eql(u8, b.ref, ref)) return true;
+    return false;
+}
+
 /// True when a class or a complex attribute binds `ref` more than one time.
 pub fn isRepeated(ref: []const u8) bool {
     ensureLoaded();

@@ -174,6 +174,7 @@ const DepthArea = struct {
     }
 };
 
+const OBJL_RESARE: u16 = 112;
 const OBJL_UNSARE: u16 = 154;
 const OBJL_PIPSOL: u16 = 94;
 const OBJL_CTNARE: u16 = 27;
@@ -1301,6 +1302,7 @@ const ATTR_CATPIP: u16 = 47;
 const note_categories = [_]struct { class: []const u8, note: []const u8, attr: []const u8, value: []const u8 }{
     .{ .class = "Obstruction", .note = "Wave energy device", .attr = "categoryOfObstruction", .value = "12" },
     .{ .class = "Obstruction", .note = "Underwater turbine", .attr = "categoryOfObstruction", .value = "20" },
+    .{ .class = "Obstruction", .note = "Decommissioned platform jacket", .attr = "categoryOfObstruction", .value = "24" },
     .{ .class = "OffshoreProductionArea", .note = "Wave farm", .attr = "categoryOfOffshoreProductionArea", .value = "2" },
     .{ .class = "OffshoreProductionArea", .note = "Current farm", .attr = "categoryOfOffshoreProductionArea", .value = "3" },
 };
@@ -1316,6 +1318,35 @@ fn hasValue(attrs: []const NameVal, name: []const u8) bool {
 /// category by it. The note must be the whole text: a longer text can say the opposite.
 fn hasNote(f: s57.Feature, text: []const u8) bool {
     return std.ascii.eqlIgnoreCase(attrTrim(f, s57.ATTR_INFORM), text);
+}
+
+/// The words of the note of `f` between `before` and `after`, or null when the note is
+/// another one.
+fn noteValue(f: s57.Feature, before: []const u8, after: []const u8) ?[]const u8 {
+    const note = attrTrim(f, s57.ATTR_INFORM);
+    if (!std.ascii.startsWithIgnoreCase(note, before) or !std.ascii.endsWithIgnoreCase(note, after)) return null;
+    if (note.len <= before.len + after.len) return null;
+    return note[before.len .. note.len - after.len];
+}
+
+/// The longest time that a ship may stay at the anchorage `f`, in whole hours (S-65
+/// §9.2.1 and §9.2.2).
+fn anchorageHours(f: s57.Feature) ?[]const u8 {
+    if (noteValue(f, "Anchorage limited to ", " hours")) |h| {
+        if (std.fmt.parseInt(u16, h, 10)) |_| return h else |_| {}
+    }
+    return if (hasListVal(attrTrim(f, s57.ATTR_CATACH), 9)) "24" else null;
+}
+
+/// The speed limit that the note of `f` gives (S-65 §9.1.2).
+fn speedLimit(f: s57.Feature) ?struct { value: []const u8, units: []const u8 } {
+    const units = [_]struct { []const u8, []const u8 }{ .{ " knots", "4" }, .{ " km/h", "2" }, .{ " mph", "3" } };
+    for (units) |u| {
+        const v = noteValue(f, "Speed limit is ", u[0]) orelse continue;
+        const n = std.fmt.parseFloat(f64, v) catch return null;
+        return if (n > 0 and n < 200) .{ .value = v, .units = u[1] } else null;
+    }
+    return null;
 }
 
 /// True when CATBRG of `f` has a kind of bridge that opens: opening, swing,
@@ -1366,6 +1397,9 @@ pub fn resolveClass(f: s57.Feature) ?[]const u8 {
 
         // A place where the depth changes between two surveys. S-65 §5.8.1.
         OBJL_UNSARE => if (f.prim == 3 and hasNote(f, "Depth discontinuity")) return "DepthDiscontinuity",
+
+        // A dredging area. With a second category it stays a restricted area. S-65 §11.1.
+        OBJL_RESARE => if (f.prim == 3 and isOnlyVal(attrTrim(f, ATTR_CATREA), 21)) return "OffshoreProductionArea",
 
         // One S-57 class, two S-101 classes: a value of the category gives the
         // class of its own. S-101 removed the value from the first class, so
@@ -1973,6 +2007,7 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
                 else => null,
             };
             if (category) |c| try attrs.append(a, .{ .name = "categoryOfOffshoreProductionArea", .value = c });
+            if (f.objl == OBJL_RESARE) try attrs.append(a, .{ .name = "categoryOfOffshoreProductionArea", .value = "5" });
         }
 
         // A volcano has no value of CATOBS, only a note (S-65 §6.2.2). The rule permits it
@@ -1990,6 +2025,15 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
             if (!std.mem.eql(u8, code, n.class) or !hasNote(f, n.note) or hasValue(attrs.items, n.attr)) continue;
             try attrs.append(a, .{ .name = n.attr, .value = n.value });
         }
+
+        if (std.mem.eql(u8, code, "AnchorageArea") or std.mem.eql(u8, code, "AnchorBerth")) {
+            if (anchorageHours(f)) |h| try attrs.append(a, .{ .name = "maximumAnchorageTime", .value = h });
+        }
+        // S-101 permits a reported anchorage for a point only.
+        if (f.objl == s57.OBJL_ACHARE and f.prim == 1 and hasNote(f, "Reported anchorage") and !hasValue(attrs.items, "categoryOfAnchorage"))
+            try attrs.append(a, .{ .name = "categoryOfAnchorage", .value = "15" });
+        if (speedLimit(f)) |s| if (catalogue.classHasAttr(code, "vesselSpeedLimit"))
+            try appendChild(a, &children, "vesselSpeedLimit", .{ .simple = try a.dupe(NameVal, &.{ .{ .name = "speedLimit", .value = s.value }, .{ .name = "speedUnits", .value = s.units } }) });
 
         // An anchorage for explosives is a category of the cargo (S-65 §9.2.1).
         if ((f.objl == s57.OBJL_ACHARE or f.objl == s57.OBJL_ACHBRT) and !std.mem.eql(u8, code, "MooringArea") and

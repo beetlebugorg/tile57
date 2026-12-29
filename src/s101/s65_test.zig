@@ -9,6 +9,8 @@ const catalogue = @import("catalogue.zig");
 
 const t = std.testing;
 
+const ACHARE: u16 = 4;
+const ACHBRT: u16 = 3;
 const BOYINB: u16 = 15;
 const BRIDGE: u16 = 11;
 const BOYLAT: u16 = 17;
@@ -16,8 +18,10 @@ const DEPARE: u16 = 42;
 const BOYSPP: u16 = 19;
 const LITVES: u16 = 77;
 const MORFAC: u16 = 84;
+const OBSTRN: u16 = 86;
 const PILPNT: u16 = 90;
 const PIPSOL: u16 = 94;
+const RESARE: u16 = 112;
 const SBDARE: u16 = 121;
 const TOPMAR: u16 = 144;
 const UWTROC: u16 = 153;
@@ -25,6 +29,7 @@ const UNSARE: u16 = 154;
 const WRECKS: u16 = 159;
 
 const CATMOR: u16 = 40;
+const CATREA: u16 = 56;
 
 const Object = struct { objl: u16, prim: u8 = 1, node: u32 = 1, attrs: []const s57.Attr = &.{}, unknown: []const u16 = &.{} };
 
@@ -277,6 +282,36 @@ test "an unsurveyed area stays an area" {
     const out = try convert(arena.allocator(), &.{.{ .objl = UNSARE, .prim = 3 }});
     try t.expectEqual(1, out.len);
     try t.expectEqualStrings("UnsurveyedArea", out[0].code);
+}
+
+test "S-65: a note gives the longest time at an anchorage, and a speed limit" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const rows = [_]struct { u16, u8, u16, []const u8, []const u8, []const u8, ?[]const u8 }{
+        .{ ACHARE, 3, s57.ATTR_CATACH, "9", "", "maximumAnchorageTime", "24" }, // 9.2.1
+        .{ ACHARE, 3, s57.ATTR_CATACH, "9", "Anchorage limited to 72 hours", "maximumAnchorageTime", "72" },
+        .{ ACHBRT, 1, s57.ATTR_CATACH, "1", "Anchorage limited to 48 hours", "maximumAnchorageTime", "48" }, // 9.2.2
+        .{ ACHARE, 3, s57.ATTR_CATACH, "1", "Anchorage limited to some hours", "maximumAnchorageTime", null },
+        .{ ACHARE, 1, 0, "", "Reported anchorage", "categoryOfAnchorage", "15" },
+        .{ ACHARE, 3, 0, "", "Reported anchorage", "categoryOfAnchorage", null }, // a point only
+        .{ OBSTRN, 1, 0, "", "Decommissioned platform jacket", "categoryOfObstruction", "24" }, // 6.2.2
+        .{ RESARE, 3, 0, "", "Speed limit is 5 knots", "vesselSpeedLimit", "5 4" }, // 9.1.2
+        .{ RESARE, 3, 0, "", "Speed limit is 12.5 km/h", "vesselSpeedLimit", "12.5 2" },
+        .{ RESARE, 3, 0, "", "Speed limit is 5 knots at night", "vesselSpeedLimit", null },
+        .{ RESARE, 3, CATREA, "21", "", "categoryOfOffshoreProductionArea", "5" }, // 11.1
+        .{ RESARE, 3, CATREA, "7,21", "", "categoryOfOffshoreProductionArea", null },
+    };
+    for (rows) |r| {
+        errdefer std.debug.print("object {d} category {s} note {s}\n", .{ r[0], r[3], r[4] });
+        const f = (try convert(arena.allocator(), &.{.{ .objl = r[0], .prim = r[1], .attrs = &.{
+            .{ .code = r[2], .value = r[3] }, .{ .code = s57.ATTR_INFORM, .value = r[4] },
+        } }}))[0];
+        const got = if (f.root.resolve("vesselSpeedLimit:1")) |l|
+            try std.mem.concat(arena.allocator(), u8, &.{ l.simpleValue("speedLimit").?, " ", l.simpleValue("speedUnits").? })
+        else
+            f.root.simpleValue(r[5]);
+        if (r[6]) |want| try t.expectEqualStrings(want, got orelse return error.NoValue) else try t.expectEqual(null, got);
+    }
 }
 
 test "S-65 4.8.10: an open bridge has no height limit only when the chart gives no VERCOP" {
