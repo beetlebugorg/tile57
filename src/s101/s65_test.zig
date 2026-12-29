@@ -17,6 +17,7 @@ const BOYLAT: u16 = 17;
 const DEPARE: u16 = 42;
 const BOYSPP: u16 = 19;
 const GRIDRN: u16 = 62;
+const HULKES: u16 = 65;
 const LITVES: u16 = 77;
 const MORFAC: u16 = 84;
 const OBSTRN: u16 = 86;
@@ -26,6 +27,7 @@ const RAPIDS: u16 = 107;
 const RESARE: u16 = 112;
 const ROADWY: u16 = 116;
 const SBDARE: u16 = 121;
+const TS_FEB: u16 = 160;
 const TOPMAR: u16 = 144;
 const TUNNEL: u16 = 151;
 const UWTROC: u16 = 153;
@@ -34,6 +36,7 @@ const WRECKS: u16 = 159;
 
 const CATMOR: u16 = 40;
 const CATREA: u16 = 56;
+const HORACC: u16 = 97;
 
 const Object = struct { objl: u16, prim: u8 = 1, node: u32 = 1, attrs: []const s57.Attr = &.{}, unknown: []const u16 = &.{} };
 
@@ -393,6 +396,42 @@ test "S-65 6.1: a rock deeper than the water around it keeps that" {
         .{ .objl = UWTROC, .attrs = &.{.{ .code = s57.ATTR_EXPSOU, .value = "3" }} },
     });
     try t.expectEqualStrings("3", out[0].root.simpleValue("expositionOfSounding").?);
+}
+
+test "S-65: an attribute that the S-101 class does not have is not in the feature" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const Row = struct { from: Object, code: []const u8, gone: s57.Attr, kept: s57.Attr };
+    for ([_]Row{
+        // 6.1, 7.1
+        .{ .from = .{ .objl = UWTROC }, .code = "UnderwaterAwashRock", .gone = .{ .code = s57.ATTR_NATQUA, .value = "6" }, .kept = .{ .code = s57.ATTR_WATLEV, .value = "4" } },
+        .{ .from = .{ .objl = SBDARE }, .code = "SeabedArea", .gone = .{ .code = s57.ATTR_COLOUR, .value = "4" }, .kept = .{ .code = s57.ATTR_WATLEV, .value = "4" } },
+        // 2.2.4.2
+        .{ .from = .{ .objl = HULKES }, .code = "Hulk", .gone = .{ .code = HORACC, .value = "0.5" }, .kept = .{ .code = s57.ATTR_COLOUR, .value = "8" } },
+        // 6.2.2: a foul ground, and a weir under water
+        .{ .from = .{ .objl = OBSTRN, .attrs = &.{.{ .code = s57.ATTR_CATOBS, .value = "7" }} }, .code = "FoulGround", .gone = .{ .code = s57.ATTR_WATLEV, .value = "3" }, .kept = .{ .code = s57.ATTR_VALSOU, .value = "4.5" } },
+        .{ .from = .{ .objl = OBSTRN, .prim = 3, .attrs = &.{.{ .code = s57.ATTR_INFORM, .value = "Submerged weir" }} }, .code = "Dam", .gone = .{ .code = s57.ATTR_VALSOU, .value = "4.5" }, .kept = .{ .code = s57.ATTR_WATLEV, .value = "3" } },
+    }) |row| {
+        var attrs = std.ArrayList(s57.Attr).empty;
+        try attrs.appendSlice(arena.allocator(), row.from.attrs);
+        try attrs.append(arena.allocator(), row.gone);
+        try attrs.append(arena.allocator(), row.kept);
+        var object = row.from;
+        object.attrs = attrs.items;
+        const out = try convert(arena.allocator(), &.{object});
+        try t.expectEqualStrings(row.code, out[0].code);
+        try t.expectEqual(null, out[0].root.simpleValue(catalogue.resolveAttrByCode(row.gone.code).?));
+        try t.expectEqualStrings(row.kept.value, out[0].root.simpleValue(catalogue.resolveAttrByCode(row.kept.code).?).?);
+    }
+}
+
+test "S-65 8: a tidal stream has no season" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const season = [_]s57.Attr{ .{ .code = s57.ATTR_PERSTA, .value = "--0401" }, .{ .code = s57.ATTR_PEREND, .value = "--0930" } };
+    const out = try convert(arena.allocator(), &.{ .{ .objl = TS_FEB, .attrs = &season }, .{ .objl = HULKES, .attrs = &season } });
+    try t.expectEqual(0, out[0].root.childCount("periodicDateRange"));
+    try t.expectEqual(1, out[1].root.childCount("periodicDateRange"));
 }
 
 test "each acronym with two classes has a choice" {
