@@ -1,0 +1,3 @@
+<!-- area: Speed -->
+- **The demo in a browser takes much less memory.** A page of a phone that loads 62 charts of NOAA takes 280 MB at most, where it took 770 MB, and 180 MB after it has loaded, where it took 340 MB. A phone now loads one chart at a time, so 62 charts take twice as long. On a computer the page takes 460 MB at most, where it took 700 MB, and loading is as fast as before.
+- **A place with a withdrawn chart names what to do.** The line said that the chart gets no updates any more, as if nobody charted that water. Often a new chart with another name is there, so the line now asks you to look for it, with a link to NOAA for NOAA's charts.

@@ -119,6 +119,9 @@ const ops = {
     return t.zipExtract(path, names, outPaths);
   },
 
+  // The bytes of linear memory. They only grow, so a big chart leaves them big.
+  memory() { return t.e.memory.buffer.byteLength; },
+
   // Bake one cell and describe it: the info (bounds, scale, zooms) rides
   // along so the page can catalog the chart without opening the archive. The
   // report says which updates are not in it.

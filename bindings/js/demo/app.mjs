@@ -6,7 +6,8 @@
 
 import { GpuRenderer } from "../gpu-renderer.mjs";
 import { makeRpc } from "../worker-rpc.mjs";
-import { STYLE, CHROME, SMALL_SCREEN } from "./view.mjs";
+import { withEngine } from "../bake-pool.mjs";
+import { STYLE, CHROME, SMALL_SCREEN, NOAA_ENC_URL } from "./view.mjs";
 import { PICK_STYLE, PICK_CHROME, PickReport } from "./pick-report.mjs";
 import {
   cam, viewW, viewH, screenToWorld, worldToScreen, worldToLonLat, lonLatToWorld,
@@ -16,7 +17,7 @@ import { wireGestures } from "./gestures.mjs";
 import { keepGpu } from "./keep-gpu.mjs";
 import { ChartStore } from "./chart-store.mjs";
 import { ChartImporter } from "./import.mjs";
-import { countLine, isWithdrawn, lackingCharts, lacksLine, shortList } from "./report.mjs";
+import { countLine, isWithdrawn, lackingCharts, lacksParts, shortList } from "./report.mjs";
 import { loadStored, saveStored, SCHEMES } from "./mariner.mjs";
 import { renderSettings } from "./settings-panel.mjs";
 import { askAgreement, AGREEMENT_STYLE, AGREEMENT_CHROME } from "./agreement.mjs";
@@ -66,8 +67,19 @@ const store = new ChartStore(rpc, {
 });
 const importer = new ChartImporter(rpc, store, {
   workerUrl, wasmUrl,
-  workers: Math.min(8, Math.max(1, parseInt(q.get("workers")) || Math.min(4, (navigator.hardwareConcurrency || 2) - 1))),
+  // A phone closes a page that takes too much memory, so it bakes one chart at a time.
+  workers: Math.min(8, Math.max(1, parseInt(q.get("workers")) || (small.matches ? 1 : Math.min(4, (navigator.hardwareConcurrency || 2) - 1)))),
 });
+// The pictures of the symbols and letters come from an engine that ends after
+// them, or from the page's own when no second one starts.
+// One at a time, so the last choice of colors is also the last to arrive.
+let lastPictures = Promise.resolve();
+const pictures = (work) => lastPictures = lastPictures.catch(() => {})
+  .then(() => withEngine(workerUrl, wasmUrl, work))
+  .catch((e) => {
+    console.warn("pictures of the symbols:", e);
+    return work(rpc);
+  });
 
 const initPromise = rpc("init", { wasmUrl }); // engine downloads while we set up
 await store.openLibrary();
@@ -92,7 +104,7 @@ applySchemeChrome();
 
 let gpu = null, gpuWhy = "";
 const createGpu = async () =>
-  GpuRenderer.create(canvas, dpr, await rpc("gpuAssets", { pixelRatio: dpr, scheme: schemeIdx() }));
+  GpuRenderer.create(canvas, dpr, await pictures((ask) => ask("gpuAssets", { pixelRatio: dpr, scheme: schemeIdx() })));
 if (q.get("png")) gpuWhy = "?png=1";
 else if (!isSecureContext) gpuWhy = "insecure context - WebGPU needs https or localhost";
 else if (!GpuRenderer.supported()) gpuWhy = "navigator.gpu is not exposed";
@@ -211,7 +223,7 @@ async function rebuild() {
       saveView();
     }
     if ($("db-sub").classList.contains("bad")) sub(""); // an earlier fault is past
-    $("db-lacks").textContent = lacksLine(store.viewLacks());
+    showLacks(store.viewLacks());
   } catch (e) {
     console.error(e);
     if (/memory/i.test(e.message) && set?.compose && store.takeLess()) rebuildAgain = true; // with fewer charts
@@ -225,6 +237,14 @@ async function rebuild() {
 }
 
 // ---- the data card --------------------------------------------------------
+function showLacks(lacks) {
+  $("db-lacks").replaceChildren(...lacksParts(lacks).flatMap((part) => {
+    if (typeof part === "string") return [part, " "];
+    const a = document.createElement("a");
+    Object.assign(a, { href: NOAA_ENC_URL, target: "_blank", rel: "noopener", textContent: part.noaa });
+    return [a, " "];
+  }));
+}
 let cursorLL = null;
 // 38.974 as 38°58.4′N, which is short enough for a phone
 const degMin = (v, plus, minus) => {
@@ -378,8 +398,9 @@ async function applyMariner(patch) {
         // Await the swap: the rebuild below reads gpu.halo for the SDF text
         // pass and the clear colour, and an un-awaited swap left them one
         // scheme behind until the next camera move rebuilt again.
-        await gpu.setScheme(mariner.scheme, await rpc("spriteAtlas", { pixelRatio: dpr, scheme: schemeIdx() }),
-          await rpc("noDataCell", { pixelRatio: dpr, scheme: schemeIdx() }));
+        const { scheme } = mariner, look = { pixelRatio: dpr, scheme: schemeIdx() };
+        const [sprites, noData] = await pictures(async (ask) => [await ask("spriteAtlas", look), await ask("noDataCell", look)]);
+        await gpu.setScheme(scheme, sprites, noData);
       } catch (e) {
         console.warn("scheme atlas:", e);
       }

@@ -63,7 +63,7 @@ export class ChartStore {
     this.room = maxOpen; // what fits into the memory here: less after a shortage
     this.catalog = []; // {name, info}
     this.library = null;
-    this.sessionStore = new Map(); // archives of this visit: the sample, or all without OPFS
+    this.sessionStore = new Map(); // archives of this visit, as blobs: the sample, or all without OPFS
     this.auxSession = new Map(); // aux files of this visit, in the same way
     this.openMap = new Map(); // name -> engine chart handle (the resident set)
     this.lastUsed = new Map(); // name -> viewSeq, for eviction
@@ -140,7 +140,7 @@ export class ChartStore {
     this.forget(name);
     if (this.library && keep) {
       await this.library.put(name, archive, info).catch((e) => console.warn(`library save ${name}:`, e));
-    } else this.sessionStore.set(name, archive);
+    } else this.sessionStore.set(name, new Blob([archive])); // the browser can hold it outside the page
     this.storedBytes += archive.length;
     const entry = { name, info, visit: !keep };
     this.catalog.push(entry);
@@ -173,7 +173,7 @@ export class ChartStore {
 
   async archiveBytes(name) {
     const b = this.sessionStore.get(name);
-    if (b) return b.slice(); // a copy: opening transfers the buffer away
+    if (b) return new Uint8Array(await b.arrayBuffer());
     return this.library ? this.library.get(name) : null;
   }
 

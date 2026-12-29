@@ -85,6 +85,7 @@ export const STYLE = `
   /* What the gray places on the screen are: always whole, never cut off. */
   .db-lacks { width:100%; text-align:center; font-size:12px; font-weight:600; line-height:1.35; }
   .db-lacks:empty { display:none; }
+  .db-lacks a { color:var(--ui-accent); }
   .db-sub.bad { color:#c0392b; font-weight:600; }
   /* Job progress: title, action + count, track. Grows above the readout. */
   .db-prog { width:100%; box-sizing:border-box; display:flex; flex-direction:column; gap:7px;

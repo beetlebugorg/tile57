@@ -111,7 +111,7 @@ const look = (store, lon, zoom) => { Object.assign(cam, { lon, lat: 0.5, zoom, r
   assert.deepEqual(at(0.5, 11), { gray: false, withdrawn: [], broken: [], left: 0 });
   assert.equal(lacksLine(at(0.5, 11)), "");
   assert.deepEqual(at(2.5, 11), { gray: true, withdrawn: ["C"], broken: [], left: 0 });
-  assert.match(lacksLine(at(2.5, 11)), /no chart where.*withdrawn a chart here/);
+  assert.match(lacksLine(at(2.5, 11)), /no chart where.*An old chart here is withdrawn\. Look for a new one\.$/);
   assert.deepEqual(at(5, 11), { gray: true, withdrawn: [], broken: [], left: 0 });
   store.room = 1;
   assert.equal(at(1, 9).left, 1);
