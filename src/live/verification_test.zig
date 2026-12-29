@@ -257,6 +257,46 @@ test "a corrupt cache cannot change the chart and a restored view obeys live saf
     try t.expectEqualSlices(u8, bytes, try hit.sourceCacheBytes(a));
 }
 
+test "a tap on a chart in feet finds the same in its saved copy" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var b = try tile57.enc.Builder.init(a, .{ .dsnm = "US5FEET1.000", .agen = 550, .params = .{ .cscl = 12000 } });
+    defer b.deinit();
+    const drval1 = try b.attributeCode("DRVAL1");
+    const drval2 = try b.attributeCode("DRVAL2");
+    const all = [_]tile57.enc.Point{ .{ .lon = 10, .lat = 50 }, .{ .lon = 10.02, .lat = 50 }, .{ .lon = 10.02, .lat = 50.02 }, .{ .lon = 10, .lat = 50.02 }, .{ .lon = 10, .lat = 50 } };
+    _ = try b.area(try b.objectCode("M_COVR"), &.{&all}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+    _ = try b.area(try b.objectCode("DEPARE"), &.{&all}, &.{ .{ .code = drval1, .value = "3.6" }, .{ .code = drval2, .value = "5.4" } });
+    _ = try b.line(try b.objectCode("DEPCNT"), &.{ .{ .lon = 10.002, .lat = 50.015 }, .{ .lon = 10.008, .lat = 50.015 } }, &.{.{ .code = try b.attributeCode("VALDCO"), .value = "1.8" }});
+    const files = tile57.source.Files{ .name = "US5FEET1.000", .base = try b.write(a, null), .looked = true };
+
+    const fresh = try Chart.openCachedSourceFiles(files, "");
+    defer fresh.deinit();
+    const bytes = try fresh.sourceCacheBytes(a);
+    const saved = try Chart.openCachedSourceFiles(files, bytes);
+    defer saved.deinit();
+    try t.expectEqual(.hit, saved.sourceCacheStatus());
+    // A copy of the copy is the same too.
+    try t.expectEqualSlices(u8, bytes, try saved.sourceCacheBytes(a));
+
+    const Tap = struct {
+        a: std.mem.Allocator,
+        depths: []const u8 = "",
+        fn hit(ctx: ?*anyopaque, cls: [*]const u8, cls_len: usize, s57: [*]const u8, s57_len: usize, _: [*]const u8, _: usize) callconv(.c) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            if (std.mem.eql(u8, cls[0..cls_len], "DEPARE")) self.depths = self.a.dupe(u8, s57[0..s57_len]) catch "";
+        }
+    };
+    for ([_]*Chart{ fresh, saved }) |chart| {
+        var tap: Tap = .{ .a = a };
+        const callback = tile57.render.query.QueryCb{ .ctx = &tap, .feature = &Tap.hit };
+        try chart.queryPoint(10.01, 50.005, 14, null, &callback);
+        try t.expectEqualStrings("{\"DRVAL1\":\"3.6\",\"DRVAL1_FT\":\"12\",\"DRVAL2\":\"5.4\",\"DRVAL2_FT\":\"18\"}", tap.depths);
+        for (chart.backend.cell.cell.features) |f| if (f.attr(drval1)) |v| try t.expectEqualStrings("3.6576", v);
+    }
+}
+
 fn expectRetained(frame: *const tile57.render.damage.Frame, ppm: []const u8, rect: tile57.render.damage.Rect) !void {
     const patch = try frame.paintRect(t.allocator, rect);
     defer patch.deinit(t.allocator);
