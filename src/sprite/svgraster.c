@@ -52,6 +52,7 @@ static void *ended(tg_guard *g) {
 #include "nanosvgrast.h"
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "stb_truetype.h"
+#include "glyph_field.h"
 #undef malloc
 #undef calloc
 #undef realloc
@@ -79,7 +80,7 @@ static unsigned char *glyph_sdf(const unsigned char *font, int font_len, int cp,
     stbtt_GetCodepointHMetrics(&f, cp, &adv, &lsb);
     *advance = (float)adv * scale;
     *w = 0; *h = 0; *xoff = 0; *yoff = 0;
-    unsigned char *field = stbtt_GetCodepointSDF(&f, scale, cp, pad, (unsigned char)onedge, dist_scale, w, h, xoff, yoff);
+    unsigned char *field = glyph_field(&f, scale, stbtt_FindGlyphIndex(&f, cp), pad, (unsigned char)onedge, dist_scale, w, h, xoff, yoff);
     if (!field) return NULL;
     size_t n = (size_t)*w * (size_t)*h;
     return (unsigned char *)memcpy(answer(n), field, n);
