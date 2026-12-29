@@ -843,6 +843,35 @@ test "a bridge shows its clearances, its name, and one symbol when it opens" {
     try std.testing.expectEqualStrings("Landmark", (try shownOf(a, "BRIDGE", 1, "VERCLR=26", .{})).class);
 }
 
+test "the report of a bridge has its construction and its use, also with a clearance" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const names = [_][]const u8{ "bridgeConstruction", "bridgeFunction", "categoryOfOpeningBridge", "openingBridge" };
+    // The attributes, the class, and the value of each of the names.
+    const Kind = struct { []const u8, []const u8, [names.len]?[]const u8 };
+    for ([_]Kind{
+        .{ "CATBRG=12", "Bridge", .{ "4", null, null, null } },
+        .{ "CATBRG=12 VERCLR=26", "SpanFixed", .{ "4", null, null, null } },
+        .{ "CATBRG=12 VERCLR=26 OBJNAM=Bay", "SpanFixed", .{ "4", null, null, null } },
+        .{ "CATBRG=10 HORCLR=60", "SpanFixed", .{ "2", null, null, null } },
+        .{ "CATBRG=11 VERCLR=26", "SpanFixed", .{ null, "4", null, null } },
+        .{ "CATBRG=2,9 VERCLR=20 HORCLR=50", "SpanFixed", .{ null, "3", "3", "true" } },
+        .{ "CATBRG=9,4 VERCCL=5 VERCOP=38", "SpanOpening", .{ null, "3", "4", "true" } },
+        .{ "CATBRG=1 VERCLR=26", "SpanFixed", .{ null, null, null, null } },
+    }) |r| {
+        errdefer std.debug.print("{s}\n", .{r[0]});
+        const got = try resultOf(a, "BRIDGE", 2, r[0], .{});
+        try std.testing.expectEqualStrings(r[1], got.s101_class);
+        for (names, r[2]) |name, want| {
+            const at: ?portray.Attribute = attribute(got.s101_attrs, name) catch null;
+            if (want) |w| try std.testing.expectEqualStrings(w, (at orelse return error.NoAttribute).values[0]) else try std.testing.expect(at == null);
+        }
+        // Each attribute is there one time.
+        for (got.s101_attrs, 0..) |x, i| for (got.s101_attrs[i + 1 ..]) |y| try std.testing.expect(!std.mem.eql(u8, x.code, y.code));
+    }
+}
+
 test "a gate shows the height and the width of its open passage" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

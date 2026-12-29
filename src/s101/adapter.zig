@@ -176,6 +176,9 @@ pub const Adapted = struct {
     // (S-101 name -> value), root.children = the top-level complex attributes (each
     // possibly nested). The Host* path resolves the framework attributePath through it.
     root: CNode = .{},
+    /// For a span, the attributes of its Bridge in S-101: a span has no construction and
+    /// no use. No rule reads it here. portray/feature.zig puts it into the report.
+    bridge: ?CNode = null,
     // Point geometry (lon, lat, z) served to the rules via _HostFeaturePoints, so
     // HostGetSpatial can return a real Point for `#P` features — the S-101
     // framework's GetSpatial re-enters forever on a nil Point (the OBSTRN/WRECKS
@@ -1148,6 +1151,17 @@ fn ofClass(a: std.mem.Allocator, class: []const u8, simple: []const NameVal, chi
     return .{ .simple = values.items, .children = nodes.items };
 }
 
+/// The Bridge of a span. The values were compared with the list of the span, and S-101
+/// has another one for a bridge: a suspension bridge is no kind of opening bridge.
+fn bridgeOf(a: std.mem.Allocator, simple: []const NameVal, children: []const ChildEntry) !CNode {
+    var values: std.ArrayList(NameVal) = try .initCapacity(a, simple.len);
+    for (simple) |attr| {
+        const value = try filterPermitted(a, "Bridge", attr.name, attr.value);
+        if (value.len > 0 or attr.value.len == 0) values.appendAssumeCapacity(.{ .name = attr.name, .value = value });
+    }
+    return ofClass(a, "Bridge", values.items, children);
+}
+
 /// The numbers in the value of an enumeration, or the first one, or null when no part is
 /// a number. An attribute with a value that nobody can read is as absent: the chart still
 /// shows its buoy. An empty value stays, because it is an unknown one.
@@ -2089,7 +2103,9 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
                 // per-class permitted-value restriction. "" => every value dropped, so
                 // omit the attribute.
                 const tv = try s65RemapValue(a, at.code, v);
-                const pv = try filterPermitted(a, code, aname, tv);
+                // The kind of a bridge is of the bridge, also when the object is a span.
+                const class = if (at.code == s57.ATTR_CATBRG) "Bridge" else code;
+                const pv = try filterPermitted(a, class, aname, tv);
                 if (pv.len > 0) try attrs.append(a, .{ .name = aname, .value = pv });
             }
         }
@@ -2466,10 +2482,11 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
 
         // The Bridge feature of a span goes first, so that the span, which has the
         // clearances, is the class of the feature for a reader of one class.
-        if ((span_fixed or span_opening) and needsBridgeAndSpan(f, code))
-            try out.append(a, .{ .feature_index = i, .code = "Bridge", .primitive = prim, .root = try ofClass(a, "Bridge", attrs.items, children.items), .points = points });
+        const bridge: ?CNode = if (span_fixed or span_opening) try bridgeOf(a, attrs.items, children.items) else null;
+        if (bridge) |root| if (needsBridgeAndSpan(f, code))
+            try out.append(a, .{ .feature_index = i, .code = "Bridge", .primitive = prim, .root = root, .points = points });
 
-        try out.append(a, .{ .feature_index = i, .code = code, .primitive = prim, .root = try ofClass(a, code, attrs.items, children.items), .points = points });
+        try out.append(a, .{ .feature_index = i, .code = code, .primitive = prim, .root = try ofClass(a, code, attrs.items, children.items), .bridge = bridge, .points = points });
     }
     return out.items;
 }
