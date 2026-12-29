@@ -16,7 +16,7 @@ pub const Revision = [Hash.digest_length]u8;
 
 // Bump the version when the record layout, update handling, longitude
 // convention, projection or ranking changes. Rules are evaluated on open.
-const magic = "T57CELL\x01";
+const magic = "T57CELL\x02";
 const prefix = magic.len + @sizeOf(Revision);
 const header = prefix + Hash.digest_length;
 
@@ -196,8 +196,10 @@ fn writeFeatures(w: anytype, features: []const s57.Feature) !void {
             try w.put(u8, p.usag);
             try w.put(u8, p.mask);
         }
-        try w.count(f.attrs.len);
-        for (f.attrs) |p| {
+        // What the chart states. `decode` gives the depths their full foot again.
+        const attrs = f.stated orelse f.attrs;
+        try w.count(attrs.len);
+        for (attrs) |p| {
             try w.put(u16, p.code);
             try w.text(p.value);
         }
@@ -309,6 +311,11 @@ pub fn decode(a: Allocator, id: Revision, data: Str) !Decoded {
     errdefer ranks.deinit(a);
     if (rd.rest.len != 0) return error.InvalidCache;
     var cell = try s57.assemble(a, &arena, .{ .params = params, .dsid = dsid, .applied = report.applied, .vectors = vec, .features = feat });
+    s57.charted_feet.restore(&cell) catch |e| {
+        cell.deinit();
+        arena = .init(a); // the cell had it
+        return e;
+    };
     cell.measure();
     return .{ .loaded = .{ .cell = cell, .report = report }, .ranks = ranks };
 }

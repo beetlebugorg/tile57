@@ -13,6 +13,7 @@
 
 const std = @import("std");
 const catalog = @import("catalog.zig");
+const charted_feet = @import("charted_feet.zig");
 const jsonlimit = @import("jsonlimit");
 const numcast = @import("numcast");
 const catalog_s101 = @import("catalog_s101.zig");
@@ -371,6 +372,8 @@ fn flatten(a: std.mem.Allocator, rows: *std.ArrayList(Row), v: std.json.Value, n
                 }
             }.lt);
             for (keys.items) |k| {
+                // The foot of a depth is for the host. The report has the depth itself.
+                if (std.mem.endsWith(u8, k, charted_feet.SUFFIX) and obj.contains(k[0 .. k.len - charted_feet.SUFFIX.len])) continue;
                 try flatten(a, rows, obj.get(k).?, k, if (name == null) depth else depth + 1);
             }
         },
@@ -809,6 +812,15 @@ test "flatten stops on a value nested too deep" {
     rows.clearRetainingCapacity();
     try flatten(a, &rows, shallow, null, 0);
     try std.testing.expectEqual(@as(usize, 1), rows.items.len);
+}
+
+test "the report leaves out the foot of a depth" {
+    const a = std.testing.allocator;
+    const plain = try report(a, "DEPARE", "US5TEST", "{\"DRVAL1\":\"3.6\",\"DRVAL2\":\"5.4\"}");
+    defer a.free(plain);
+    const feet = try report(a, "DEPARE", "US5TEST", "{\"DRVAL1\":\"3.6\",\"DRVAL1_FT\":\"12\",\"DRVAL2\":\"5.4\",\"DRVAL2_FT\":\"18\"}");
+    defer a.free(feet);
+    try std.testing.expectEqualStrings(plain, feet);
 }
 
 test "a NaN or infinite attribute number prints no unit" {

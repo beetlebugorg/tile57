@@ -774,8 +774,10 @@ typedef struct tile57_mariner tile57_mariner;
  * radius, or a symbol whose drawn mark covers the point. A buoy's or beacon's
  * mark stands above its charted position, and the pick follows what is drawn.
  * Each call carries the S-57 object-class acronym, the attribute JSON
- * (acronym -> value), and the source chart name. Pointers are valid only for
- * the duration of the call. */
+ * (acronym -> value), and the source chart name. A depth of a contour or a depth
+ * area that NOAA made in whole feet also has its foot, such as "DRVAL1":"3.6",
+ * "DRVAL1_FT":"12": a host that shows feet takes that one, and does not convert the
+ * meters. Pointers are valid only for the duration of the call. */
 typedef struct {
     void *ctx;
     void (*feature)(void *ctx, const char *cls, size_t cls_len,
