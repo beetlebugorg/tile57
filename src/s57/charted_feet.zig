@@ -26,7 +26,10 @@ pub fn whole(metres: f64) ?f64 {
     if (!(metres > 0 and metres < 20_000)) return null;
     // 1e-6: a value of exactly 0.1 m more is the next decimal of the chart.
     const foot = @ceil(metres / FOOT - 1e-6) * FOOT;
-    return if (foot < metres + 0.1 - 1e-6) foot else null;
+    if (foot >= metres + 0.1 - 1e-6) return null;
+    // A whole foot has four decimals at most. The product can have more: 360 ft gives
+    // 109.72800000000001, and the rule for the label draws nothing for so many.
+    return @round(foot * 10_000) / 10_000;
 }
 
 /// The contours of one chart, as they come.
@@ -90,7 +93,12 @@ pub fn restore(cell: *s57.Cell) !void {
 test "whole gives back each foot, and no other depth" {
     var foot: f64 = 1;
     while (foot <= 6000) : (foot += 1) {
-        try std.testing.expectEqual(foot * FOOT, whole(@floor(foot * FOOT * 10 + 1e-6) / 10));
+        const got = whole(@floor(foot * FOOT * 10 + 1e-6) / 10) orelse return error.NoFoot;
+        try std.testing.expectApproxEqAbs(foot * FOOT, got, 1e-9);
+        var buf: [32]u8 = undefined;
+        const text = try std.fmt.bufPrint(&buf, "{d}", .{got});
+        const point = std.mem.findScalar(u8, text, '.') orelse continue;
+        try std.testing.expect(text.len - point <= 5);
     }
     // The usual contours in meters. 10 m is 33 ft cut off, by chance.
     for ([_]f64{ 2, 5, 20, 30, 0, -0.5, std.math.nan(f64) }) |v| try std.testing.expectEqual(null, whole(v));

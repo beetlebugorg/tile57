@@ -183,10 +183,13 @@ pub const SafetyEdge = struct {
     /// The value of the depth contour on the edge.
     valdco: ?f64 = null,
 
-    /// True when the edge is the safety contour for the value `safety`.
+    /// True when the edge is the safety contour for the value `safety`. The test has the
+    /// precision of effectiveSafety. A host that calculates 12 ft gets
+    /// 3.6576000000000004 m, and the line of 12 ft is still its line.
     pub fn shows(self: SafetyEdge, safety: f64) bool {
-        if (self.valdco) |v| if (v == safety) return true;
-        return self.lo < safety and safety <= self.hi;
+        const want: f32 = @floatCast(safety);
+        if (self.valdco) |v| if (@as(f32, @floatCast(v)) == want) return true;
+        return @as(f32, @floatCast(self.lo)) < want and want <= @as(f32, @floatCast(self.hi));
     }
 };
 
@@ -660,6 +663,17 @@ test "SafetyEdge: the contour value, or a safe side and an unsafe side" {
     const shore = SafetyEdge{ .lo = -std.math.inf(f64), .hi = 0 };
     try t.expect(shore.shows(0));
     try t.expect(!shore.shows(1));
+    // A host calculates the meters of a foot while it runs. Each contour is still the safety
+    // contour for its own foot, and not for the feet beside it.
+    var foot: f64 = 1;
+    while (foot <= 1000) : (foot += 1) {
+        const calculated = foot * 0.3048;
+        const paper = @round(calculated * 10_000) / 10_000;
+        const line = SafetyEdge{ .lo = paper - 0.2, .hi = paper, .valdco = paper };
+        try t.expect(line.shows(calculated));
+        try t.expect(!line.shows((foot + 1) * 0.3048));
+        try t.expect(!(SafetyEdge{ .lo = paper, .hi = paper + 0.2 }).shows(calculated));
+    }
 }
 
 test "effectiveSafety: next-deeper snap, never shallower, empty ladder" {

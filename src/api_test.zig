@@ -749,6 +749,53 @@ test "a chart of NOAA in whole feet has the contours of the paper chart" {
     }
 }
 
+test "the contour of 360 ft has its number" {
+    const a = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(a);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var b = try tile57.enc.Builder.init(a, .{ .dsnm = "FEET01.000", .agen = 550, .params = .{ .cscl = 12000 } });
+    defer b.deinit();
+    const all = [_]tile57.enc.Point{ .{ .lon = 10, .lat = 50 }, .{ .lon = 10.02, .lat = 50 }, .{ .lon = 10.02, .lat = 50.02 }, .{ .lon = 10, .lat = 50.02 }, .{ .lon = 10, .lat = 50 } };
+    _ = try b.area(try b.objectCode("M_COVR"), &.{&all}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+    const valdco = try b.attributeCode("VALDCO");
+    // 60, 120, 360, and 420 ft
+    for ([_][]const u8{ "18.2", "36.5", "109.7", "128" }, 0..) |value, i| {
+        const lat = 50.002 + 0.004 * @as(f64, @floatFromInt(i));
+        _ = try b.line(try b.objectCode("DEPCNT"), &.{ .{ .lon = 10.002, .lat = lat }, .{ .lon = 10.008, .lat = lat } }, &.{.{ .code = valdco, .value = value }});
+    }
+    const bytes = try b.write(arena, null);
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fs.path.join(arena, &.{ try tmpPath(arena, &tmp), "FEET01.000" });
+    try std.Io.Dir.cwd().writeFile(testIo(), .{ .sub_path = path, .data = bytes });
+    const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.NoArchive;
+    defer tile57.freeBytes(pm);
+    var r = try tile57.pmtiles.Reader.init(a, pm);
+    defer r.deinit();
+    const z = 13;
+    const w = tile57.tile.lonLatToWorld(10.005, 50.01);
+    const n: f64 = 1 << z;
+    const raw = (try r.getTile(arena, z, @intFromFloat(w[0] * n), @intFromFloat(w[1] * n))) orelse return error.NoTile;
+    var feet: []const u8 = "";
+    var metres: []const u8 = "";
+    for (try tile57.mlt.decode(arena, raw)) |layer| {
+        if (!std.mem.eql(u8, layer.name, "point_symbols")) continue;
+        for (layer.features) |f| {
+            var here = false;
+            for (f.properties) |p| {
+                if (std.mem.eql(u8, p.key, "valdco") and p.value.double == 109.728) here = true;
+            }
+            if (here) for (f.properties) |p| {
+                if (std.mem.eql(u8, p.key, "safcon_ft")) feet = p.value.string;
+                if (std.mem.eql(u8, p.key, "safcon")) metres = p.value.string;
+            };
+        }
+    }
+    try testing.expectEqualStrings("SAFCON83,SAFCON06,SAFCON90", feet);
+    try testing.expectEqualStrings("SAFCON81,SAFCON00,SAFCON99", metres);
+}
+
 test "a chart of NOAA in feet and its neighbor in meters each keep their own contours" {
     const a = testing.allocator;
     var arena_state = std.heap.ArenaAllocator.init(a);
