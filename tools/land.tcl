@@ -83,7 +83,8 @@
 #    origin/main in the temp worktree tile57-land. A conflict stops the
 #    land. No commit of the branch changes, so each keeps the signature of
 #    its author (Jeremy, 2026-12-23). The submodules of vendor/ come from the
-#    common git folder.
+#    common git folder, and from the network only when they are not there
+#    (land::submodules).
 # 3. Find the areas of the changed files (the table areas below), and
 #    run the checks of each area, in the order of the table checks. fmt
 #    and repo run always. Each check runs under systemd-run with a
@@ -642,6 +643,32 @@ proc land::resolve {ref} {
     dict create ref $ref branch $branch commit $commit
 }
 
+# Checks out the submodules of the worktree WT. A new worktree has none, and
+# git clones each one again from GitHub. Such a clone stood still for 33 minutes
+# at GitHub on 2026-12-28, two times on one day. The main clone has them in
+# GITDIR/modules, so git takes them from there. When a commit is not there, the
+# network gives it: a transfer below 1 kB/s for 60 s ends, and git tries again.
+proc land::submodules {wt} {
+    set local {}
+    catch {
+        foreach line [split [exec git -C $wt config -f .gitmodules --get-regexp {^submodule\..*\.url$}] \n] {
+            lassign $line key url
+            set dir [file join [gitdir] modules [string range $key 10 end-4]]
+            if {[file isdirectory $dir]} {lappend local -c url.$dir.insteadOf=$url}
+        }
+    }
+    if {[llength $local] && ![catch {
+        exec -ignorestderr git -C $wt -c protocol.file.allow=always {*}$local submodule update -q --init --recursive 2>@1
+    } err]} {return}
+    if {[llength $local]} {puts "land: a submodule is not in the clone, so the network gives it"}
+    set slow {-c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60}
+    foreach try {1 2 3} {
+        if {![catch {exec -ignorestderr git -C $wt {*}$slow submodule update -q --init --recursive} err]} {return}
+        puts "land: the submodules did not come, try $try of 3: $err"
+    }
+    error "the submodules of vendor/ did not come in 3 tries: $err"
+}
+
 # Makes the worktree at origin/main with the items merged into it.
 # Gives the commit of main. A failure gives an error with the code LAND.
 proc land::prepare {wt items {submodules 1} {onto ""}} {
@@ -668,7 +695,7 @@ proc land::prepare {wt items {submodules 1} {onto ""}} {
         }
         incr i
     }
-    if {$submodules && [fake] eq ""} {exec -ignorestderr git -C $wt submodule update -q --init --recursive}
+    if {$submodules && [fake] eq ""} {submodules $wt}
     return $main
 }
 
@@ -1019,7 +1046,7 @@ proc land::onMain {dir base names tag} {
         if {[file exists $wt]} {catch {git worktree remove --force $wt}; file delete -force $wt}
         git worktree prune
         git worktree add -q --detach $wt $base
-        exec -ignorestderr git -C $wt submodule update -q --init --recursive
+        submodules $wt
         puts "land: run [join $todo {, }] on main [string range $base 0 9]"
         foreach r [runChecks $wt $run [file join $dir logs-$tag-main]] {
             lassign $r n state
