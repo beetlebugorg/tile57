@@ -101,6 +101,13 @@ fn ensureLoaded() void {
     };
 }
 
+/// The class of an S-57 acronym that the catalogue gives to two classes, where
+/// the adapter makes no choice between them. The last class of the catalogue
+/// has the acronym otherwise, and for UNSARE that one is a line only.
+const class_of_acronym = [_]struct { []const u8, []const u8 }{
+    .{ "UNSARE", "UnsurveyedArea" },
+};
+
 fn load(a: std.mem.Allocator) !Catalogue {
     const parsed = try std.json.parseFromSlice(std.json.Value, a, json_bytes, .{});
     const root = parsed.value.object;
@@ -138,6 +145,7 @@ fn load(a: std.mem.Allocator) !Catalogue {
             };
         }
         cat.feature_codes = codes.items;
+        for (class_of_acronym) |c| if (ft.contains(c[1])) try cat.feature_alias.put(c[0], c[1]);
     };
     // simpleAttrs
     if (root.get("simpleAttrs")) |sav| if (sav == .object) {
@@ -357,6 +365,12 @@ pub fn bindings(code: []const u8) []const Binding {
     return c.feature_bindings.get(code) orelse c.complex_bindings.get(code) orelse &.{};
 }
 
+/// True when the feature class `code` has the attribute `ref`.
+pub fn classHasAttr(code: []const u8, ref: []const u8) bool {
+    for (bindings(code)) |b| if (std.mem.eql(u8, b.ref, ref)) return true;
+    return false;
+}
+
 /// True when a class or a complex attribute binds `ref` more than one time.
 pub fn isRepeated(ref: []const u8) bool {
     ensureLoaded();
@@ -561,9 +575,9 @@ test "role + association code lists load from the catalogue" {
 }
 
 test "permitted enumerate values load from the FC binding lists" {
-    // CableArea restricts categoryOfCable to {1,7,10} (S-65 Table A-2).
+    // CableArea restricts categoryOfCable to {1,10} (S-101 2.1.0).
     const cbl = permittedValues("CableArea", "categoryOfCable").?;
-    try std.testing.expectEqualSlices(i64, &.{ 1, 7, 10 }, cbl);
+    try std.testing.expectEqualSlices(i64, &.{ 1, 10 }, cbl);
     // UnderwaterAwashRock restricts status to {18} only.
     try std.testing.expectEqualSlices(i64, &.{18}, permittedValues("UnderwaterAwashRock", "status").?);
     // An unrestricted (class, attr) pair returns null (no filtering).

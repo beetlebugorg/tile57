@@ -174,6 +174,8 @@ const DepthArea = struct {
     }
 };
 
+const OBJL_RESARE: u16 = 112;
+const OBJL_RUNWAY: u16 = 117;
 const OBJL_UNSARE: u16 = 154;
 const OBJL_PIPSOL: u16 = 94;
 const OBJL_CTNARE: u16 = 27;
@@ -671,7 +673,7 @@ fn segmentLength(p: s57.LonLat, q: s57.LonLat) f64 {
 // example on a light vessel or a pile, is a Daymark (S-65 §12.6).
 // Port of internal/engine/portrayal/s101topmark.go + s101/complex.go.
 
-const TopmarkData = struct { shape: []const u8, colour: []const u8 };
+const TopmarkData = struct { shape: []const u8, colour: []const u8, note: []const u8 };
 
 // A stable location key for a point feature's vertex, quantized so a parent and
 // its topmark (which share the vertex) collide. Mirrors the Go pointLocKey
@@ -688,7 +690,7 @@ fn buildTopmarkIndex(a: std.mem.Allocator, cell: *const s57.Cell) !std.StringHas
         const shape = std.mem.trim(u8, f.attr(s57.ATTR_TOPSHP) orelse "", " ");
         const colour = std.mem.trim(u8, f.attr(s57.ATTR_COLOUR) orelse "", " ");
         if (shape.len == 0 and colour.len == 0) continue;
-        try idx.put(try pointLocKey(a, pt), .{ .shape = shape, .colour = colour });
+        try idx.put(try pointLocKey(a, pt), .{ .shape = shape, .colour = colour, .note = attrTrim(f, s57.ATTR_INFORM) });
     }
     return idx;
 }
@@ -1294,16 +1296,78 @@ fn isOnlyVal(csv: []const u8, want: i64) bool {
     return std.mem.indexOfScalar(u8, csv, ',') == null and firstListVal(csv) == want;
 }
 
+const ATTR_CATCOA: u16 = 15;
 const ATTR_CATREA: u16 = 56;
+const ATTR_CATRUN: u16 = 58;
 const ATTR_CATPIP: u16 = 47;
+
+/// The values of CATBRG that S-101 has in two other attributes (S-65 §4.8.10).
+const bridge_kinds = [_]struct { catbrg: i64, attr: []const u8, value: []const u8 }{
+    .{ .catbrg = 6, .attr = "bridgeConstruction", .value = "3" }, // pontoon
+    .{ .catbrg = 8, .attr = "bridgeConstruction", .value = "5" }, // transporter
+    .{ .catbrg = 10, .attr = "bridgeConstruction", .value = "2" }, // viaduct
+    .{ .catbrg = 12, .attr = "bridgeConstruction", .value = "4" }, // suspension
+    .{ .catbrg = 9, .attr = "bridgeFunction", .value = "3" }, // for walkers
+    .{ .catbrg = 11, .attr = "bridgeFunction", .value = "4" }, // aqueduct
+};
+
+/// The classes that S-101 has for a line or an area only. S-65 does not convert a point
+/// of them (§4.6.6.6, §4.7.7.1, §4.8.3, §4.8.8, §4.8.12).
+const no_point_classes = [_][]const u8{ "Gridiron", "Rapids", "Road", "Runway", "Tunnel" };
+
+/// The kinds of a coastline that are its material in S-101: CATCOA, and the value of
+/// natureOfSurface (S-65 §4.5.1).
+const shore_materials = [_]struct { catcoa: []const u8, surface: []const u8 }{
+    .{ .catcoa = "3", .surface = "4" }, // sand
+    .{ .catcoa = "4", .surface = "5" }, // stone
+    .{ .catcoa = "5", .surface = "7" }, // pebbles
+    .{ .catcoa = "9", .surface = "14" }, // coral
+    .{ .catcoa = "11", .surface = "17" }, // shells
+};
 
 /// The categories that S-57 has only as a note (S-65 §6.2.2 and §11.7.4).
 const note_categories = [_]struct { class: []const u8, note: []const u8, attr: []const u8, value: []const u8 }{
     .{ .class = "Obstruction", .note = "Wave energy device", .attr = "categoryOfObstruction", .value = "12" },
     .{ .class = "Obstruction", .note = "Underwater turbine", .attr = "categoryOfObstruction", .value = "20" },
+    .{ .class = "Obstruction", .note = "Decommissioned platform jacket", .attr = "categoryOfObstruction", .value = "24" },
     .{ .class = "OffshoreProductionArea", .note = "Wave farm", .attr = "categoryOfOffshoreProductionArea", .value = "2" },
     .{ .class = "OffshoreProductionArea", .note = "Current farm", .attr = "categoryOfOffshoreProductionArea", .value = "3" },
+    .{ .class = "Building", .note = "Boathouse", .attr = "function", .value = "47" },
+    .{ .class = "Building", .note = "Boatshed", .attr = "function", .value = "47" },
+    .{ .class = "CoastGuardStation", .note = "Maritime Rescue and Coordination Centre", .attr = "isMRCC", .value = "true" },
+    .{ .class = "VerticalDatumOfData", .note = "Baltic Sea chart datum 2000", .attr = "verticalDatum", .value = "44" },
+    .{ .class = "SoundingDatum", .note = "Baltic Sea chart datum 2000", .attr = "verticalDatum", .value = "44" },
+    .{ .class = "SoundingDatum", .note = "National low water datum", .attr = "verticalDatum", .value = "50" },
+    // The text of such a light ends with "(man)".
+    .{ .class = "LightAllAround", .note = "Radio activated light", .attr = "signalGeneration", .value = "5" },
+    .{ .class = "LightAllAround", .note = "Call activated light", .attr = "signalGeneration", .value = "6" },
+    .{ .class = "LightSectored", .note = "Radio activated light", .attr = "signalGeneration", .value = "5" },
+    .{ .class = "LightSectored", .note = "Call activated light", .attr = "signalGeneration", .value = "6" },
+    .{ .class = "LightFogDetector", .note = "Radio activated light", .attr = "signalGeneration", .value = "5" },
+    .{ .class = "LightFogDetector", .note = "Call activated light", .attr = "signalGeneration", .value = "6" },
 };
+
+/// The notes of an ADMARE that is a district of its own kind.
+const district_notes = [_]struct { note: []const u8, class: []const u8 }{
+    .{ .note = "Marine pollution regulations area", .class = "MarinePollutionRegulationsArea" },
+    .{ .note = "Vessel traffic service area", .class = "VesselTrafficServiceArea" },
+    .{ .note = "Pilotage district", .class = "PilotageDistrict" },
+};
+
+/// The units of a distance on a waterway, and their values in S-101 (S-65 §4.4).
+const distance_units = [_]struct { word: []const u8, value: []const u8 }{
+    .{ .word = " metres", .value = "1" },
+    .{ .word = " yards", .value = "2" },
+    .{ .word = " kilometres", .value = "3" },
+    .{ .word = " statute miles", .value = "4" },
+    .{ .word = " nautical miles", .value = "5" },
+};
+
+/// `text` when it is a number of zero or more, or null.
+fn amount(text: []const u8) ?[]const u8 {
+    const n = std.fmt.parseFloat(f64, text) catch return null;
+    return if (n >= 0 and n < 1e6) text else null;
+}
 
 /// True when `attrs` has a value for `name`.
 fn hasValue(attrs: []const NameVal, name: []const u8) bool {
@@ -1316,6 +1380,40 @@ fn hasValue(attrs: []const NameVal, name: []const u8) bool {
 /// category by it. The note must be the whole text: a longer text can say the opposite.
 fn hasNote(f: s57.Feature, text: []const u8) bool {
     return std.ascii.eqlIgnoreCase(attrTrim(f, s57.ATTR_INFORM), text);
+}
+
+/// The words of the note of `f` between `before` and `after`, or null when the note is
+/// another one.
+fn noteValue(f: s57.Feature, before: []const u8, after: []const u8) ?[]const u8 {
+    const note = attrTrim(f, s57.ATTR_INFORM);
+    if (!std.ascii.startsWithIgnoreCase(note, before) or !std.ascii.endsWithIgnoreCase(note, after)) return null;
+    if (note.len <= before.len + after.len) return null;
+    return note[before.len .. note.len - after.len];
+}
+
+/// The longest time that a ship may stay at the anchorage `f`, in whole hours (S-65
+/// §9.2.1 and §9.2.2).
+fn anchorageHours(f: s57.Feature) ?[]const u8 {
+    if (noteValue(f, "Anchorage limited to ", " hours")) |h| {
+        if (std.fmt.parseInt(u16, h, 10)) |_| return h else |_| {}
+    }
+    return if (hasListVal(attrTrim(f, s57.ATTR_CATACH), 9)) "24" else null;
+}
+
+/// The speed limit that the note of `f` gives (S-65 §9.1.2).
+fn speedLimit(f: s57.Feature) ?struct { value: []const u8, units: []const u8 } {
+    const units = [_]struct { []const u8, []const u8 }{ .{ " knots", "4" }, .{ " km/h", "2" }, .{ " mph", "3" } };
+    for (units) |u| {
+        const v = noteValue(f, "Speed limit is ", u[0]) orelse continue;
+        const n = std.fmt.parseFloat(f64, v) catch return null;
+        return if (n > 0 and n < 200) .{ .value = v, .units = u[1] } else null;
+    }
+    return null;
+}
+
+fn isOneOf(code: []const u8, list: []const []const u8) bool {
+    for (list) |c| if (std.mem.eql(u8, c, code)) return true;
+    return false;
 }
 
 /// True when CATBRG of `f` has a kind of bridge that opens: opening, swing,
@@ -1357,12 +1455,22 @@ fn needsBridgeAndSpan(f: s57.Feature, span: []const u8) bool {
 pub fn resolveClass(f: s57.Feature) ?[]const u8 {
     switch (f.objl) {
         s57.OBJL_LIGHTS => return resolveLightClass(f),
-        s57.OBJL_ADMARE => if (catalogue.hasFeature("AdministrationArea")) return "AdministrationArea",
+        // Three kinds of a district have a class of their own (S-65 §11.16, §12.13, and §13.1.2).
+        s57.OBJL_ADMARE => {
+            if (f.prim == 3) for (district_notes) |d| if (hasNote(f, d.note)) return d.class;
+            if (catalogue.hasFeature("AdministrationArea")) return "AdministrationArea";
+        },
         s57.OBJL_MORFAC => if (resolveMooringClass(f)) |code| return code,
         // Any object that S-57 has no class for. The class table has the virtual aid for
         // it, and a mariner would look for that one on the AIS.
         OBJL_NEWOBJ => if (f.prim == 1 and !isVirtualAid(f)) return null,
         s57.OBJL_TSELNE, s57.OBJL_TSEZNE => if (catalogue.hasFeature("SeparationZoneOrLine")) return "SeparationZoneOrLine",
+
+        // A place where the depth changes between two surveys. S-65 §5.8.1.
+        OBJL_UNSARE => if (f.prim == 3 and hasNote(f, "Depth discontinuity")) return "DepthDiscontinuity",
+
+        // A dredging area. With a second category it stays a restricted area. S-65 §11.1.
+        OBJL_RESARE => if (f.prim == 3 and isOnlyVal(attrTrim(f, ATTR_CATREA), 21)) return "OffshoreProductionArea",
 
         // One S-57 class, two S-101 classes: a value of the category gives the
         // class of its own. S-101 removed the value from the first class, so
@@ -1373,7 +1481,11 @@ pub fn resolveClass(f: s57.Feature) ?[]const u8 {
             if (f.prim != 2 and isOnlyVal(attrTrim(f, s57.ATTR_CATOBS), 7)) return "FoulGround";
             if (f.prim != 1 and hasNote(f, "Submerged weir")) return "Dam";
         },
-        OBJL_CTNARE => if (f.prim != 2 and hasNote(f, "Discoloured water")) return "DiscolouredWater", // S-65 §6.5
+        OBJL_RUNWAY => if (f.prim == 1 and isOnlyVal(attrTrim(f, ATTR_CATRUN), 2)) return "Helipad", // S-65 §4.8.12
+        OBJL_CTNARE => {
+            if (f.prim != 2 and hasNote(f, "Discoloured water")) return "DiscolouredWater"; // S-65 §6.5
+            if (f.prim == 3 and hasNote(f, "Collision regulations")) return "CollisionRegulations"; // S-65 §11.13.5
+        },
         s57.OBJL_LNDMRK => if (f.prim == 1 and isOnlyVal(attrTrim(f, s57.ATTR_CATLMK), 19)) return "WindTurbine", // S-65 §4.8.15
         // A line stays vegetation: the rule Obstruction has no drawing of mangroves for it.
         OBJL_VEGATN => if (f.prim != 2 and isMangrove(f)) return "Obstruction", // S-65 §4.7.11
@@ -1755,7 +1867,8 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
             "Landmark"
         else
             resolveClass(f) orelse continue;
-        const prim = primitiveName(f.prim);
+        // A depth discontinuity is a line only: the boundary of its area.
+        const prim = if (std.mem.eql(u8, code, "DepthDiscontinuity")) "Curve" else primitiveName(f.prim);
         if (prim.len == 0) continue;
         // S-65 Annex B §10.1.1: surface is NOT an allowable geometric primitive for
         // Recommended Track, so "RECTRC of geometric primitive area will not be converted
@@ -1763,6 +1876,7 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
         // or a line RECTRC). Converting it anyway routes to the Curve-only RecommendedTrack
         // rule and paints QUESMRK1, so skip it here — it is simply not carried into S-101.
         if (f.prim == 3 and std.mem.eql(u8, code, "RecommendedTrack")) continue;
+        if (f.prim == 1 and isOneOf(code, &no_point_classes)) continue;
         var attrs = std.ArrayList(NameVal).empty;
         var children = std.ArrayList(ChildEntry).empty;
         var name: []const u8 = "";
@@ -1832,6 +1946,8 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
                 // reads them. First the global value remaps (TECSOU/QUASOU), then the
                 // per-class permitted-value restriction. "" => every value dropped, so
                 // omit the attribute.
+                // S-101 has some attributes no more in a class: S-65 does not convert them.
+                if (!catalogue.classHasAttr(code, aname)) continue;
                 const tv = try s65RemapValue(a, at.code, v);
                 const pv = try filterPermitted(a, code, aname, tv);
                 if (pv.len > 0) try attrs.append(a, .{ .name = aname, .value = pv });
@@ -1913,9 +2029,24 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
         const span_opening = std.mem.eql(u8, code, "SpanOpening");
         if (span_fixed and attrTrim(f, s57.ATTR_VERCLR).len == 0)
             try appendChild(a, &children, "verticalClearanceFixed", .{});
-        // An opening span with no VERCOP gets no height when open. S-65 §4.8.10 gives
-        // it an unlimited height, but a VERCOP with no value is an unknown height,
-        // and the parser reads both as absent.
+        // The height of an open span has no limit when the object has no VERCOP. A
+        // VERCOP with no value is an unknown height, which is never unlimited.
+        // S-65 §4.8.10.
+        if (span_opening) {
+            const given = attrTrim(f, s57.ATTR_VERCOP).len > 0;
+            const unknown = std.mem.indexOfScalar(u16, f.unknown, s57.ATTR_VERCOP) != null;
+            // A VERCOP of blanks is no height either, but the object has it.
+            const present = f.attr(s57.ATTR_VERCOP) != null or unknown;
+            const unlimited: NameVal = .{ .name = "verticalClearanceUnlimited", .value = if (present) "false" else "true" };
+            if (given) {
+                for (children.items) |*c| if (std.mem.eql(u8, c.code, "verticalClearanceOpen")) {
+                    const simple = try std.mem.concat(a, NameVal, &.{ c.nodes[0].simple, &.{unlimited} });
+                    c.nodes = try a.dupe(CNode, &.{.{ .simple = simple, .children = c.nodes[0].children }});
+                };
+            } else {
+                try appendChild(a, &children, "verticalClearanceOpen", .{ .simple = try a.dupe(NameVal, &.{unlimited}) });
+            }
+        }
         if (span_opening and attrTrim(f, s57.ATTR_VERCCL).len == 0)
             try appendChild(a, &children, "verticalClearanceClosed", .{});
 
@@ -1956,6 +2087,7 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
                 else => null,
             };
             if (category) |c| try attrs.append(a, .{ .name = "categoryOfOffshoreProductionArea", .value = c });
+            if (f.objl == OBJL_RESARE) try attrs.append(a, .{ .name = "categoryOfOffshoreProductionArea", .value = "5" });
         }
 
         // A volcano has no value of CATOBS, only a note (S-65 §6.2.2). The rule permits it
@@ -1974,6 +2106,15 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
             try attrs.append(a, .{ .name = n.attr, .value = n.value });
         }
 
+        if (std.mem.eql(u8, code, "AnchorageArea") or std.mem.eql(u8, code, "AnchorBerth")) {
+            if (anchorageHours(f)) |h| try attrs.append(a, .{ .name = "maximumAnchorageTime", .value = h });
+        }
+        // S-101 permits a reported anchorage for a point only.
+        if (f.objl == s57.OBJL_ACHARE and f.prim == 1 and hasNote(f, "Reported anchorage") and !hasValue(attrs.items, "categoryOfAnchorage"))
+            try attrs.append(a, .{ .name = "categoryOfAnchorage", .value = "15" });
+        if (speedLimit(f)) |s| if (catalogue.classHasAttr(code, "vesselSpeedLimit"))
+            try appendChild(a, &children, "vesselSpeedLimit", .{ .simple = try a.dupe(NameVal, &.{ .{ .name = "speedLimit", .value = s.value }, .{ .name = "speedUnits", .value = s.units } }) });
+
         // An anchorage for explosives is a category of the cargo (S-65 §9.2.1).
         if ((f.objl == s57.OBJL_ACHARE or f.objl == s57.OBJL_ACHBRT) and !std.mem.eql(u8, code, "MooringArea") and
             hasListVal(attrTrim(f, s57.ATTR_CATACH), 4))
@@ -1983,6 +2124,12 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
         if (std.mem.eql(u8, code, "DredgedArea")) {
             const date = try sourceDate(a, attrTrim(f, ATTR_SORDAT));
             if (date.len > 0) try attrs.append(a, .{ .name = "dredgedDate", .value = date });
+        }
+        // Where S-101 has a date of a report or of a sweep, SORDAT is that date (S-65 §2.2.5.1).
+        for ([_][]const u8{ "reportedDate", "sweptDate" }) |attr| {
+            if (!catalogue.classHasAttr(code, attr)) continue;
+            const date = try sourceDate(a, attrTrim(f, ATTR_SORDAT));
+            if (date.len > 0) try attrs.append(a, .{ .name = attr, .value = date });
         }
 
         if (virtualAidType(f)) |t| try attrs.append(a, .{ .name = "virtualAISAidToNavigationType", .value = t });
@@ -1997,6 +2144,23 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
         if (f.objl == s57.OBJL_DISMAR) {
             const cd = firstListVal(attrTrim(f, s57.ATTR_CATDIS));
             try attrs.append(a, .{ .name = "distanceMarkVisible", .value = if (cd > 1) "true" else "false" });
+            for (distance_units) |u| if (noteValue(f, "Waterway distance = ", u.word)) |v| if (amount(v)) |n|
+                try appendChild(a, &children, "measuredDistanceValue", .{ .simple = try a.dupe(NameVal, &.{ .{ .name = "waterwayDistance", .value = n }, .{ .name = "distanceUnitOfMeasurement", .value = u.value } }) });
+        }
+        // The length of a measured distance along a line (S-65 §10.1.1), a whole number.
+        if (std.mem.eql(u8, code, "NavigationLine")) if (noteValue(f, "Measured distance = ", " metres")) |v| {
+            if (std.fmt.parseInt(u32, v, 10)) |_| try attrs.append(a, .{ .name = "measuredDistance", .value = v }) else |_| {}
+        };
+        // The height of a light on a vessel or a buoy, above the water (S-65 §12.8.1).
+        if (std.mem.eql(u8, code, "LightAllAround") or std.mem.eql(u8, code, "LightFogDetector")) {
+            if (noteValue(f, "Height of light ", " metres")) |v| if (amount(v)) |n| if (!hasValue(attrs.items, "verticalLength"))
+                try attrs.append(a, .{ .name = "verticalLength", .value = n });
+        }
+
+        if (std.mem.eql(u8, code, "Coastline")) {
+            const kind = attrTrim(f, ATTR_CATCOA);
+            for (shore_materials) |m| if (std.mem.eql(u8, m.catcoa, kind))
+                try attrs.append(a, .{ .name = "natureOfSurface", .value = m.surface });
         }
 
         // Bridge.lua branches on feature.openingBridge to add the opening-bridge symbol
@@ -2006,6 +2170,13 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
         // loop + filterPermitted [3,4,5,7] for a valid model, but no rule reads it.)
         if (std.mem.eql(u8, code, "Bridge") or span_fixed or span_opening) {
             if (span_opening or isOpeningBridge(f)) try attrs.append(a, .{ .name = "openingBridge", .value = "true" });
+            const kind = attrTrim(f, s57.ATTR_CATBRG);
+            for (bridge_kinds) |k| {
+                if (hasListVal(kind, k.catbrg) and !hasValue(attrs.items, k.attr)) try attrs.append(a, .{ .name = k.attr, .value = k.value });
+            }
+            // An opening pontoon bridge or footbridge with no kind counts as a swing bridge.
+            if (hasListVal(kind, 2) and (hasListVal(kind, 6) or hasListVal(kind, 9)) and !hasValue(attrs.items, "categoryOfOpeningBridge"))
+                try attrs.append(a, .{ .name = "categoryOfOpeningBridge", .value = "3" });
         }
 
         // CTRPNT -> Landmark reads feature.categoryOfLandmark to pick its symbol. That
@@ -2070,7 +2241,11 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
                     var subs = std.ArrayList(NameVal).empty;
                     try subs.append(a, .{ .name = "topmarkDaymarkShape", .value = tm.shape });
                     if (tm.colour.len > 0) try subs.append(a, .{ .name = "colour", .value = tm.colour });
-                    try appendChild(a, &children, "topmark", .{ .simple = subs.items });
+                    var words = std.ArrayList(ChildEntry).empty;
+                    // The note of a topmark is about its shape (S-65 §12.6).
+                    if (tm.note.len > 0)
+                        try appendChild(a, &words, "shapeInformation", .{ .simple = try a.dupe(NameVal, &.{ .{ .name = "language", .value = "eng" }, .{ .name = "text", .value = tm.note } }) });
+                    try appendChild(a, &children, "topmark", .{ .simple = subs.items, .children = words.items });
                 }
             }
         }
@@ -2274,7 +2449,7 @@ test "Gap E: SWPARE (HighConfidenceDepthArea) drops QUASOU/SOUACC/TECSOU, keeps 
 
     const adapted = try adaptCell(a, &cell);
     try std.testing.expectEqual(@as(usize, 1), adapted.len);
-    try std.testing.expectEqualStrings("HighConfidenceDepthArea", adapted[0].code); // IHO rename of SweptArea
+    try std.testing.expectEqualStrings("HighConfidenceDepthArea", adapted[0].code);
     const root = &adapted[0].root;
     try std.testing.expectEqualStrings("7", root.simpleValue("depthRangeMinimumValue").?);
     try std.testing.expect(root.simpleValue("qualityOfVerticalMeasurement") == null);
@@ -2862,8 +3037,8 @@ test "off-list enum values drop per the FC permitted-value list" {
     defer arena.deinit();
     const a = arena.allocator();
 
-    // CableArea (CBLARE) permits categoryOfCable in {1,7,10}; "2,7" -> "7".
-    const attrs = [_]s57.Attr{.{ .code = 11, .value = "2,7" }}; // 11 = CATCBL
+    // CableArea (CBLARE) permits categoryOfCable in {1,10}; "2,1" -> "1".
+    const attrs = [_]s57.Attr{.{ .code = 11, .value = "2,1" }}; // 11 = CATCBL
     const feats = [_]s57.Feature{
         .{ .rcnm = 100, .rcid = 1, .prim = 3, .objl = 20, .attrs = &attrs }, // CBLARE surface
     };
@@ -2881,8 +3056,8 @@ test "off-list enum values drop per the FC permitted-value list" {
     const adapted = try adaptCell(a, &cell);
     try std.testing.expectEqual(@as(usize, 1), adapted.len);
     try std.testing.expectEqualStrings("CableArea", adapted[0].code);
-    // 2 is off the CableArea permitted list and drops; 7 survives.
-    try std.testing.expectEqualStrings("7", adapted[0].root.resolve("").?.simpleValue("categoryOfCable").?);
+    // 2 is off the CableArea permitted list and drops; 1 survives.
+    try std.testing.expectEqualStrings("1", adapted[0].root.resolve("").?.simpleValue("categoryOfCable").?);
 }
 
 test "resolveLightClass routes by sector limits / CATLIT" {

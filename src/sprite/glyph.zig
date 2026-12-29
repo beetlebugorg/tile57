@@ -61,13 +61,14 @@ pub const Atlas = struct {
 };
 
 /// Printable ASCII + Latin-1 supplement — English labels plus common accented
-/// place-names.
+/// place-names, and the infinity sign of an opening bridge with no height limit.
 pub fn defaultCodepoints(a: Allocator) ![]u21 {
     var list = std.ArrayList(u21).empty;
     var c: u21 = 0x20;
     while (c <= 0x7E) : (c += 1) try list.append(a, c);
     c = 0xA0;
     while (c <= 0xFF) : (c += 1) try list.append(a, c);
+    try list.append(a, 0x221E);
     return list.toOwnedSlice(a);
 }
 
