@@ -250,6 +250,8 @@ test "S-65: a category with another number in S-101 changes to it" {
         .{ 94, 2, 47, "5", "PipelineSubmarineOnLand", "categoryOfPipelinePipe", "7" }, // 11.6: bubbles
         .{ 9, 1, 66, "9", "SpecialPurposeGeneralBeacon", "categoryOfSpecialPurposeMark", "10" }, // 12.3.1: ODAS
         .{ 19, 1, 66, "9", "SpecialPurposeGeneralBuoy", "categoryOfSpecialPurposeMark", "9" }, // a buoy keeps it
+        .{ 19, 1, 66, "9,27", "SpecialPurposeGeneralBuoy", "categoryOfSpecialPurposeMark", "9,27" },
+        .{ 19, 1, 66, "27,9", "SpecialPurposeGeneralBuoy", "categoryOfSpecialPurposeMark", "27,9" },
         .{ 84, 1, 40, "5", "Pile", "categoryOfPile", "8" }, // 4.6.7.1: a mooring post
         .{ 38, 1, 20, "1", "Landmark", "categoryOfLandmark", "27" }, // 4.8.5: a point dam
         .{ 38, 1, 20, "1", "Landmark", "visualProminence", "2" },

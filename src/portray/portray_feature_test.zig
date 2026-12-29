@@ -859,9 +859,14 @@ test "the report of a bridge has its construction and its use, also with a clear
         .{ "CATBRG=2,9 VERCLR=20 HORCLR=50", "SpanFixed", .{ null, "3", "3", "true" } },
         .{ "CATBRG=9,4 VERCCL=5 VERCOP=38", "SpanOpening", .{ null, "3", "4", "true" } },
         .{ "CATBRG=1 VERCLR=26", "SpanFixed", .{ null, null, null, null } },
-    }) |r| {
+        // The order of a list makes no difference, and only a kind that opens is a category.
+        .{ "CATBRG=6,9 VERCLR=7.6 NOBJNM=Bay", "SpanFixed", .{ "3", "3", null, null } },
+        .{ "CATBRG=9,6 VERCLR=7.6 NOBJNM=Bay", "SpanFixed", .{ "3", "3", null, null } },
+        .{ "CATBRG=9,6 VERCLR=7.6", "SpanFixed", .{ "3", "3", null, null } },
+        .{ "CATBRG=3,12 VERCLR=7.6", "SpanFixed", .{ "4", null, "3", "true" } },
+    }) |r| for ([_]u8{ 2, 3 }) |prim| {
         errdefer std.debug.print("{s}\n", .{r[0]});
-        const got = try resultOf(a, "BRIDGE", 2, r[0], .{});
+        const got = try resultOf(a, "BRIDGE", prim, r[0], .{});
         try std.testing.expectEqualStrings(r[1], got.s101_class);
         for (names, r[2]) |name, want| {
             const at: ?portray.Attribute = attribute(got.s101_attrs, name) catch null;
@@ -869,7 +874,7 @@ test "the report of a bridge has its construction and its use, also with a clear
         }
         // Each attribute is there one time.
         for (got.s101_attrs, 0..) |x, i| for (got.s101_attrs[i + 1 ..]) |y| try std.testing.expect(!std.mem.eql(u8, x.code, y.code));
-    }
+    };
 }
 
 test "a buoy with instruments has the symbol of a large buoy" {
