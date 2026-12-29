@@ -1372,6 +1372,14 @@ pub fn build(b: *std.Build) void {
     sprite_test.link_libc = true;
     addSvgRaster(b, sprite_test, false);
 
+    // The field of a letter against stb_truetype. The product keeps the default of the compiler, which may join a product and a
+    // sum in one step on ARM. The test does not, so that both sides have the same bytes.
+    const field_test = addPkgTest(b, test_step, "src/sprite/glyph_field_test.zig", target, optimize, &.{});
+    addFont(field_test, &small_fonts);
+    field_test.link_libc = true;
+    addSysrootIncludes(b, field_test);
+    field_test.addIncludePath(b.path("vendor/stb"));
+    field_test.addCSourceFile(.{ .file = b.path("src/sprite/glyph_field_test.c"), .flags = &.{ "-std=gnu99", "-O2", "-ffp-contract=off", "-fno-sanitize=undefined" } });
     // The PNG encoder against stb_image_write, which only this test compiles.
     const png_test = addPkgTest(b, test_step, "src/sprite/png_test.zig", target, optimize, &.{});
     png_test.link_libc = true;
