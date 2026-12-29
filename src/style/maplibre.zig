@@ -696,7 +696,7 @@ const LIGHT_TEXT_OFFSET = .{ "match", .{ "coalesce", .{ "get", "loff" }, "0,0" }
 /// resolves collisions layer by layer, top down — that is how the important tier
 /// gets first claim on the space. Inside a layer there is deliberately NO
 /// symbol-sort-key: peers are settled by feature order, the SENC sequence.
-fn textLayer(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket, id: []const u8, filt: anytype, minzoom: ?u32, box: enum { whole, line, thin }) !void {
+fn textLayer(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket, id: []const u8, filt: anytype, minzoom: ?u32, box: enum { whole, line, single, thin }) !void {
     try js.beginObject();
     try layerHead(js, id, "symbol", sl, bkt);
     // Live symbol placement is the one per-frame cost that scales with the
@@ -730,8 +730,8 @@ fn textLayer(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket, id: []
         try js.objectField("text-padding");
         try js.write(0);
     }
-    if (box == .thin) {
-        // Two lines in this box would be on top of each other.
+    if (box == .thin or box == .single) {
+        // A second line would be on the text of the next light.
         try js.objectField("text-max-width");
         try js.write(100);
     }
@@ -766,7 +766,9 @@ fn textRankLayer(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket, ra
         .other => try textLayer(js, s, sl, bkt, id, FILT_TEXT_OTHER, 10, .whole),
         .bearing => try textLayer(js, s, sl, bkt, id, IS_BEARING, null, .whole),
         .lower_line => try textLayer(js, s, sl, bkt, id, IS_LOWER_LINE, 10, .thin),
-        .light => try textLayer(js, s, sl, bkt, id, FILT_TEXT_LIGHT, 10, .whole),
+        // The next light is 0.83 em lower. A space of 2 px around this box reaches it
+        // when the text is small, so the box has none.
+        .light => try textLayer(js, s, sl, bkt, id, FILT_TEXT_LIGHT, 10, .single),
         // The clearances of a bridge are lines 1 em apart, so this box is a little
         // less high than that.
         .important => try textLayer(js, s, sl, bkt, id, FILT_TEXT_IMPORTANT, null, .line),
@@ -2259,6 +2261,8 @@ test "the text of a second light at one place has a layer with a thin box" {
     const doc = try std.json.parseFromSlice(std.json.Value, alloc, out, .{});
     defer doc.deinit();
     var found = false;
+    var first: f64 = 0;
+    var thin: f64 = 0;
     for (doc.value.object.get("layers").?.array.items) |l| {
         const id = l.object.get("id").?.string;
         // The width of a bridge is 1 em below its height.
@@ -2267,15 +2271,22 @@ test "the text of a second light at one place has a layer with a thin box" {
             try std.testing.expect(layout.get("text-line-height").?.float < 1);
             try std.testing.expectEqual(@as(i64, 0), layout.get("text-padding").?.integer);
         }
+        if (std.mem.eql(u8, id, "text-light")) {
+            const layout = l.object.get("layout").?.object;
+            first = (layout.get("text-line-height") orelse return error.NoLineHeight).float;
+            try std.testing.expectEqual(@as(i64, 0), layout.get("text-padding").?.integer);
+            try std.testing.expectEqual(@as(i64, 100), layout.get("text-max-width").?.integer);
+        }
         if (!std.mem.eql(u8, id, "text-line")) continue;
         found = true;
         const layout = l.object.get("layout").?.object;
-        // The box of the first line is 1.2 em high with 2 px around it, and the
-        // next line is 0.83 em lower.
-        try std.testing.expect(0.6 + 2.0 / 10.0 + layout.get("text-line-height").?.float / 2 < 0.83);
+        thin = layout.get("text-line-height").?.float;
         try std.testing.expectEqual(@as(i64, 0), layout.get("text-padding").?.integer);
     }
     try std.testing.expect(found);
+    // The next line is 0.83 em lower. No box has a space in px around it, so this is
+    // true for each size of the text. A long text of a light stays one line.
+    try std.testing.expect(first / 2 + thin / 2 < 0.83);
 }
 
 test "each text has a color of the palette of the hour" {
