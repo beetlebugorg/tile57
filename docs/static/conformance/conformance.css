@@ -6,8 +6,8 @@
    (a label and its picture), --card inside a card, --gap between two
    cards, --part between two parts of a page. --read is the width of a
    text, as in the docs. Only cards, bars, and pictures are wider. */
-@font-face { font-family: "Inter"; font-weight: 400 500; font-display: swap; src: local("Inter"), local("Inter Regular"), url("../assets/kit/fonts/Inter-Regular.ttf") format("truetype"); }
-@font-face { font-family: "Inter"; font-weight: 600 800; font-display: swap; src: local("Inter Bold"), local("Inter-Bold"), url("../assets/kit/fonts/Inter-Bold.ttf") format("truetype"); }
+@font-face { font-family: "Inter"; font-weight: 400 500; font-display: swap; src: url("../assets/kit/fonts/Inter-Regular.ttf") format("truetype"); }
+@font-face { font-family: "Inter"; font-weight: 600 800; font-display: swap; src: url("../assets/kit/fonts/Inter-Bold.ttf") format("truetype"); }
 :root {
   color-scheme: light dark;
   --near: 8px; --card: 20px; --gap: 24px; --part: 64px; --read: 44rem;

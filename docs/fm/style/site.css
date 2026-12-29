@@ -4,17 +4,14 @@
  * of ztcl at ddeb8e2d (BSD-2-Clause, the same owner as Flight Manual),
  * for the Flight Manual style of the site kit (kit/fm/beetlebug). It
  * was the built-in style beetlebug of Flight Manual. Two changes: the
- * @font-face rules use only fonts of the system (local()), and the rule
+ * @font-face rules of the kit bring Inter, and the rule
  * of the font of the book of ztcl is out. fm.css gives the markup of
  * Flight Manual the same look. */
 
 /* The style of the ztcl and ztk sites: the look of a printed datasheet.
    Warm paper, ink, and one accent of ink blue. The two sites use the same
    tokens. The text and the headings use Inter, and the code uses IBM Plex
-   Mono (both SIL OFL 1.1, the licenses are in fonts/). A font of the same
-   name on the computer comes first. */
-@font-face { font-family: "Inter"; font-weight: 400 500; font-style: normal; font-display: swap; src: local("Inter"), local("Inter Regular"); }
-@font-face { font-family: "Inter"; font-weight: 600 800; font-style: normal; font-display: swap; src: local("Inter Bold"), local("Inter-Bold"); }
+   Mono (both SIL OFL 1.1, the licenses are in fonts/). The kit has the files (kit/bb.css). */
 @font-face { font-family: "IBM Plex Mono"; font-weight: 400; font-style: normal; font-display: swap; src: local("IBM Plex Mono"), local("IBMPlexMono"); unicode-range: U+0000, U+000D, U+0020-007E, U+00A0-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2013-2014, U+2018-201A, U+201C-201E, U+2020-2022, U+2026, U+2030, U+2039-203A, U+2044, U+2074, U+20AC, U+2122, U+2212, U+FB01-FB02; }
 @font-face { font-family: "IBM Plex Mono"; font-weight: 600 700; font-style: normal; font-display: swap; src: local("IBM Plex Mono Bold"), local("IBMPlexMono-Bold"); unicode-range: U+0000, U+000D, U+0020-007E, U+00A0-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2013-2014, U+2018-201A, U+201C-201E, U+2020-2022, U+2026, U+2030, U+2039-203A, U+2044, U+2074, U+20AC, U+2122, U+2212, U+FB01-FB02; }
 :root {
