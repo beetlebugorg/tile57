@@ -53,4 +53,23 @@ for (const [settings, error] of [
 assert.throws(() => engine.symbologyPng("symbol", "BOYCAN01", { scheme: "nigth" }), /bad scheme "nigth"/);
 assert.equal(top, before);
 
+// The density of the screen goes to device_scale, byte 128 of tile57_mariner, and the
+// settings stay as they are. With neither, the engine uses its defaults.
+let sentPng = null;
+known.tile57_chart_png = (chart, lon, lat, zoom, w, h, m) => { sentPng = m; return 0; };
+known.tile57_compose_png = (compose, lon, lat, zoom, w, h, m) => { sentPng = m; return 0; };
+engine.charts.add(7);
+engine.composes.set(8, []);
+const density = () => view().getFloat64(sentPng + 128, true);
+engine.chartPng(7, 0, 0, 1, 8, 8);
+assert.equal(sentPng, 0);
+engine.chartPng(7, 0, 0, 1, 8, 8, undefined, 2);
+assert.equal(density(), 2);
+engine.composePng(8, 0, 0, 1, 8, 8, { safetyContour: 5 }, 1.5);
+assert.deepEqual([density(), view().getFloat64(sentPng + 16, true)], [1.5, 5]);
+engine.chartPng(7, 0, 0, 1, 8, 8, { safetyContour: 5 });
+assert.equal(density(), 1);
+for (const bad of [0, -1, 17, NaN, "2"])
+  assert.throws(() => engine.chartPng(7, 0, 0, 1, 8, 8, undefined, bad), /bad pixelRatio/);
+
 console.log("settings: ok");

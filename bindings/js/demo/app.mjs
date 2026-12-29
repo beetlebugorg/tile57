@@ -209,7 +209,7 @@ async function rebuild() {
         gpu?.setScene(scene); // null when the GPU went while the engine worked
         gpu?.draw(cam);
       } else {
-        const png = await rpc("png", view);
+        const png = await rpc("png", { ...view, pixelRatio: dpr });
         if (img.dataset.url) URL.revokeObjectURL(img.dataset.url);
         img.dataset.url = URL.createObjectURL(new Blob([png], { type: "image/png" }));
         img.src = img.dataset.url;

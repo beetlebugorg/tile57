@@ -143,10 +143,11 @@ const ops = {
   composeOpen({ handles }) { return t.composeOpen(handles); },
   composeClose({ handle }) { t.composeClose(handle); },
 
-  png({ compose, chart, lon, lat, zoom, w, h, mariner }) {
+  // w and h are device pixels; pixelRatio sizes the words and symbols for them.
+  png({ compose, chart, lon, lat, zoom, w, h, mariner, pixelRatio = 1 }) {
     const png = compose
-      ? t.composePng(compose, lon, lat, zoom, w, h, mariner)
-      : t.chartPng(chart, lon, lat, zoom, w, h, mariner);
+      ? t.composePng(compose, lon, lat, zoom, w, h, mariner, pixelRatio)
+      : t.chartPng(chart, lon, lat, zoom, w, h, mariner, pixelRatio);
     return [png, [png.buffer]];
   },
 
