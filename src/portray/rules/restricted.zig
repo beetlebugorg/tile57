@@ -19,10 +19,10 @@ const Codes = struct {
         var set: Codes = .{};
         var it = std.mem.splitScalar(u8, text orelse return set, ',');
         while (it.next()) |part| {
-            if (part.len == 0 or part.len > 2 or part[0] == '0') return error.Unsupported;
+            if (part.len == 0) return error.Unsupported;
             for (part) |ch| if (!std.ascii.isDigit(ch)) return error.Unsupported;
             set.any = true;
-            const code = std.fmt.parseInt(u8, part, 10) catch return error.Unsupported;
+            const code = std.fmt.parseInt(u16, part, 10) catch return error.Unsupported;
             // A code that the rules do not know changes nothing.
             if (code < 64) set.bits |= @as(u64, 1) << @intCast(code);
         }
@@ -100,6 +100,9 @@ test "combined restrictions keep the boundary and change the central symbol" {
     try t.expectEqualStrings("ENTRES51", mark.line);
     try t.expect(mark.priority);
     try t.expectEqualStrings("PSSARE01", symbol(.{}, try Codes.read("28")).point);
+    // A zero before a number changes nothing, as in the other rules.
+    try t.expectEqual(try Codes.read("4,28"), try Codes.read("04,028"));
+    try t.expectError(error.Unsupported, Codes.read("4x"));
     try t.expectError(error.Unsupported, Codes.read("1,,2"));
     try t.expectEqualStrings("RSRDEF51", symbol(try Codes.read("42"), try Codes.read("18")).point);
     try t.expectEqualStrings("ENTRES61", symbol(try Codes.read("7,42"), .{}).point);
