@@ -261,6 +261,55 @@ test inspector-3.5 {the zoom has limits} -body {
     list $in [lindex [insptest::shown view] 2]
 } -cleanup insptest::start -result {18 6}
 
+# The view came from a link, so it has the same numbers as the state. Then
+# something else asks for the picture while the zoom waits for its drawing.
+test inspector-3.6 {a zoom stays, and gets its picture, when something else changes in the middle of it} -body {
+    set out {}
+    foreach change {
+        {}
+        {symbology::inspector::Schedule}
+        {symbology::state::set scheme dark}
+        {symbology::state::set palette dusk}
+        {symbology::shell::tab symbols; update; symbology::shell::tab inspector}
+    } {
+        insptest::start
+        symbology::state::set place {-76.47000 38.97000 14}
+        insptest::settle
+        for {set i 0} {$i < 6} {incr i} {symbology::inspector::ZoomAt 200 100 -0.3}
+        eval $change
+        insptest::settle
+        lappend out [format %.1f [lindex [insptest::shown view] 2]] [format %.1f [lindex $symbology::inspector::base 2]] \
+            [format %.3f [$insptest::C cget -zoom]] [lindex [symbology::state::get place] 2]
+        symbology::state::set scheme light
+        symbology::state::set palette day
+    }
+    set out
+} -cleanup {
+    insptest::start
+} -result [lrepeat 5 12.2 12.2 1.000 12.2]
+
+test inspector-3.7 {a link wins over a move that waits for its picture} -body {
+    insptest::start
+    symbology::inspector::ZoomAt 200 100 -1
+    symbology::state::set place {-76.47000 38.97000 15}
+    insptest::settle
+    list [insptest::shown view] [$insptest::C cget -zoom]
+} -cleanup {
+    insptest::start
+} -result {{-76.47000 38.97000 15} 1}
+
+test inspector-3.8 {a move back to the drawn view shows the picture at its size} -body {
+    insptest::start
+    set at $symbology::inspector::view
+    symbology::inspector::zoom -2
+    set small [$insptest::C cget -zoom]
+    set symbology::inspector::view $at
+    symbology::inspector::Draw
+    list $small [$insptest::C cget -zoom]
+} -cleanup {
+    insptest::start
+} -result {0.25 1}
+
 # ---- the links ------------------------------------------------------------------------------------
 
 test inspector-4.1 {a link opens the chart at its place, and the route follows the view} -body {

@@ -62,6 +62,9 @@ namespace eval symbology::inspector {
     variable timer {}
     variable dirty 1
     variable reading 0
+    # The place that the state and the view last had in common. The state gets
+    # the place of a move only when its picture is drawn.
+    variable placed {}
     # The time of the last picture in ms (Move).
     variable cost 0
     # The drag: the start of the pointer, and 1 after it moved.
@@ -432,6 +435,7 @@ proc symbology::inspector::Sync {} {
     variable chart
     variable charts
     variable view
+    variable placed
     if {![Load]} {
         Message "The list of the charts loads."
         return
@@ -455,15 +459,18 @@ proc symbology::inspector::Sync {} {
     if {$new} {
         # The view of the old chart is not a place of the new one.
         set place [symbology::state::get place]
-        if {$chart ne "" && $view ne "" && $place eq [Rounded]} {set place {}}
+        if {$chart ne "" && $view ne "" && $place eq $placed} {set place {}}
         if {![Open $entry]} return
         if {$place eq ""} {
             set view [expr {[dict get $entry lon] eq "" ? [Fit] : [list [dict get $entry lon] [dict get $entry lat] [dict get $entry zoom]]}]
         }
     } else {
         set place [symbology::state::get place]
+        # The user moved the view, and its picture is still to come.
+        if {$view ne "" && $place eq $placed} {set place {}}
     }
     if {$place ne ""} {
+        set placed $place
         lassign $place lon lat zoom
         set view [list $lon $lat [Clamp [expr {$zoom eq "" ? 14 : $zoom}]]]
     }
@@ -483,6 +490,8 @@ proc symbology::inspector::Sync {} {
 # the item ID there.
 proc symbology::inspector::arrive {name place id} {
     variable target [list $name $id]
+    # Also when the state has this place already.
+    variable placed {}
     symbology::state::set tab inspector
     symbology::state::set item $name
     symbology::state::set place $place
@@ -752,7 +761,14 @@ proc symbology::inspector::Draw {} {
     set w [winfo width $C]
     set h [winfo height $C]
     if {$w < 8 || $h < 8} return
-    if {[list $w $h $view] eq $drawn} return
+    if {[list $w $h $view] eq $drawn} {
+        # The picture is right, but a move can have scaled it.
+        $C configure -zoom 1
+        $C view center 0 0
+        Cross
+        Pointer
+        return
+    }
     lassign $view lon lat zoom
     set d [Density]
     set palette [symbology::state::get palette]
@@ -778,7 +794,8 @@ proc symbology::inspector::Draw {} {
     $C lower picture
     $C view center 0 0
     ztk::accessible $C -name "The chart [dict get [Entry [dict get $chart name]] place]"
-    symbology::state::set place [Rounded]
+    variable placed [Rounded]
+    symbology::state::set place $placed
     Mark
     Cross
     Pointer
