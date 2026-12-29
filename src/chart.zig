@@ -2610,7 +2610,7 @@ pub const PICK_RADIUS_PX = 17.0;
 
 /// The ground of a view, for the signs of areas that it cuts.
 fn groundOf(vt: scene.ViewTiles, lon: f64, lat: f64, w: u32, h: u32, turn: f64, settings: *const render.resolve.Settings) compose_mod.viewsigns.View {
-    return .of(lon, lat, w, h, turn, vt.z, vt.pt, settings.size_scale);
+    return .of(lon, lat, w, h, turn, vt.z, vt.pt, settings.size_scale * settings.device_scale);
 }
 
 /// The symbols for the signs of cut areas, for each palette. A view draws a few signs,

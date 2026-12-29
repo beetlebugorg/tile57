@@ -183,9 +183,6 @@ export class Tile57 {
     return out;
   }
 
-  /** Encode settings over the engine defaults into a tile57_mariner in
-   * linear memory. Release with wasmFree. Null/undefined settings -> 0
-   * (the calls treat NULL as canonical defaults). */
   /** The settings of one picture, with the density of the screen as device_scale
    * (tile57_mariner.device_scale, at byte 128): a field of the display, and no
    * setting of the mariner. A picture of width x height device pixels that the page
@@ -199,6 +196,9 @@ export class Tile57 {
     return p;
   }
 
+  /** Encode settings over the engine defaults into a tile57_mariner in
+   * linear memory. Release with wasmFree. Null/undefined settings -> 0
+   * (the calls treat NULL as canonical defaults). */
   encodeMariner(s) {
     if (!s) return 0;
     Tile57.checkMariner(s);
