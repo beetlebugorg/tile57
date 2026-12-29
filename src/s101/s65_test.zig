@@ -381,8 +381,9 @@ test "S-65 4.8.10: an open bridge has no height limit only when the chart gives 
         .{ .objl = BRIDGE, .prim = 2, .attrs = &.{ swing, closed } },
         .{ .objl = BRIDGE, .prim = 2, .attrs = &.{ swing, closed }, .unknown = &.{s57.ATTR_VERCOP} },
         .{ .objl = BRIDGE, .prim = 2, .attrs = &.{ swing, closed, .{ .code = s57.ATTR_VERCOP, .value = "38" } } },
+        .{ .objl = BRIDGE, .prim = 2, .attrs = &.{ swing, closed, .{ .code = s57.ATTR_VERCOP, .value = " " } } },
     });
-    for (out, [_][]const u8{ "true", "false", "false" }, [_]?[]const u8{ null, null, "38" }) |o, unlimited, height| {
+    for (out, [_][]const u8{ "true", "false", "false", "false" }, [_]?[]const u8{ null, null, "38", null }) |o, unlimited, height| {
         try t.expectEqualStrings("SpanOpening", o.code);
         const open = o.root.resolve("verticalClearanceOpen:1") orelse return error.NoOpenHeight;
         try t.expectEqualStrings(unlimited, open.simpleValue("verticalClearanceUnlimited").?);
