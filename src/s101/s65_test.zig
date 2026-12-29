@@ -16,14 +16,18 @@ const BRIDGE: u16 = 11;
 const BOYLAT: u16 = 17;
 const DEPARE: u16 = 42;
 const BOYSPP: u16 = 19;
+const GRIDRN: u16 = 62;
 const LITVES: u16 = 77;
 const MORFAC: u16 = 84;
 const OBSTRN: u16 = 86;
 const PILPNT: u16 = 90;
 const PIPSOL: u16 = 94;
+const RAPIDS: u16 = 107;
 const RESARE: u16 = 112;
+const ROADWY: u16 = 116;
 const SBDARE: u16 = 121;
 const TOPMAR: u16 = 144;
+const TUNNEL: u16 = 151;
 const UWTROC: u16 = 153;
 const UNSARE: u16 = 154;
 const WRECKS: u16 = 159;
@@ -311,6 +315,42 @@ test "S-65: a note gives the longest time at an anchorage, and a speed limit" {
         else
             f.root.simpleValue(r[5]);
         if (r[6]) |want| try t.expectEqualStrings(want, got orelse return error.NoValue) else try t.expectEqual(null, got);
+    }
+}
+
+test "S-65 4.8.10: a bridge has its construction and its use" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    for ([_]struct { []const u8, ?[]const u8, ?[]const u8, ?[]const u8 }{
+        .{ "1", null, null, null },
+        .{ "2", null, null, null },
+        .{ "5", null, null, "5" },
+        .{ "6", "3", null, null },
+        .{ "8", "5", null, null },
+        .{ "10", "2", null, null },
+        .{ "12", "4", null, null },
+        .{ "11", null, "4", null },
+        .{ "2,6", "3", null, "3" },
+        .{ "2,9", null, "3", "3" },
+        .{ "9,4", null, "3", "4" },
+    }) |r| {
+        errdefer std.debug.print("CATBRG {s}\n", .{r[0]});
+        const out = try convert(arena.allocator(), &.{.{ .objl = BRIDGE, .prim = 2, .attrs = &.{.{ .code = s57.ATTR_CATBRG, .value = r[0] }} }});
+        for ([_][]const u8{ "bridgeConstruction", "bridgeFunction", "categoryOfOpeningBridge" }, [_]?[]const u8{ r[1], r[2], r[3] }) |name, want| {
+            const got = out[0].root.simpleValue(name);
+            if (want) |w| try t.expectEqualStrings(w, got orelse return error.NoValue) else try t.expectEqual(null, got);
+        }
+    }
+}
+
+test "S-65: a point of a road, a tunnel, rapids, or a gridiron does not convert" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    for ([_]u16{ GRIDRN, RAPIDS, ROADWY, TUNNEL }) |objl| {
+        errdefer std.debug.print("object {d}\n", .{objl});
+        const out = try convert(arena.allocator(), &.{ .{ .objl = objl }, .{ .objl = objl, .prim = 3 } });
+        try t.expectEqual(1, out.len);
+        try t.expectEqualStrings("Surface", out[0].primitive);
     }
 }
 

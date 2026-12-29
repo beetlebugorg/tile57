@@ -1298,6 +1298,20 @@ fn isOnlyVal(csv: []const u8, want: i64) bool {
 const ATTR_CATREA: u16 = 56;
 const ATTR_CATPIP: u16 = 47;
 
+/// The values of CATBRG that S-101 has in two other attributes (S-65 §4.8.10).
+const bridge_kinds = [_]struct { catbrg: i64, attr: []const u8, value: []const u8 }{
+    .{ .catbrg = 6, .attr = "bridgeConstruction", .value = "3" }, // pontoon
+    .{ .catbrg = 8, .attr = "bridgeConstruction", .value = "5" }, // transporter
+    .{ .catbrg = 10, .attr = "bridgeConstruction", .value = "2" }, // viaduct
+    .{ .catbrg = 12, .attr = "bridgeConstruction", .value = "4" }, // suspension
+    .{ .catbrg = 9, .attr = "bridgeFunction", .value = "3" }, // for walkers
+    .{ .catbrg = 11, .attr = "bridgeFunction", .value = "4" }, // aqueduct
+};
+
+/// The classes that S-101 has for a line or an area only. S-65 does not convert a point
+/// of them (§4.6.6.6, §4.7.7.1, §4.8.3, §4.8.8).
+const no_point_classes = [_][]const u8{ "Gridiron", "Rapids", "Road", "Tunnel" };
+
 /// The categories that S-57 has only as a note (S-65 §6.2.2 and §11.7.4).
 const note_categories = [_]struct { class: []const u8, note: []const u8, attr: []const u8, value: []const u8 }{
     .{ .class = "Obstruction", .note = "Wave energy device", .attr = "categoryOfObstruction", .value = "12" },
@@ -1347,6 +1361,11 @@ fn speedLimit(f: s57.Feature) ?struct { value: []const u8, units: []const u8 } {
         return if (n > 0 and n < 200) .{ .value = v, .units = u[1] } else null;
     }
     return null;
+}
+
+fn isOneOf(code: []const u8, list: []const []const u8) bool {
+    for (list) |c| if (std.mem.eql(u8, c, code)) return true;
+    return false;
 }
 
 /// True when CATBRG of `f` has a kind of bridge that opens: opening, swing,
@@ -1801,6 +1820,7 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
         // or a line RECTRC). Converting it anyway routes to the Curve-only RecommendedTrack
         // rule and paints QUESMRK1, so skip it here — it is simply not carried into S-101.
         if (f.prim == 3 and std.mem.eql(u8, code, "RecommendedTrack")) continue;
+        if (f.prim == 1 and isOneOf(code, &no_point_classes)) continue;
         var attrs = std.ArrayList(NameVal).empty;
         var children = std.ArrayList(ChildEntry).empty;
         var name: []const u8 = "";
@@ -2067,6 +2087,13 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
         // loop + filterPermitted [3,4,5,7] for a valid model, but no rule reads it.)
         if (std.mem.eql(u8, code, "Bridge") or span_fixed or span_opening) {
             if (span_opening or isOpeningBridge(f)) try attrs.append(a, .{ .name = "openingBridge", .value = "true" });
+            const kind = attrTrim(f, s57.ATTR_CATBRG);
+            for (bridge_kinds) |k| {
+                if (hasListVal(kind, k.catbrg) and !hasValue(attrs.items, k.attr)) try attrs.append(a, .{ .name = k.attr, .value = k.value });
+            }
+            // An opening pontoon bridge or footbridge with no kind counts as a swing bridge.
+            if (hasListVal(kind, 2) and (hasListVal(kind, 6) or hasListVal(kind, 9)) and !hasValue(attrs.items, "categoryOfOpeningBridge"))
+                try attrs.append(a, .{ .name = "categoryOfOpeningBridge", .value = "3" });
         }
 
         // CTRPNT -> Landmark reads feature.categoryOfLandmark to pick its symbol. That
