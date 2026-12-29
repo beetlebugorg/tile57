@@ -26,6 +26,8 @@
   html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: #93aebb; }
   #warning { position: fixed; z-index: 9; left: 50%; top: 14px; transform: translateX(-50%); margin: 0; padding: 4px 12px;
     background: #7a1f1a; color: #fff; font: 600 14px/1.4 system-ui, sans-serif; border-radius: 6px; pointer-events: none; white-space: nowrap; }
+  /* On its side, a phone has the settings and the report on the right. */
+  @media (max-height: 500px) and (orientation: landscape) { #warning { left: calc(12px + env(safe-area-inset-left, 0px)); transform: none; } }
 </style>
 </head>
 <body>

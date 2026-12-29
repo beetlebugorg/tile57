@@ -45,7 +45,7 @@ export class ChartImporter {
         }
       }
 
-      const work = []; // {stem, run: async (pool|null) => {archive, info}|null}
+      const work = []; // {stem, run: async (pool) => {archive, info}|null}
       for (const [stem, cellFiles] of groups) {
         if (!cellFiles.some((f) => /\.000$/.test(f.name))) {
           failed.push(`${stem}: update files without the .000 base`);
@@ -59,14 +59,7 @@ export class ChartImporter {
               name: f.name,
               bytes: new Uint8Array(await f.arrayBuffer()),
             })));
-            if (pool) return pool.bake(stem, bytes);
-            try {
-              for (const f of bytes)
-                await this.rpc("addFile", { path: `drops/${stem}/${f.name}`, bytes: f.bytes }, [f.bytes.buffer]);
-              return await this.rpc("bakeCell", { path: `/enc/drops/${stem}/${stem}.000` });
-            } finally {
-              this.rpc("remove", { path: `drops/${stem}` }).catch(() => {});
-            }
+            return pool.bake(stem, bytes);
           },
         });
       }
@@ -104,12 +97,11 @@ export class ChartImporter {
                 for (const p of outPaths) {
                   const name = p.replace(/^.*\//, "");
                   if (/\.\d{3}$/.test(name)) {
-                    if (pool) cellFiles.push({ name, bytes: await this.rpc("readFile", { path: p }) });
+                    cellFiles.push({ name, bytes: await this.rpc("readFile", { path: p }) });
                   } else {
                     await this.store.putAux(stem, name, await this.rpc("readFile", { path: p }), keep);
                   }
                 }
-                if (!pool) return await this.rpc("bakeCell", { path: `/enc/drops/${id}/${stem}/${stem}.000` });
                 return pool.bake(stem, cellFiles);
               } finally {
                 this.rpc("remove", { path: `/enc/drops/${id}/${stem}` }).catch(() => {});
@@ -119,9 +111,10 @@ export class ChartImporter {
         }
       }
 
-      // Bake, `lanes` cells at a time. Registrations land as bakes finish.
+      // Bake, `lanes` cells at a time. Registrations land as bakes finish. Also
+      // one lane has an engine of its own, which gives its memory back.
       const lanes = Math.min(this.workers, work.length);
-      const pool = lanes > 1 ? new BakePool(this.workerUrl, this.wasmUrl, lanes) : null;
+      const pool = new BakePool(this.workerUrl, this.wasmUrl, lanes);
       let done = 0, next = 0;
       progress?.(0, work.length);
       const lane = async () => {
@@ -145,9 +138,9 @@ export class ChartImporter {
         }
       };
       try {
-        await Promise.all(Array.from({ length: Math.max(1, lanes) }, lane));
+        await Promise.all(Array.from({ length: lanes }, lane));
       } finally {
-        pool?.close();
+        pool.close();
       }
     } finally {
       // The batch is over: the zips (and anything left under drops/) free.

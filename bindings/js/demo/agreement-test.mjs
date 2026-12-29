@@ -47,4 +47,28 @@ for (const words of ["warranty", "liable"]) assert.ok(!AGREEMENT_CHROME.includes
 assert.equal(agreementText("USER AGREEMENT \r\n  \nBy using  \n  \n  \n1. One  \n"), "By using\n\n1. One");
 assert.equal(agreementText("<!doctype html><title>USER AGREEMENT</title>"), "", "a page for a missing file is no agreement");
 assert.equal(agreementText(""), "");
+// The site offers its sample only with the agreement beside it, and to look for it loads no chart.
+const { findSample } = await import("./sample.mjs");
+const site = (files) => {
+  const loaded = [];
+  globalThis.fetch = async (url, { method = "GET" } = {}) => {
+    const name = url.slice(2);
+    if (method === "GET") loaded.push(name);
+    return new Response(method === "HEAD" ? null : files[name] ?? "", { status: name in files ? 200 : 404 });
+  };
+  return loaded;
+};
+const text = "USER AGREEMENT\n\nBy using";
+let loaded = site({ "sample.zip": "charts", "USERAGREEMENT.TXT": text, "charts.json": '{"fetched":"2026-12-28"}' });
+assert.deepEqual(await findSample(), { agreement: "By using", day: "2026-12-28" });
+assert.ok(!loaded.includes("sample.zip"), "no chart loads before the answer");
+site({ "sample.zip": "charts", "USERAGREEMENT.TXT": text });
+assert.equal((await findSample()).day, null);
+site({ "USERAGREEMENT.TXT": text });
+assert.equal(await findSample(), null);
+const warn = console.warn;
+console.warn = () => {};
+site({ "sample.zip": "charts" });
+assert.equal(await findSample(), null, "no agreement, no sample");
+console.warn = warn;
 console.log("agreement-test: ok");

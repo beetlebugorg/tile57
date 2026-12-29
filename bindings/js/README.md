@@ -49,7 +49,7 @@ contract and the full surface.
 | `wasi-shim.mjs` | A dependency-free WASI host with a writable in-memory file tree |
 | `gpu-renderer.mjs` | WebGPU over the engine's draw-ready scenes; live pan/zoom/rotate |
 | `engine-worker.mjs` | The engine in a Web Worker, one call per RPC message |
-| `bake-pool.mjs` | Parallel cell bakes across a pool of engine workers |
+| `bake-pool.mjs` | Parallel cell bakes across a pool of engine workers, and `withEngine`, an engine for one piece of work |
 | `chart-library.mjs` | Baked archives persisted in the browser (OPFS) |
 
 ## Building the wasm

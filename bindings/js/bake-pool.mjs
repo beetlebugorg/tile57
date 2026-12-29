@@ -5,9 +5,10 @@
 // handles, the compositor, and rendering stay on the page's PRIMARY engine
 // worker.
 //
-// The pool is sized for a batch and closed after it: each engine instance
-// holds tens of megabytes of linear memory that wasm never returns, so slots
-// are cheap to respawn (~a few hundred ms) and expensive to keep.
+// The pool is sized for a batch and closed after it: the linear memory of an
+// engine never shrinks, and one big chart can take it to hundreds of
+// megabytes. A new engine takes a few hundred ms, so a slot that has grown past
+// SLOT_BYTES, or that stopped in an error, gets a new one.
 //
 // usage:
 //   const pool = new BakePool(workerUrl, wasmUrl, 4);
@@ -16,19 +17,45 @@
 
 import { makeRpc } from "./worker-rpc.mjs";
 
+const SLOT_BYTES = 256 * 1024 * 1024;
+
+/** Run `work(rpc)` on an engine of its own that is gone after it. The big
+ * pictures of the symbols need this: made in the page's own engine, they leave
+ * hundreds of megabytes there that no chart uses. */
+export async function withEngine(workerUrl, wasmUrl, work) {
+  const w = new Worker(workerUrl, { type: "module" });
+  try {
+    const rpc = makeRpc(w);
+    await rpc("init", { wasmUrl });
+    return await work(rpc);
+  } finally {
+    w.terminate();
+  }
+}
+
 export class BakePool {
   constructor(workerUrl, wasmUrl, size) {
+    this.urls = [workerUrl, wasmUrl];
     this.slots = [];
     this.idle = [];
     this.waiters = [];
     for (let i = 0; i < size; i++) {
-      const w = new Worker(workerUrl, { type: "module" });
-      const rpc = makeRpc(w);
-      // init in flight now; the first bake on the slot awaits it.
-      const slot = { w, rpc, ready: rpc("init", { wasmUrl }) };
+      const slot = this.start({});
       this.slots.push(slot);
       this.idle.push(slot);
     }
+  }
+
+  /** Put a new engine into `slot`. */
+  start(slot) {
+    const [workerUrl, wasmUrl] = this.urls;
+    slot.w?.terminate();
+    slot.w = new Worker(workerUrl, { type: "module" });
+    slot.rpc = makeRpc(slot.w);
+    // init in flight now; the first bake on the slot awaits it.
+    slot.ready = slot.rpc("init", { wasmUrl });
+    slot.ready.catch(() => {}); // the bake that waits for it gets the error
+    return slot;
   }
 
   acquire() {
@@ -46,15 +73,17 @@ export class BakePool {
    * the archive bytes, or null when the cell produced nothing. */
   async bake(stem, files) {
     const slot = await this.acquire();
+    let bytes = Infinity; // after an error
     try {
       await slot.ready;
       for (const f of files)
         await slot.rpc("addFile", { path: `drops/${stem}/${f.name}`, bytes: f.bytes }, [f.bytes.buffer]);
-      return await slot.rpc("bakeCell", { path: `/enc/drops/${stem}/${stem}.000` });
+      const res = await slot.rpc("bakeCell", { path: `/enc/drops/${stem}/${stem}.000` });
+      await slot.rpc("remove", { path: `drops/${stem}` });
+      bytes = await slot.rpc("memory");
+      return res;
     } finally {
-      // Free the cell's files before the next cell lands on this slot. The
-      // worker runs its queue in order, so no await is needed here.
-      slot.rpc("remove", { path: `drops/${stem}` }).catch(() => {});
+      if (bytes > SLOT_BYTES && this.slots.length) this.start(slot);
       this.release(slot);
     }
   }
