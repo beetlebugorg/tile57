@@ -175,6 +175,7 @@ const DepthArea = struct {
 };
 
 const OBJL_RESARE: u16 = 112;
+const OBJL_RUNWAY: u16 = 117;
 const OBJL_UNSARE: u16 = 154;
 const OBJL_PIPSOL: u16 = 94;
 const OBJL_CTNARE: u16 = 27;
@@ -1295,7 +1296,9 @@ fn isOnlyVal(csv: []const u8, want: i64) bool {
     return std.mem.indexOfScalar(u8, csv, ',') == null and firstListVal(csv) == want;
 }
 
+const ATTR_CATCOA: u16 = 15;
 const ATTR_CATREA: u16 = 56;
+const ATTR_CATRUN: u16 = 58;
 const ATTR_CATPIP: u16 = 47;
 
 /// The values of CATBRG that S-101 has in two other attributes (S-65 §4.8.10).
@@ -1309,8 +1312,18 @@ const bridge_kinds = [_]struct { catbrg: i64, attr: []const u8, value: []const u
 };
 
 /// The classes that S-101 has for a line or an area only. S-65 does not convert a point
-/// of them (§4.6.6.6, §4.7.7.1, §4.8.3, §4.8.8).
-const no_point_classes = [_][]const u8{ "Gridiron", "Rapids", "Road", "Tunnel" };
+/// of them (§4.6.6.6, §4.7.7.1, §4.8.3, §4.8.8, §4.8.12).
+const no_point_classes = [_][]const u8{ "Gridiron", "Rapids", "Road", "Runway", "Tunnel" };
+
+/// The kinds of a coastline that are its material in S-101: CATCOA, and the value of
+/// natureOfSurface (S-65 §4.5.1).
+const shore_materials = [_]struct { catcoa: []const u8, surface: []const u8 }{
+    .{ .catcoa = "3", .surface = "4" }, // sand
+    .{ .catcoa = "4", .surface = "5" }, // stone
+    .{ .catcoa = "5", .surface = "7" }, // pebbles
+    .{ .catcoa = "9", .surface = "14" }, // coral
+    .{ .catcoa = "11", .surface = "17" }, // shells
+};
 
 /// The categories that S-57 has only as a note (S-65 §6.2.2 and §11.7.4).
 const note_categories = [_]struct { class: []const u8, note: []const u8, attr: []const u8, value: []const u8 }{
@@ -1429,6 +1442,7 @@ pub fn resolveClass(f: s57.Feature) ?[]const u8 {
             if (f.prim != 2 and isOnlyVal(attrTrim(f, s57.ATTR_CATOBS), 7)) return "FoulGround";
             if (f.prim != 1 and hasNote(f, "Submerged weir")) return "Dam";
         },
+        OBJL_RUNWAY => if (f.prim == 1 and isOnlyVal(attrTrim(f, ATTR_CATRUN), 2)) return "Helipad", // S-65 §4.8.12
         OBJL_CTNARE => if (f.prim != 2 and hasNote(f, "Discoloured water")) return "DiscolouredWater", // S-65 §6.5
         s57.OBJL_LNDMRK => if (f.prim == 1 and isOnlyVal(attrTrim(f, s57.ATTR_CATLMK), 19)) return "WindTurbine", // S-65 §4.8.15
         // A line stays vegetation: the rule Obstruction has no drawing of mangroves for it.
@@ -2080,6 +2094,12 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
         if (f.objl == s57.OBJL_DISMAR) {
             const cd = firstListVal(attrTrim(f, s57.ATTR_CATDIS));
             try attrs.append(a, .{ .name = "distanceMarkVisible", .value = if (cd > 1) "true" else "false" });
+        }
+
+        if (std.mem.eql(u8, code, "Coastline")) {
+            const kind = attrTrim(f, ATTR_CATCOA);
+            for (shore_materials) |m| if (std.mem.eql(u8, m.catcoa, kind))
+                try attrs.append(a, .{ .name = "natureOfSurface", .value = m.surface });
         }
 
         // Bridge.lua branches on feature.openingBridge to add the opening-bridge symbol

@@ -14,6 +14,7 @@ const ACHBRT: u16 = 3;
 const BOYINB: u16 = 15;
 const BRIDGE: u16 = 11;
 const BOYLAT: u16 = 17;
+const COALNE: u16 = 30;
 const DEPARE: u16 = 42;
 const BOYSPP: u16 = 19;
 const GRIDRN: u16 = 62;
@@ -26,6 +27,7 @@ const PIPSOL: u16 = 94;
 const RAPIDS: u16 = 107;
 const RESARE: u16 = 112;
 const ROADWY: u16 = 116;
+const RUNWAY: u16 = 117;
 const SBDARE: u16 = 121;
 const TS_FEB: u16 = 160;
 const TOPMAR: u16 = 144;
@@ -34,8 +36,10 @@ const UWTROC: u16 = 153;
 const UNSARE: u16 = 154;
 const WRECKS: u16 = 159;
 
+const CATCOA: u16 = 15;
 const CATMOR: u16 = 40;
 const CATREA: u16 = 56;
+const CATRUN: u16 = 58;
 const HORACC: u16 = 97;
 
 const Object = struct { objl: u16, prim: u8 = 1, node: u32 = 1, attrs: []const s57.Attr = &.{}, unknown: []const u16 = &.{} };
@@ -432,6 +436,40 @@ test "S-65 8: a tidal stream has no season" {
     const out = try convert(arena.allocator(), &.{ .{ .objl = TS_FEB, .attrs = &season }, .{ .objl = HULKES, .attrs = &season } });
     try t.expectEqual(0, out[0].root.childCount("periodicDateRange"));
     try t.expectEqual(1, out[1].root.childCount("periodicDateRange"));
+}
+
+test "S-65 4.8.12: a helicopter pad has its own class, and no other runway is a point" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const pad = [_]s57.Attr{.{ .code = CATRUN, .value = "2" }};
+    const out = try convert(arena.allocator(), &.{
+        .{ .objl = RUNWAY, .attrs = &pad },
+        .{ .objl = RUNWAY, .attrs = &.{.{ .code = CATRUN, .value = "1" }} },
+        .{ .objl = RUNWAY },
+        .{ .objl = RUNWAY, .prim = 3, .attrs = &pad },
+    });
+    try t.expectEqual(2, out.len);
+    try t.expectEqualStrings("Helipad", out[0].code);
+    try t.expectEqualStrings("Runway", out[1].code);
+}
+
+test "S-65 4.5.1: the kind of a shore is its material" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    for ([_][2]?[]const u8{ .{ "3", "4" }, .{ "4", "5" }, .{ "5", "7" }, .{ "9", "14" }, .{ "11", "17" }, .{ "1", null }, .{ "7", null } }) |row| {
+        const out = try convert(arena.allocator(), &.{
+            .{ .objl = COALNE, .prim = 2, .attrs = &.{.{ .code = CATCOA, .value = row[0].? }} },
+        });
+        const root = out[0].root;
+        const surface = root.simpleValue("natureOfSurface");
+        if (row[1]) |v| {
+            try t.expectEqualStrings(v, surface.?);
+            try t.expectEqual(null, root.simpleValue("categoryOfCoastline"));
+        } else {
+            try t.expectEqual(null, surface);
+            try t.expectEqualStrings(row[0].?, root.simpleValue("categoryOfCoastline").?);
+        }
+    }
 }
 
 test "each acronym with two classes has a choice" {
