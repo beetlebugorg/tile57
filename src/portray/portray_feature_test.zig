@@ -811,8 +811,8 @@ test "a bridge shows its clearances, its name, and one symbol when it opens" {
         .{ "CATBRG=1 OBJNAM=Bay", "Bridge", "", "Bay" },
         .{ "CATBRG=5 VERCCL=5 VERCOP=38", "SpanOpening", "BRIDGE01", "V.clr cl  5.0|V.clr op 38.0" },
         .{ "CATBRG=9,4 VERCCL=5 VERCOP=38 OBJNAM=Bay", "SpanOpening", "BRIDGE01", "Bay|V.clr cl  5.0|V.clr op 38.0" },
-        // With no VERCOP, the height of the open bridge is not shown.
-        .{ "CATBRG=5 VERCCL=5", "SpanOpening", "BRIDGE01", "V.clr cl  5.0" },
+        // With no VERCOP, the open bridge has no height limit.
+        .{ "CATBRG=5 VERCCL=5", "SpanOpening", "BRIDGE01", "V.clr cl  5.0|V.clr op ∞" },
         // The one clearance of an opening bridge is of a fixed span.
         .{ "CATBRG=5 VERCLR=12", "SpanFixed", "BRIDGE01", "V.clr 12.0" },
         .{ "CATBRG=5", "Bridge", "BRIDGE01", "" },

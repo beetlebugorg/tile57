@@ -1917,9 +1917,22 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
         const span_opening = std.mem.eql(u8, code, "SpanOpening");
         if (span_fixed and attrTrim(f, s57.ATTR_VERCLR).len == 0)
             try appendChild(a, &children, "verticalClearanceFixed", .{});
-        // An opening span with no VERCOP gets no height when open. S-65 §4.8.10 gives
-        // it an unlimited height, but a VERCOP with no value is an unknown height,
-        // and the parser reads both as absent.
+        // The height of an open span has no limit when the object has no VERCOP. A
+        // VERCOP with no value is an unknown height, which is never unlimited.
+        // S-65 §4.8.10.
+        if (span_opening) {
+            const given = attrTrim(f, s57.ATTR_VERCOP).len > 0;
+            const unknown = std.mem.indexOfScalar(u16, f.unknown, s57.ATTR_VERCOP) != null;
+            const unlimited: NameVal = .{ .name = "verticalClearanceUnlimited", .value = if (given or unknown) "false" else "true" };
+            if (given) {
+                for (children.items) |*c| if (std.mem.eql(u8, c.code, "verticalClearanceOpen")) {
+                    const simple = try std.mem.concat(a, NameVal, &.{ c.nodes[0].simple, &.{unlimited} });
+                    c.nodes = try a.dupe(CNode, &.{.{ .simple = simple, .children = c.nodes[0].children }});
+                };
+            } else {
+                try appendChild(a, &children, "verticalClearanceOpen", .{ .simple = try a.dupe(NameVal, &.{unlimited}) });
+            }
+        }
         if (span_opening and attrTrim(f, s57.ATTR_VERCCL).len == 0)
             try appendChild(a, &children, "verticalClearanceClosed", .{});
 

@@ -10,6 +10,7 @@ const catalogue = @import("catalogue.zig");
 const t = std.testing;
 
 const BOYINB: u16 = 15;
+const BRIDGE: u16 = 11;
 const BOYLAT: u16 = 17;
 const DEPARE: u16 = 42;
 const BOYSPP: u16 = 19;
@@ -25,7 +26,7 @@ const WRECKS: u16 = 159;
 
 const CATMOR: u16 = 40;
 
-const Object = struct { objl: u16, prim: u8 = 1, node: u32 = 1, attrs: []const s57.Attr = &.{} };
+const Object = struct { objl: u16, prim: u8 = 1, node: u32 = 1, attrs: []const s57.Attr = &.{}, unknown: []const u16 = &.{} };
 
 /// The S-101 features of a chart with `objects`. The node 1 is at 39°N 76.5°W, and
 /// each next node is one degree farther north.
@@ -44,7 +45,7 @@ fn convert(a: std.mem.Allocator, objects: []const Object) ![]adapter.Adapted {
     for (objects, features, 1..) |o, *f, id| {
         const refs = try a.alloc(s57.SpatialRef, 1);
         refs[0] = .{ .name = .{ .rcnm = s57.RCNM_VI, .rcid = o.node }, .ornt = 255 };
-        f.* = .{ .rcnm = 100, .rcid = @intCast(id), .prim = o.prim, .objl = o.objl, .attrs = o.attrs, .refs = if (o.prim == 1) refs else &.{} };
+        f.* = .{ .rcnm = 100, .rcid = @intCast(id), .prim = o.prim, .objl = o.objl, .attrs = o.attrs, .unknown = o.unknown, .refs = if (o.prim == 1) refs else &.{} };
         try cell.nodes.put((@as(u64, s57.RCNM_VI) << 32) | o.node, s57.LonLat.init(-76.5, 38.0 + @as(f64, @floatFromInt(o.node))));
     }
     return adapter.adaptCell(a, cell);
@@ -276,6 +277,25 @@ test "an unsurveyed area stays an area" {
     const out = try convert(arena.allocator(), &.{.{ .objl = UNSARE, .prim = 3 }});
     try t.expectEqual(1, out.len);
     try t.expectEqualStrings("UnsurveyedArea", out[0].code);
+}
+
+test "S-65 4.8.10: an open bridge has no height limit only when the chart gives no VERCOP" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const swing: s57.Attr = .{ .code = s57.ATTR_CATBRG, .value = "3" };
+    const closed: s57.Attr = .{ .code = s57.ATTR_VERCCL, .value = "5" };
+    const out = try convert(arena.allocator(), &.{
+        .{ .objl = BRIDGE, .prim = 2, .attrs = &.{ swing, closed } },
+        .{ .objl = BRIDGE, .prim = 2, .attrs = &.{ swing, closed }, .unknown = &.{s57.ATTR_VERCOP} },
+        .{ .objl = BRIDGE, .prim = 2, .attrs = &.{ swing, closed, .{ .code = s57.ATTR_VERCOP, .value = "38" } } },
+    });
+    for (out, [_][]const u8{ "true", "false", "false" }, [_]?[]const u8{ null, null, "38" }) |o, unlimited, height| {
+        try t.expectEqualStrings("SpanOpening", o.code);
+        const open = o.root.resolve("verticalClearanceOpen:1") orelse return error.NoOpenHeight;
+        try t.expectEqualStrings(unlimited, open.simpleValue("verticalClearanceUnlimited").?);
+        const value = open.simpleValue("verticalClearanceValue");
+        if (height) |h| try t.expectEqualStrings(h, value.?) else try t.expectEqual(null, value);
+    }
 }
 
 test "S-65 5.8.1: the note of a sudden change of depth makes a line of the area" {
