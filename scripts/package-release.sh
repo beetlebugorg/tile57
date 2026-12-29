@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Stage a built tree into the release archive for one target, and — when a
 # Debian architecture is given — the matching .deb. Run it after
-# `zig build -Dtarget=<target> -Doptimize=fast`; everything lands in
+# `zig build -Dtarget=<target> -Doptimize=fast`, and for Windows also after
+# the build of the DLL into zig-out-dll (release.yml); everything lands in
 # dist/. Invoked per target by .github/workflows/release.yml.
 #
 # Usage: package-release.sh <version> <target> [deb-arch]
@@ -23,6 +24,15 @@ rm -rf "$stage"
 mkdir -p "$stage/bin" "$stage/lib" "$stage/include"
 cp "$root/zig-out/bin/$exe" "$stage/bin/"
 cp "$root"/zig-out/lib/* "$stage/lib/"
+# Windows: the DLL and its import library too, which release.yml builds with
+# -Dshared=true into zig-out-dll. A C program links tile57.lib and runs with
+# tile57.dll beside it.
+case "$target" in
+  *windows*)
+    cp "$root/zig-out-dll/bin/tile57.dll" "$stage/bin/"
+    cp "$root/zig-out-dll/lib/tile57.lib" "$stage/lib/"
+    ;;
+esac
 # The header ships with the tag in its macros. The committed file holds the
 # 0.0.0 sentinel, so cutting a release leaves the tree as it is.
 IFS=. read -r v_major v_minor v_patch <<<"${version%%-*}"

@@ -4,6 +4,7 @@ Each [release](https://github.com/beetlebugorg/tile57/releases) has programs for
 
 - The `tile57` program.
 - The static library `libtile57.a`.
+- On Windows also the DLL `bin/tile57.dll`, with its import library `lib/tile57.lib`. The DLL shows only the functions of the header.
 - The C header `include/tile57.h`.
 
 The program and the library have the IHO S-101 Portrayal Catalogue in them. They need no other file at run time.
