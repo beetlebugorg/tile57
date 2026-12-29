@@ -248,7 +248,8 @@ test "S-65: a category with another number in S-101 changes to it" {
         .{ 3, 1, 8, "4", "AnchorBerth", "categoryOfCargo", "7" }, // 9.2.2: explosives
         .{ 112, 3, 56, "26", "RestrictedArea", "categoryOfRestrictedArea", "32" }, // 11.1: water skiing
         .{ 94, 2, 47, "5", "PipelineSubmarineOnLand", "categoryOfPipelinePipe", "7" }, // 11.6: bubbles
-        .{ 19, 1, 66, "9", "SpecialPurposeGeneralBuoy", "categoryOfSpecialPurposeMark", "10" }, // 12.4: ODAS
+        .{ 9, 1, 66, "9", "SpecialPurposeGeneralBeacon", "categoryOfSpecialPurposeMark", "10" }, // 12.3.1: ODAS
+        .{ 19, 1, 66, "9", "SpecialPurposeGeneralBuoy", "categoryOfSpecialPurposeMark", "9" }, // a buoy keeps it
         .{ 84, 1, 40, "5", "Pile", "categoryOfPile", "8" }, // 4.6.7.1: a mooring post
         .{ 38, 1, 20, "1", "Landmark", "categoryOfLandmark", "27" }, // 4.8.5: a point dam
         .{ 38, 1, 20, "1", "Landmark", "visualProminence", "2" },
@@ -259,6 +260,18 @@ test "S-65: a category with another number in S-101 changes to it" {
         const out = try convertOne(arena.allocator(), r[0], r[1], &.{.{ .code = r[2], .value = r[3] }});
         try t.expectEqualStrings(r[4], out.code);
         try t.expectEqualStrings(r[6], out.root.simpleValue(r[5]).?);
+    }
+}
+
+test "a daymark has no category for ODAS in S-101, so it goes" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const DAYMAR: u16 = 39;
+    for ([_][]const u8{ "9", "10" }, [_]?[]const u8{ null, "10" }) |value, want| {
+        const out = try convertOne(arena.allocator(), DAYMAR, 1, &.{.{ .code = s57.ATTR_CATSPM, .value = value }});
+        try t.expectEqualStrings("Daymark", out.code);
+        const got = out.root.simpleValue("categoryOfSpecialPurposeMark");
+        if (want) |w| try t.expectEqualStrings(w, got orelse return error.NoValue) else try t.expectEqual(null, got);
     }
 }
 

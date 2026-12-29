@@ -872,6 +872,13 @@ test "the report of a bridge has its construction and its use, also with a clear
     }
 }
 
+test "a buoy with instruments has the symbol of a large buoy" {
+    try expectClasses(&.{
+        .{ "BOYSPP", 1, "BOYSHP=4 COLOUR=3 CATSPM=9", "SpecialPurposeGeneralBuoy", "BOYSUP01" },
+        .{ "BOYSPP", 1, "BOYSHP=4 COLOUR=3 CATSPM=10", "SpecialPurposeGeneralBuoy", "BOYPIL01" },
+    });
+}
+
 test "a gate shows the height and the width of its open passage" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
