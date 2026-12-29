@@ -384,8 +384,8 @@ test "a compositor keeps its partition in the file that the host names" {
                 try eq(c.TILE57_ERR_BADARG, c.tile57_compose_signs(comp, -76.442, 38.984, 18.5, 0, 500, 350, null, &bad, &none, &len, &err));
             }
             try eq(c.TILE57_ERR_BADARG, c.tile57_compose_signs(comp, -76.442, 38.984, 18.5, 0, 0, 350, null, null, &none, &len, &err));
-            // This chart has the contours of 1.8 and 3.6 m, and none of 2 or 3.
-            for ([_][2]f64{ .{ 1.8, std.math.nan(f64) }, .{ 2, 3.6 }, .{ 3, 3.6 }, .{ 3.6, std.math.nan(f64) }, .{ 0, std.math.nan(f64) }, .{ 100, std.math.nan(f64) } }) |x| {
+            // This chart has the contours of 6 and 12 ft, and none of 2 or 3 m.
+            for ([_][2]f64{ .{ 1.8288, std.math.nan(f64) }, .{ 1.8, 1.8288 }, .{ 2, 3.6576 }, .{ 3, 3.6576 }, .{ 3.6576, std.math.nan(f64) }, .{ 0, std.math.nan(f64) }, .{ 100, std.math.nan(f64) } }) |x| {
                 var deeper: f64 = 0;
                 try eq(c.TILE57_OK, c.tile57_compose_deeper_contour(comp, -76.455, 38.96, 15, 14, 800, 600, x[0], &deeper, &err));
                 if (std.math.isNan(x[1])) try testing.expect(std.math.isNan(deeper)) else try testing.expectEqual(x[1], deeper);

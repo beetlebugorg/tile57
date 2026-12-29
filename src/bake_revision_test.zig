@@ -17,8 +17,8 @@ const portray = @import("portray");
 ///   by one and say there why. Then copy both numbers of the failed test.
 /// - Something else, such as another tile for a point at an edge: copy the digest,
 ///   and leave the number.
-const REVISION = 12;
-const DIGEST = 0x3a7815991b59a069;
+const REVISION = 13;
+const DIGEST = 0x7d91e4df2e24d836;
 
 /// What the digest has of a feature. A feature with none of `VALUES` is not in it: a
 /// change of its look needs no new bake.

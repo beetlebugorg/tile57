@@ -1,0 +1,2 @@
+<!-- area: Safety -->
+- **A safety contour in feet takes the contour of the NOAA chart.** With 12 ft, tile57 took the contour of 18 ft, and the one of 18 ft read 17. NOAA holds 12 ft as 3.6 m, which is cut off after one decimal and a little less than 12 ft. A chart whose contours are all whole feet now has them in full. Other charts of NOAA hold true meters, and they did not change. The report of an object still shows what the chart holds. Bake your charts of NOAA again to see it.

@@ -28,6 +28,7 @@ pub const write = @import("write.zig");
 /// The cell description: a small chart in JSON, written as a base cell.
 pub const describe = @import("describe.zig");
 pub const safety = @import("safety.zig");
+pub const charted_feet = @import("charted_feet.zig");
 pub const danger = @import("danger.zig");
 const iso = iso8211;
 
@@ -901,6 +902,9 @@ pub const Feature = struct {
     /// The attributes that the record names with no value: the value is not known
     /// (S-57 Part 3, 2.1). They are not in `attrs`, so attr() reads them as absent.
     unknown: []const u16 = &.{},
+    /// The attributes as the cell states them, when `charted_feet` changed `attrs`. A
+    /// report of the object shows these.
+    stated: ?[]const Attr = null,
     frefs: []const FeatureRef = &.{}, // FFPT feature-to-feature object pointers
 
     pub fn attr(self: Feature, code: u16) ?[]const u8 {
