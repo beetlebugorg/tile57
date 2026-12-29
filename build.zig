@@ -1096,6 +1096,9 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/wasm_root.zig"),
         .target = wasi_target,
         .optimize = optimize,
+        // A page loads the whole file. In a build for speed, two thirds of it are
+        // notes for a debugger. A small build has none by default.
+        .strip = if (optimize == .fast) true else null,
         .single_threaded = true,
         .link_libc = true,
     });
