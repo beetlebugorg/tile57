@@ -79,6 +79,10 @@ const ops = {
     }));
   },
 
+  // The report of one feature, for a page that changes the attributes first, such as to
+  // the unit of its depths.
+  report({ cls, chart, s57 }) { return t.s57Report(cls, chart, s57); },
+
   // The S-52 colour tables ({day, dusk, night} token maps) - the page themes
   // its own chrome from them, so the UI colours are the spec's, not ours.
   palette() { return JSON.parse(t.colortablesDefault()); },
