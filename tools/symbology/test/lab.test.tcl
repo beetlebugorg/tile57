@@ -1131,7 +1131,13 @@ test lab-9.4 {each size of the picture is in the limits of the engine on a dense
 
 test lab-11.10 {the sentence of an edit agrees with the picture} -body {
     set out {}
-    foreach {preset a v} {light-directional SIGPER 3 buoy-lateral-port-b COLOUR 3 light-all-around OBJNAM {}} {
+    # The depths of a dredged area stand where its name would go.
+    foreach {preset a v} {
+        light-directional SIGPER 3
+        buoy-lateral-port-b COLOUR 3
+        light-all-around OBJNAM {}
+        dredged OBJNAM {Main Channel}
+    } {
         labtest::open $preset
         if {$preset eq "light-directional"} {lappend out [$paths::labnote cget -text]}
         set before [labtest::picture]
@@ -1140,7 +1146,7 @@ test lab-11.10 {the sentence of an edit agrees with the picture} -body {
         lappend out [expr {[labtest::picture] ne $before}] [regsub {^.*?\. } "[$paths::labnote cget -text]" {}]
     }
     set out
-} -result {{"Iso W 4s10M" on the chart means: white, on and off for equal times, every 4 s, seen from 10 miles.} 0 {The rules give the text "Iso W 3s10M", but the picture has no space for it.} 1 {The symbol changed.} 0 {The picture stays the same.}}
+} -result {{"Iso W 4s10M" on the chart means: white, on and off for equal times, every 4 s, seen from 10 miles.} 1 {The text on the chart is now "Iso W 3s10M".} 1 {The symbol changed.} 1 {The text on the chart is gone.} 0 {The rules give the text "Main Channel", but the picture has no space for it.}}
 
 test lab-9.5 {Tab goes to the first question, and Tab and Shift+Tab leave the form} -body {
     symbology::lab::More 0

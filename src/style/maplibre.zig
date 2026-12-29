@@ -157,7 +157,13 @@ const TEXT_ANCHOR = .{
 // the SENC sequence S-52 nominates for the arbitrary decision. The native
 // surfaces resolve the identical ladder (render/declutter.zig).
 const FILT_TEXT_IMPORTANT = .{ "all", .{ ">=", .{ "coalesce", .{ "get", "tgrp" }, 0 }, 10 }, .{ "<=", .{ "coalesce", .{ "get", "tgrp" }, 0 }, 19 } };
-const FILT_TEXT_OTHER = .{ "any", .{ "<", .{ "coalesce", .{ "get", "tgrp" }, 0 }, 10 }, .{ ">", .{ "coalesce", .{ "get", "tgrp" }, 0 }, 19 } };
+const FILT_TEXT_OTHER = .{ "all", .{ "any", .{ "<", .{ "coalesce", .{ "get", "tgrp" }, 0 }, 10 }, .{ ">", .{ "coalesce", .{ "get", "tgrp" }, 0 }, 19 } }, .{ "!", IS_LOWER_LINE } };
+
+// The rules put the texts of the lights at one place below each other, 0.83 em apart.
+// MapLibre keeps 1.2 em free for each text, so in one layer the first line hides each
+// line below it. The lower lines have a layer of their own, below the first lines, and
+// a thin box: a line at its distance fits, and a text at half of it does not.
+const IS_LOWER_LINE = .{ "all", IS_LIGHT, .{ "==", .{ "get", "valign" }, "middle" }, .{ "in", .{ "coalesce", .{ "get", "loff" }, "" }, .{ "literal", .{ "2,1", "2,2", "2,3", "2,4", "2,5", "2,6", "2,7", "2,8" } } } };
 
 // S-101 LocalOffset -> MapLibre text-offset (em): shifts a label clear of its symbol
 // (e.g. a buoy name one text-body above the point). MVT properties are scalar and
@@ -182,6 +188,18 @@ const TEXT_OFFSET = .{
     "-2,0",                    .{ "literal", .{ -2, 0 } },
     "-1,2",                    .{ "literal", .{ -1, 2 } },
     "3,-1",                    .{ "literal", .{ 3, -1 } },
+    "0,3",                     .{ "literal", .{ 0, 3 } },
+    "0,4",                     .{ "literal", .{ 0, 4 } },
+    "-1,-1",                   .{ "literal", .{ -1, -1 } },
+    "-2,-1",                   .{ "literal", .{ -2, -1 } },
+    "2,-1",                    .{ "literal", .{ 2, -1 } },
+    "0,-2",                    .{ "literal", .{ 0, -2 } },
+    "1,2",                     .{ "literal", .{ 1, 2 } },
+    "1,3",                     .{ "literal", .{ 1, 3 } },
+    "1,6",                     .{ "literal", .{ 1, 6 } },
+    "3,1",                     .{ "literal", .{ 3, 1 } },
+    "-4,1",                    .{ "literal", .{ -4, 1 } },
+    "0,5",                     .{ "literal", .{ 0, 5 } },
     .{ "literal", .{ 0, 0 } },
 };
 
@@ -656,16 +674,17 @@ fn pointSymbolLayers(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket
 // Light descriptions carry the rule's own placement — halign=left, valign=middle,
 // loff="2,0", i.e. 7.02 mm (two text bodies) RIGHT of the light, clear of the
 // flare. MapLibre offsets are ems OF THE TEXT SIZE, not bodies, so "2,0" em would
-// overshoot by 20% — emit the mm-exact 1.66em for the characteristics. A light's
-// NAME keeps the generic map, and so does everything else.
+// overshoot by 20% — emit the mm-exact 1.66em for the characteristics. The text of the
+// next light at one place is one body (0.83em) lower. A light's NAME keeps the generic
+// map, and so does everything else.
 const IS_LIGHT = .{ "==", .{ "get", "class" }, "LIGHTS" };
-const LIGHT_TEXT_OFFSET = .{ "match", .{ "coalesce", .{ "get", "loff" }, "0,0" }, "2,0", .{ "literal", .{ 1.66, 0 } }, TEXT_OFFSET };
+const LIGHT_TEXT_OFFSET = .{ "match", .{ "coalesce", .{ "get", "loff" }, "0,0" }, "2,0", .{ "literal", .{ 1.66, 0 } }, "2,1", .{ "literal", .{ 1.66, 0.83 } }, "2,2", .{ "literal", .{ 1.66, 1.66 } }, "2,3", .{ "literal", .{ 1.66, 2.49 } }, "2,4", .{ "literal", .{ 1.66, 3.32 } }, "2,5", .{ "literal", .{ 1.66, 4.15 } }, "2,6", .{ "literal", .{ 1.66, 4.98 } }, "2,7", .{ "literal", .{ 1.66, 5.81 } }, "2,8", .{ "literal", .{ 1.66, 6.64 } }, "2,-1", .{ "literal", .{ 1.66, -0.83 } }, TEXT_OFFSET };
 
 /// One text layer for a tier. The tiers are separate LAYERS because MapLibre
 /// resolves collisions layer by layer, top down — that is how the important tier
 /// gets first claim on the space. Inside a layer there is deliberately NO
 /// symbol-sort-key: peers are settled by feature order, the SENC sequence.
-fn textLayer(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket, id: []const u8, filt: anytype, minzoom: ?u32) !void {
+fn textLayer(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket, id: []const u8, filt: anytype, minzoom: ?u32, box: enum { whole, line, thin }) !void {
     try js.beginObject();
     try layerHead(js, id, "symbol", sl, bkt);
     // Live symbol placement is the one per-frame cost that scales with the
@@ -693,6 +712,17 @@ fn textLayer(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket, id: []
     try js.write(.{ "case", IS_LIGHT, LIGHT_TEXT_OFFSET, TEXT_OFFSET });
     try js.objectField("text-allow-overlap");
     try js.write(false);
+    if (box != .whole) {
+        try js.objectField("text-line-height");
+        try js.write(@as(f64, if (box == .thin) 0.05 else 0.9));
+        try js.objectField("text-padding");
+        try js.write(0);
+    }
+    if (box == .thin) {
+        // Two lines in this box would be on top of each other.
+        try js.objectField("text-max-width");
+        try js.write(100);
+    }
     try js.objectField("text-optional");
     try js.write(true);
     try js.endObject();
@@ -709,10 +739,13 @@ fn textLayers(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket) !void
     var buf2: [96]u8 = undefined;
     // Other text FIRST, important text ABOVE it: the upper layer places first,
     // so IMPORTANT text claims its space before anything else competes for it.
+    // The clearances of a bridge are lines 1 em apart, so a box of the important tier
+    // is a little less high than that.
     // The minor tier only exists from ~1:56k display (512-zoom 10): coarser
     // than that it never survives declutter, it only bloats placement.
-    try textLayer(js, s, sl, bkt, try std.fmt.bufPrint(&buf, "text{s}", .{bkt.suffix}), FILT_TEXT_OTHER, 10);
-    try textLayer(js, s, sl, bkt, try std.fmt.bufPrint(&buf2, "text-important{s}", .{bkt.suffix}), FILT_TEXT_IMPORTANT, null);
+    try textLayer(js, s, sl, bkt, try std.fmt.bufPrint(&buf, "text-line{s}", .{bkt.suffix}), IS_LOWER_LINE, 10, .thin);
+    try textLayer(js, s, sl, bkt, try std.fmt.bufPrint(&buf, "text{s}", .{bkt.suffix}), FILT_TEXT_OTHER, 10, .whole);
+    try textLayer(js, s, sl, bkt, try std.fmt.bufPrint(&buf2, "text-important{s}", .{bkt.suffix}), FILT_TEXT_IMPORTANT, null, .line);
 }
 
 fn textPaint(js: *Stringify, text_color: std.json.Value, halo: std.json.Value, scale: f64) !void {
@@ -2127,8 +2160,8 @@ test "buildFromTemplate: a source `signs` has the layers of the signs and the te
                 try std.testing.expectEqualStrings("symbol", l.object.get("type").?.string);
                 try std.testing.expect(std.mem.endsWith(u8, id, "#signs"));
             }
-            // Upright and turned, under and over the soundings, and two kinds of text.
-            try std.testing.expectEqual(@as(usize, if (!has) 0 else 6) * (@as(usize, 1) + @intFromBool(far)), n);
+            // Upright and turned, under and over the soundings, and three kinds of text.
+            try std.testing.expectEqual(@as(usize, if (!has) 0 else 7) * (@as(usize, 1) + @intFromBool(far)), n);
         }
     }
 }
@@ -2142,6 +2175,35 @@ test "buildFromTemplate: night scheme -> dark halo" {
 }
 
 // A brighter color than the palette of the night has takes the sight in the dark away.
+test "the text of a second light at one place has a layer with a thin box" {
+    const alloc = std.testing.allocator;
+    const out = try json(alloc, .{ .scheme = "day", .colortables_json = cs_ct, .source_tiles = "x://{z}/{x}/{y}", .glyphs = "g/{fontstack}/{range}.pbf" });
+    defer alloc.free(out);
+    const doc = try std.json.parseFromSlice(std.json.Value, alloc, out, .{});
+    defer doc.deinit();
+    // MapLibre gives a text its place in the order of the layers, the last one first.
+    var line: usize = 0;
+    var text: usize = 0;
+    for (doc.value.object.get("layers").?.array.items, 0..) |l, i| {
+        const id = l.object.get("id").?.string;
+        if (std.mem.eql(u8, id, "text")) text = i;
+        // The width of a bridge is 1 em below its height.
+        if (std.mem.eql(u8, id, "text-important")) {
+            const layout = l.object.get("layout").?.object;
+            try std.testing.expect(layout.get("text-line-height").?.float < 1);
+            try std.testing.expectEqual(@as(i64, 0), layout.get("text-padding").?.integer);
+        }
+        if (!std.mem.eql(u8, id, "text-line")) continue;
+        line = i;
+        const layout = l.object.get("layout").?.object;
+        // The box of the first line is 1.2 em high with 2 px around it, and the
+        // next line is 0.83 em lower.
+        try std.testing.expect(0.6 + 2.0 / 10.0 + layout.get("text-line-height").?.float / 2 < 0.83);
+        try std.testing.expectEqual(@as(i64, 0), layout.get("text-padding").?.integer);
+    }
+    try std.testing.expect(line != 0 and line < text);
+}
+
 test "each text has a color of the palette of the hour" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

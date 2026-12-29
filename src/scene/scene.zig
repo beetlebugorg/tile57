@@ -1580,7 +1580,13 @@ pub const ARCHIVE_NAME = "chartplotter";
 ///   SCAMIN is the one of the producer, with no limit for an object that has none.
 ///   Before it, a bake raised it, so an object showed at a smaller scale than its chart
 ///   allows.
-pub const BAKE_REVISION: u32 = 11;
+/// - 12: the text of each light where two or more stand at one place. Before it, the
+///   texts had one place, so a chart showed the text of one light, with no word about it.
+///   A text or a symbol that a rule moves up stands above its point. Before it, each
+///   such offset was upside down, so the name of a buoy stood below it.
+///   A note area ends where a finer chart begins, as its fill does. Before it, a tap on
+///   the finer chart also named the note of the chart below.
+pub const BAKE_REVISION: u32 = 12;
 
 /// What the text of the metadata says of the bake: null for an archive of
 /// another program, and 0 for a bake from before the first number. The two
@@ -1884,8 +1890,8 @@ fn appendTextProps(a: Allocator, props: *std.ArrayList(mvt.Prop), text: []const 
     try props.append(a, .{ .key = "valign", .value = .{ .string = text_style.valign } });
     // S-101 LocalOffset -> label-offset key in text-body units (3.51 mm = one text
     // body height = 1 em): the style's text-offset match keys on "ux,uy" to shift a
-    // name clear of its symbol (PortrayFeatureName emits 0,-3.51 = one body up).
-    // Only emit when non-zero (most labels sit on their pivot). Sign is S-52 +x
+    // name clear of its symbol.
+    // Only emit when non-zero (most labels sit on their pivot). Sign is +x
     // right / +y down, which matches MapLibre's text-offset.
     {
         const TEXT_BODY_MM = 3.51;
@@ -4935,7 +4941,9 @@ fn emitPickArea(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?G
         const ring = if (hasRanks(world)) try clipWorldPoly(a, world.?, proj, z, x, y, box, opts.detail) else try clipSimplifyPoly(a, proj, box, opts.detail);
         if (ring.len >= 3) try rings.append(a, ring);
     }
-    const oriented = try mvt.orientAreaRings(a, rings.items);
+    // The note answers on the same ground as the area's fill.
+    const own = if (opts.cover_clip) |cc| subtractCoverage(a, rings.items, cc) else rings.items;
+    const oriented = try mvt.orientAreaRings(a, own);
     if (oriented.len == 0) return; // no ring in the tile, or the tile is inside a hole
     const fmeta = rs.FeatureMeta{
         .display_priority = 8,
@@ -5277,7 +5285,7 @@ test "appendTextProps: LocalOffset (mm) -> loff key in text-body units (round mm
     const a = arena.allocator();
 
     const cases = [_]struct { ox: f64, oy: f64, want: ?[]const u8 }{
-        .{ .ox = 0, .oy = -3.51, .want = "0,-1" }, // PortrayFeatureName name: one body up
+        .{ .ox = 0, .oy = -3.51, .want = "0,-1" }, // one body up
         .{ .ox = 3.51, .oy = 3.51, .want = "1,1" }, // down-right
         .{ .ox = 7.02, .oy = 0, .want = "2,0" }, // two bodies right
         .{ .ox = 0, .oy = 0, .want = null }, // on the pivot -> no loff prop
@@ -6276,5 +6284,54 @@ test "a NaN, infinite, or huge tile property reads as absent" {
         const props = [_]mvt.Prop{.{ .key = "k", .value = c.v }};
         try std.testing.expectEqual(c.int, propInt(&props, "k"));
         try std.testing.expectEqual(c.num, propNum(&props, "k"));
+    }
+}
+
+test "a tap on a note area takes only its own visible ground" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var cell = s57.Cell{
+        .params = .{},
+        .vectors = &.{},
+        .features = &.{},
+        .nodes = std.AutoHashMap(u64, s57.LonLat).init(a),
+        .edges = std.AutoHashMap(u32, usize).init(a),
+        .sounding_vecs = std.AutoHashMap(u64, usize).init(a),
+        .arena = std.heap.ArenaAllocator.init(a),
+    };
+    defer cell.deinit();
+    const f = s57.Feature{ .rcnm = 100, .rcid = 1, .objl = 306, .prim = 3 };
+    const P = s57.LonLat;
+    var ring = [_]P{ P.init(-60, 30), P.init(60, 30), P.init(60, -30), P.init(-60, -30), P.init(-60, 30) };
+    var parts = [_][]P{&ring};
+    const west = [_]mvt.Point{ .{ .x = 0, .y = 0 }, .{ .x = 2048, .y = 0 }, .{ .x = 2048, .y = 4096 }, .{ .x = 0, .y = 4096 } };
+    const box = tile.Box.default(tile.EXTENT, tile.BUFFER);
+
+    for ([_]bool{ false, true }) |clip| {
+        const opts = CellOpts{ .pick_attrs = false, .cover_clip = if (clip) &.{&west} else null };
+        for ([_]f64{ 1850, 2250 }) |x| {
+            const expected = !clip or x > 2048;
+            const query = @import("render").query.QuerySurface;
+            const initial = query{ .qx = x, .qy = 2048, .radius = 10, .scale = .all };
+            var live = initial;
+            try emitPickArea(a, cell, f, 0, &.{&parts}, null, 0, 0, 0, box, opts, live.asSurface());
+            try t.expectEqual(expected, live.hit);
+            for ([_]TileFormat{ .mvt, .mlt }) |format| {
+                var prepared = TileSurface.init(a, format);
+                const target = prepared.asSurface();
+                try target.beginScene(0);
+                try emitPickArea(a, cell, f, 0, &.{&parts}, null, 0, 0, 0, box, opts, target);
+                const bytes = try target.endScene(a);
+                const layers = switch (format) {
+                    .mvt => try mvt.decode(a, bytes),
+                    .mlt => try mlt.decode(a, bytes),
+                };
+                var read = initial;
+                try replayTile(a, read.asSurface(), layers);
+                try t.expectEqual(expected, read.hit);
+            }
+        }
     }
 }
