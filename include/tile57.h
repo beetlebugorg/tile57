@@ -2045,6 +2045,15 @@ tile57_status tile57_compose_query_at_step(tile57_compose *c, uint8_t step, doub
                                            double zoom, const tile57_mariner *m,
                                            const tile57_query_cb *cb, tile57_error *err);
 
+/* tile57_compose_query for a map that draws the tiles of tile57_compose_tile_at_step: from the
+ * tiles of LEVEL with the charts of STEP. Between two levels a map can draw either one, and
+ * each has the objects of its own scales, so the answer needs both to be about the tiles on
+ * the screen. With TILE57_LEVEL_OF_STEP the call is tile57_compose_query_at_step. */
+tile57_status tile57_compose_query_at_tiles(tile57_compose *c, uint8_t step, uint8_t level,
+                                            double lon, double lat, double zoom,
+                                            const tile57_mariner *m, const tile57_query_cb *cb,
+                                            tile57_error *err);
+
 /* tile57_chart_water across the whole composed set. */
 tile57_status tile57_compose_water(tile57_compose *c, double lon, double lat, double zoom,
                                    double max_px, double bearing, float *out, size_t count,

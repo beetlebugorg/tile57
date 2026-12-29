@@ -2181,11 +2181,16 @@ export fn tile57_compose_query_at_level(handle: ?*compose.ComposeSource, lon: f6
 
 /// The same from the charts of `step`. See tile57.h.
 export fn tile57_compose_query_at_step(handle: ?*compose.ComposeSource, step: u8, lon: f64, lat: f64, zoom: f64, m: ?*const CMariner, cb: ?*const CQueryCb, err: ?*CError) callconv(.c) c_int {
+    return tile57_compose_query_at_tiles(handle, step, LEVEL_OF_STEP, lon, lat, zoom, m, cb, err);
+}
+
+/// The same from the tiles of `level` with the charts of `step`. See tile57.h.
+export fn tile57_compose_query_at_tiles(handle: ?*compose.ComposeSource, step: u8, level: u8, lon: f64, lat: f64, zoom: f64, m: ?*const CMariner, cb: ?*const CQueryCb, err: ?*CError) callconv(.c) c_int {
     const src = handle orelse return failWith(err, .badarg, "compose handle must not be null");
     if (src.kind == .raster) return failWith(err, .unsupported, raster_tiles_only);
     const cbp = cb orelse return failWith(err, .badarg, "cb must not be null");
     const settings: ?mariner.Settings = if (m) |p| (marinerChecked(p) orelse return failWith(err, .badarg, bad_mariner)) else null;
-    chart.composeQueryOfStep(src, step, lon, lat, zoom, if (settings) |*s| s else null, cbp) catch |e| return fail(err, e);
+    chart.composeQueryOfTiles(src, step, levelOf(level), lon, lat, zoom, if (settings) |*s| s else null, cbp) catch |e| return fail(err, e);
     return OK;
 }
 
@@ -2343,10 +2348,12 @@ export fn tile57_compose_coarsest_scale_at_step(handle: ?*compose.ComposeSource,
     return src.coarsestScaleAtStep(west, south, east, north, step);
 }
 
-/// The level of a question, or null for a map that draws the tiles of the step of the view
-/// (TILE57_LEVEL_OF_STEP).
+/// TILE57_LEVEL_OF_STEP: the map draws the tiles of the step of the view.
+const LEVEL_OF_STEP: u8 = 255;
+
+/// The level of a question, or null with LEVEL_OF_STEP.
 fn levelOf(level: u8) ?u8 {
-    return if (level == 255) null else level;
+    return if (level == LEVEL_OF_STEP) null else level;
 }
 
 /// tile57_held.

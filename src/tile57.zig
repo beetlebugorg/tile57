@@ -264,6 +264,7 @@ pub const compose = struct {
     pub const queryPoint = chart.composeQueryPoint;
     pub const queryAtLevel = chart.composeQueryAtLevel;
     pub const queryAtStep = chart.composeQueryOfStep;
+    pub const queryAtTiles = chart.composeQueryOfTiles;
     pub const queryHeld = chart.composeQueryHeld;
     /// The composed form of `Chart.waterAround`.
     pub const waterAround = chart.composeWaterAround;

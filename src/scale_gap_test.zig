@@ -13,8 +13,9 @@ const Allocator = std.mem.Allocator;
 const LON = 10.0;
 const LAT = 54.0;
 
-/// A chart with one depth: a square of `half` degrees to each side of the middle.
-const Square = struct { cscl: i32, half: f64, depth: []const u8, lon: f64 = LON };
+/// A chart with one depth: a square of `half` degrees to each side of the middle. With
+/// `light` it has a light in the middle with this SCAMIN.
+const Square = struct { cscl: i32, half: f64, depth: []const u8, lon: f64 = LON, light: ?[]const u8 = null };
 
 fn library(a: Allocator, squares: []const Square) !*tile57.compose.ComposeSource {
     const io = std.Io.Threaded.global_single_threaded.io();
@@ -33,6 +34,10 @@ fn library(a: Allocator, squares: []const Square) !*tile57.compose.ComposeSource
         _ = try b.area(try b.objectCode("DEPARE"), &.{&ring}, &.{
             .{ .code = try b.attributeCode("DRVAL1"), .value = s.depth },
             .{ .code = try b.attributeCode("DRVAL2"), .value = "50" },
+        });
+        if (s.light) |scamin| _ = try b.point(try b.objectCode("LIGHTS"), .{ .lon = s.lon, .lat = LAT }, &.{
+            .{ .code = try b.attributeCode("COLOUR"), .value = "3" },
+            .{ .code = try b.attributeCode("SCAMIN"), .value = scamin },
         });
         const path = try std.fs.path.join(a, &.{ ".zig-cache", "tmp", &tmp.sub_path, name });
         try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = try b.write(a, null) });
@@ -294,6 +299,16 @@ test "a tap reads the tiles that the map has on the screen" {
         try tile57.compose.queryAtStep(src, step, LON + 0.0001, LAT + 0.0001, zoom, null, &cb);
         try testing.expectEqualStrings(want, taps.cell[0..taps.len]);
     }
+    // A map can have the step of the view in the tiles of another level. The level alone
+    // names the wide chart here, and with the step the answer is about the fine one.
+    for ([_]u8{ now, begins - 1 }, [_][]const u8{ "TS2GAP00", "TS1GAP00" }) |step, want| {
+        for ([_]?u8{ null, 14, 15 }) |level| {
+            var taps: Taps = .{};
+            const cb: tile57.render.query.QueryCb = .{ .ctx = &taps, .feature = &Taps.feature };
+            try tile57.compose.queryAtTiles(src, step, level, LON + 0.0001, LAT + 0.0001, zoom, null, &cb);
+            try testing.expectEqualStrings(want, taps.cell[0..taps.len]);
+        }
+    }
     // The area of the fine chart goes from 2 to 50 m, and that of the wide one from 20 m.
     // With a safety contour of 10 m only the fine one is unsafe, up to its deeper end.
     for ([_]?u8{ null, 14, 15 }, [_]?f64{ 50, null, 50 }) |level, want|
@@ -303,6 +318,30 @@ test "a tap reads the tiles that the map has on the screen" {
         var far: [8]f32 = undefined;
         try tile57.compose.waterAtLevel(src, LON, LAT, zoom, level, 40, 0, &far);
         for (far) |d| try testing.expectEqual(40, d);
+    }
+}
+
+test "a tap at a step and a level answers from the tiles of that level" {
+    tile57.portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const src = try library(arena.allocator(), &.{.{ .cscl = 150_000, .half = 0.5, .depth = "20", .light = "259999" }});
+    defer src.deinit();
+    const Lights = struct {
+        fn feature(ctx: ?*anyopaque, cls: [*]const u8, cls_len: usize, _: [*]const u8, _: usize, _: [*]const u8, _: usize) callconv(.c) void {
+            const n: *usize = @ptrCast(@alignCast(ctx.?));
+            if (std.mem.eql(u8, cls[0..cls_len], "LIGHTS")) n.* += 1;
+        }
+    };
+    // The view shows the light. The tiles of level 8 do not have it, because their scales are
+    // more than two zooms past its SCAMIN.
+    const zoom = 11.3;
+    const step = src.stepOnScreen(LAT, zoom, null);
+    for ([_]?u8{ null, 11, 10, 9, 8 }, [_]usize{ 1, 1, 1, 1, 0 }) |level, want| {
+        var lights: usize = 0;
+        const cb: tile57.render.query.QueryCb = .{ .ctx = &lights, .feature = &Lights.feature };
+        try tile57.compose.queryAtTiles(src, step, level, LON, LAT, zoom, null, &cb);
+        try testing.expectEqual(want, lights);
     }
 }
 

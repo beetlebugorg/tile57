@@ -2869,6 +2869,12 @@ pub fn composeQueryOfStep(src: *compose_mod.ComposeSource, step: u8, lon: f64, l
     return composeQueryAtStep(src, lon, lat, zoom, step, null, settings, cb);
 }
 
+/// The same from the tiles of `level` with the charts of `step`: what a map has on the
+/// screen that draws `ComposeSource.tileAtStep` at a level of its own.
+pub fn composeQueryOfTiles(src: *compose_mod.ComposeSource, step: u8, level: ?u8, lon: f64, lat: f64, zoom: f64, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void {
+    return composeQueryAtStep(src, lon, lat, zoom, step, level, settings, cb);
+}
+
 fn composeQueryAtStep(src: *compose_mod.ComposeSource, lon: f64, lat: f64, zoom: f64, step: u8, level: ?u8, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void {
     const memory = heap.Watch.start();
     try tile.checkView(lon, lat, zoom, 1, 1);

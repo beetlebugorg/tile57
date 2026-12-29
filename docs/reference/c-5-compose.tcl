@@ -536,6 +536,38 @@ command tile57_compose_query_at_step {
     }
 }
 
+command tile57_compose_query_at_tiles {
+    group c:Compose
+    synopsis {tile57_status tile57_compose_query_at_tiles(tile57_compose *c, uint8_t step, uint8_t level, double lon, double lat, double zoom, const tile57_mariner *m, const tile57_query_cb *cb, tile57_error *err);}
+    summary {Finds the features at a point in the tiles that a map has on the screen.}
+    description {
+        A map that draws the tiles of `tile57_compose_tile_at_step` chooses their level itself.
+        Between two levels it can draw either one, and each has the objects of its own scales.
+        With the step and the level of the tiles on the screen, the answer is about those tiles.
+        With `TILE57_LEVEL_OF_STEP` the call is `tile57_compose_query_at_step`.
+    }
+    status TILE57_ERR_BADARG {C or CB is NULL, or M has a value out of range.}
+    status TILE57_ERR_UNSUPPORTED {The compositor holds raster charts.}
+    see {tile57_compose_tile_at_step tile57_compose_query_at_step}
+    zig {
+        function {tile57.compose.queryAtTiles}
+        errors tile57.compose.queryAtTiles {AccessDenied BadBlock BadBufferSize BadDirectory BadGzip BadList BadRange BadTile FileNotFound ImageTooLarge InvalidView NoSpaceLeft NoTessellator OutOfMemory PortrayalFailed ReadFailed SourceChanged TessellationFailed TileGen TooLarge UnsupportedCompression UseBuildInstead WriteFailed}
+        synopsis {pub fn compose.queryAtTiles(src: *ComposeSource, step: u8, level: ?u8, lon: f64, lat: f64, zoom: f64, settings: ?*const render.resolve.Settings, cb: *const render.query.QueryCb) !void}
+        description {The pick in the tiles of `level` with the charts of `step`.}
+        code {
+            fn onFeature(ctx: ?*anyopaque, cls: [*]const u8, cls_len: usize, s57: [*]const u8, s57_len: usize, cell: [*]const u8, cell_len: usize) callconv(.c) void {
+                _ = ctx;
+                std.debug.print("{s} in {s}: {s}\n", .{ cls[0..cls_len], cell[0..cell_len], s57[0..s57_len] });
+            }
+
+            fn composePick(src: *tile57.compose.ComposeSource) !void {
+                const cb: tile57.render.query.QueryCb = .{ .ctx = null, .feature = &onFeature };
+                try tile57.compose.queryAtTiles(src, 11, 15, -76.4725278, 38.9471111, 15.7, null, &cb);
+            }
+        }
+    }
+}
+
 command tile57_compose_query_held {
     group c:Compose
     synopsis {tile57_status tile57_compose_query_held(tile57_compose *c, double lon, double lat, double zoom, uint8_t level, const tile57_mariner *m, const tile57_query_cb *cb, tile57_error *err);}
