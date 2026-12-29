@@ -327,7 +327,7 @@ const Copies = struct {
     const places = 32;
     const Word = struct { from: []const u8 = "", to: []const u8 = "" };
 
-    fn props(c: *Copies, from: []const mvt.Prop) ![]const mvt.Prop {
+    fn props(c: *Copies, from: []const mvt.Prop) ![]mvt.Prop {
         const out = try c.a.alloc(mvt.Prop, from.len);
         for (from, out, 0..) |p, *o, i| o.* = .{
             .key = try c.word(&c.keys, i, p.key),
@@ -2286,6 +2286,81 @@ fn scaleUpTile(layers: []mvt.DecodedLayer, shift: u5, tx: u32, ty: u32) void {
         p.x = @intCast(std.math.clamp(@as(i64, p.x) * scale - sx * E, -far, far));
         p.y = @intCast(std.math.clamp(@as(i64, p.y) * scale - sy * E, -far, far));
     };
+}
+
+/// The part of a tile that lies in its descendant (tx, ty), `shift` levels deeper, as a tile
+/// of that level has it: areas and lines to the buffer of the tile, and a point in the one
+/// tile that holds it. The result lives in `a` and borrows nothing from `layers`.
+pub fn descendantTile(a: std.mem.Allocator, layers: []const mvt.DecodedLayer, shift: u5, tx: u32, ty: u32) ![]mvt.DecodedLayer {
+    const E = tile.EXTENT;
+    const box = tile.Box.default(E, tile.BUFFER);
+    var scratch = std.heap.ArenaAllocator.init(a);
+    defer scratch.deinit();
+    var copies: Copies = .{ .a = a };
+    const out = try a.alloc(mvt.DecodedLayer, layers.len);
+    for (layers, out) |layer, *to| {
+        var feats = std.ArrayList(mvt.DecodedFeature).empty;
+        for (layer.features) |feat| {
+            _ = scratch.reset(.retain_capacity);
+            const sa = scratch.allocator();
+            const parts = try sa.alloc([]mvt.Point, feat.parts.len);
+            for (feat.parts, parts) |part, *p| p.* = try sa.dupe(mvt.Point, part);
+            var one = [_]mvt.DecodedFeature{.{ .geom_type = feat.geom_type, .parts = parts, .properties = feat.properties }};
+            var larger = [_]mvt.DecodedLayer{.{ .name = layer.name, .extent = layer.extent, .features = &one }};
+            scaleUpTile(&larger, shift, tx, ty);
+            var kept = std.ArrayList([]mvt.Point).empty;
+            for (parts) |part| switch (feat.geom_type) {
+                .polygon => {
+                    const ring = try tile.clipPolygon(sa, part, box);
+                    if (ring.len >= 3) try kept.append(a, try a.dupe(mvt.Point, ring));
+                },
+                .linestring => for (try tile.clipLine(sa, part, box)) |run| try kept.append(a, try a.dupe(mvt.Point, run)),
+                .point => {
+                    var inside = std.ArrayList(mvt.Point).empty;
+                    for (part) |p| if (p.x >= 0 and p.x < E and p.y >= 0 and p.y < E) try inside.append(a, p);
+                    if (inside.items.len > 0) try kept.append(a, inside.items);
+                },
+                .unknown => {},
+            };
+            if (kept.items.len > 0) try feats.append(a, .{ .geom_type = feat.geom_type, .parts = kept.items, .properties = try copies.props(feat.properties) });
+        }
+        to.* = .{ .name = try a.dupe(u8, layer.name), .extent = layer.extent, .features = feats.items };
+    }
+    return out;
+}
+
+test "a descendant tile has the areas and lines to its buffer, and each point is in one tile" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ring = [_]mvt.Point{ .{ .x = 0, .y = 0 }, .{ .x = 4096, .y = 0 }, .{ .x = 4096, .y = 4096 }, .{ .x = 0, .y = 4096 }, .{ .x = 0, .y = 0 } };
+    var line = [_]mvt.Point{ .{ .x = 0, .y = 2050 }, .{ .x = 4096, .y = 2050 } };
+    var at = [_]mvt.Point{.{ .x = 2048, .y = 2050 }};
+    var rings = [_][]mvt.Point{&ring};
+    var lines = [_][]mvt.Point{&line};
+    var points = [_][]mvt.Point{&at};
+    var feats = [_]mvt.DecodedFeature{
+        .{ .geom_type = .polygon, .parts = &rings, .properties = &.{} },
+        .{ .geom_type = .linestring, .parts = &lines, .properties = &.{} },
+        .{ .geom_type = .point, .parts = &points, .properties = &.{} },
+    };
+    const layers = [_]mvt.DecodedLayer{.{ .name = "areas", .extent = 4096, .features = &feats }};
+    // 512 times larger, the line and the point are in the tile (256, 256) at y = 1024.
+    var with_point: usize = 0;
+    for (255..258) |x| for (255..258) |y| {
+        const got = (try descendantTile(a, &layers, 9, @intCast(x), @intCast(y)))[0].features;
+        try t.expectEqual(mvt.GeomType.polygon, got[0].geom_type);
+        for (got[0].parts[0]) |p| try t.expect(@min(p.x, p.y) == -64 and (@max(p.x, p.y) == -64 or @max(p.x, p.y) == 4160) or p.x == 4160 and p.y == 4160);
+        try t.expectEqual(@as(usize, if (y != 256) 1 else if (x == 256) 3 else 2), got.len);
+        if (y == 256) try t.expectEqualSlices(mvt.Point, &.{ .{ .x = -64, .y = 1024 }, .{ .x = 4160, .y = 1024 } }, got[1].parts[0]);
+        if (got.len == 3) {
+            with_point += 1;
+            try t.expectEqual(mvt.Point{ .x = 0, .y = 1024 }, got[2].parts[0][0]);
+        }
+    };
+    try t.expectEqual(@as(usize, 1), with_point);
+    try t.expectEqual(mvt.Point{ .x = 2048, .y = 2050 }, at[0]);
 }
 
 // Re-orient each polygon feature's rings (the sole MVT winding authority). Non-area features
