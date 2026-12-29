@@ -14,7 +14,7 @@
 format  1
 title   tile57
 url     https://beetlebug.org/tile57/
-description {tile57 is a high-performance, low-memory S-57 to MVT and S-52 style engine in Zig.}
+description {tile57 reads S-57 and S-101 nautical charts and draws them by the S-101 and S-52 rules of the IHO.}
 repo    https://github.com/beetlebugorg/tile57
 style   docs/fm/style
 panel   1

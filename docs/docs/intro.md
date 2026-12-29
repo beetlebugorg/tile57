@@ -3,6 +3,19 @@
 > [!WARNING]
 > tile57 is not a certified navigation product. Do not use it to navigate. [Known limitations](limitations.md) lists the gaps.
 
+## The standards
+
+The International Hydrographic Organization (IHO) writes the standards of electronic charts. tile57 works with these four:
+
+| Standard | What it is, and what tile57 does with it |
+|---|---|
+| **S-57** | The format of most official charts today.<br>tile57 reads the charts and their updates. [S-57 results](https://beetlebug.org/tile57/conformance/checks.html?spec=S-57) |
+| **S-101** | The new format, which replaces S-57, and the rules that draw each object.<br>tile57 reads the charts and their updates. It draws each object by these rules, in S-57 charts too. [S-101 results](https://beetlebug.org/tile57/conformance/checks.html?spec=S-101) |
+| **S-52** | The rules for the chart display of a ship.<br>tile57 has its colors for day, dusk, and night, its display categories, and its safety contour. [S-52 results](https://beetlebug.org/tile57/conformance/checks.html?spec=S-52) |
+| **S-64** | The official test charts and tests for the chart display of a ship.<br>tile57 runs the tests that fit a chart engine. [S-64 results](https://beetlebug.org/tile57/conformance/checks.html?spec=S-64) |
+
+The results are from our own tests, and they show the failures too. The tests are not a certification. [Known limitations](limitations.md) lists what is missing or different.
+
 ## Draw your first chart
 
 NOAA gives its charts away, and one of them is in our repository: the harbor of Annapolis. These three commands install tile57, get that chart, and draw it.
