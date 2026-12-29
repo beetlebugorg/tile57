@@ -29,24 +29,40 @@ pub fn whole(metres: f64) ?f64 {
     return if (foot < metres + 0.1 - 1e-6) foot else null;
 }
 
-/// If each contour of the chart deeper than 0 is a whole foot, and there are enough.
-fn inFeet(cell: *const s57.Cell) bool {
-    if (cell.dsid.agen != NOAA) return false;
-    var seen: [LEAST]f64 = undefined;
-    var n: usize = 0;
-    for (cell.features) |f| {
-        if (f.objl != DEPARE and f.objl != DEPCNT) continue;
-        for (contour_attrs) |code| {
-            const v = f.attrFloat(code) orelse continue;
-            if (v <= 0) continue;
-            _ = whole(v) orelse return false;
-            if (n < LEAST and std.mem.findScalar(f64, seen[0..n], v) == null) {
-                seen[n] = v;
-                n += 1;
-            }
+/// The contours of one chart, as they come.
+const Contours = struct {
+    seen: [LEAST]f64 = undefined,
+    n: usize = 0,
+    /// One contour is no whole foot.
+    other: bool = false,
+    /// One contour is no whole meter.
+    parted: bool = false,
+
+    fn add(self: *Contours, metres: f64) void {
+        if (metres <= 0) return;
+        if (whole(metres) == null) self.other = true;
+        if (metres != @round(metres)) self.parted = true;
+        if (self.n < LEAST and std.mem.findScalar(f64, self.seen[0..self.n], metres) == null) {
+            self.seen[self.n] = metres;
+            self.n += 1;
         }
     }
-    return n == LEAST;
+
+    /// Each one is a whole foot, and there are enough. With only whole meters the chart is
+    /// one in meters: 3, 6, and 10 m are 10, 20, and 33 ft by chance.
+    fn inFeet(self: Contours) bool {
+        return !self.other and self.parted and self.n == LEAST;
+    }
+};
+
+fn inFeet(cell: *const s57.Cell) bool {
+    if (cell.dsid.agen != NOAA) return false;
+    var contours: Contours = .{};
+    for (cell.features) |f| {
+        if (f.objl != DEPARE and f.objl != DEPCNT) continue;
+        for (contour_attrs) |code| contours.add(f.attrFloat(code) orelse continue);
+    }
+    return contours.inFeet();
 }
 
 /// Gives the contours and the depth areas of a chart in feet their full foot. What the cell
@@ -79,4 +95,26 @@ test "whole gives back each foot, and no other depth" {
     // The usual contours in meters. 10 m is 33 ft cut off, by chance.
     for ([_]f64{ 2, 5, 20, 30, 0, -0.5, std.math.nan(f64) }) |v| try std.testing.expectEqual(null, whole(v));
     try std.testing.expect(whole(10) != null);
+}
+
+test "a chart is in feet when each contour is a whole foot and one is no whole meter" {
+    const Case = struct { contours: []const f64, feet: bool };
+    for ([_]Case{
+        .{ .contours = &.{ 0, 1.8, 3.6, 5.4 }, .feet = true },
+        // 10, 20, and 30 ft: two of them are whole meters.
+        .{ .contours = &.{ 3, 6, 9.1 }, .feet = true },
+        // Meters that are 10, 20, and 33 ft by chance
+        .{ .contours = &.{ 3, 6, 10 }, .feet = false },
+        .{ .contours = &.{ 7, 14, 17, 21, 24 }, .feet = false },
+        // One is no whole foot.
+        .{ .contours = &.{ 1.8, 2, 3.6, 5.4 }, .feet = false },
+        // Two are too few, also when one comes again.
+        .{ .contours = &.{ 1.8, 3.6, 3.6, 0 }, .feet = false },
+        .{ .contours = &.{}, .feet = false },
+    }) |c| {
+        var contours: Contours = .{};
+        for (c.contours) |v| contours.add(v);
+        errdefer std.debug.print("contours {any}\n", .{c.contours});
+        try std.testing.expectEqual(c.feet, contours.inFeet());
+    }
 }
