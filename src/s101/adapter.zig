@@ -176,6 +176,9 @@ pub const Adapted = struct {
     // (S-101 name -> value), root.children = the top-level complex attributes (each
     // possibly nested). The Host* path resolves the framework attributePath through it.
     root: CNode = .{},
+    /// For a span, the attributes of its Bridge in S-101: a span has no construction and
+    /// no use. No rule reads it here. portray/feature.zig puts it into the report.
+    bridge: ?CNode = null,
     // Point geometry (lon, lat, z) served to the rules via _HostFeaturePoints, so
     // HostGetSpatial can return a real Point for `#P` features — the S-101
     // framework's GetSpatial re-enters forever on a nil Point (the OBSTRN/WRECKS
@@ -1049,7 +1052,7 @@ fn resolveLightClass(f: s57.Feature) []const u8 {
 //
 // TECSOU is an S-57 list, so map element-wise and rejoin; an all-dropped list (or a
 // single dropped value) yields "" and the caller omits the attribute.
-fn s65RemapValue(a: std.mem.Allocator, code: u16, v: []const u8) ![]const u8 {
+fn s65RemapValue(a: std.mem.Allocator, objl: u16, code: u16, v: []const u8) ![]const u8 {
     if (code == s57.ATTR_CONRAD) return if (hasListVal(v, 1) or hasListVal(v, 3)) "true" else if (hasListVal(v, 2)) "false" else "";
     switch (code) {
         s57.ATTR_TECSOU, s57.ATTR_QUASOU, s57.ATTR_CATCBL, s57.ATTR_CATSPM, s57.ATTR_CATACH, ATTR_CATREA, ATTR_CATPIP => {},
@@ -1070,7 +1073,9 @@ fn s65RemapValue(a: std.mem.Allocator, code: u16, v: []const u8) ![]const u8 {
                 4, 5 => 10, // telephone, telegraph -> telecommunications cable
                 else => n,
             },
-            s57.ATTR_CATSPM => if (n == 9) 10 else n, // ODAS -> recording mark
+            // ODAS -> recording mark, for a beacon only (S-65 §12.3.1). A buoy keeps its 9,
+            // and with it the symbol of a large buoy.
+            s57.ATTR_CATSPM => if (n == 9 and objl == OBJL_BCNSPP) 10 else n,
             s57.ATTR_CATACH => if (n == 9) 10 else n, // up to 24 hours -> a limited time
             ATTR_CATREA => if (n == 26) 32 else n, // water skiing -> recreation
             ATTR_CATPIP => if (n == 5) 7 else n, // bubbler system -> bubble curtain
@@ -1146,6 +1151,17 @@ fn ofClass(a: std.mem.Allocator, class: []const u8, simple: []const NameVal, chi
         if (light or bindingOf(bindings, child.code) != null) nodes.appendAssumeCapacity(child);
     }
     return .{ .simple = values.items, .children = nodes.items };
+}
+
+/// The Bridge of a span. The values were compared with the list of the span, and S-101
+/// has another one for a bridge: a suspension bridge is no kind of opening bridge.
+fn bridgeOf(a: std.mem.Allocator, simple: []const NameVal, children: []const ChildEntry) !CNode {
+    var values: std.ArrayList(NameVal) = try .initCapacity(a, simple.len);
+    for (simple) |attr| {
+        const value = try filterPermitted(a, "Bridge", attr.name, attr.value);
+        if (value.len > 0 or attr.value.len == 0) values.appendAssumeCapacity(.{ .name = attr.name, .value = value });
+    }
+    return ofClass(a, "Bridge", values.items, children);
 }
 
 /// The numbers in the value of an enumeration, or the first one, or null when no part is
@@ -1352,6 +1368,7 @@ fn isEmergencyWreckBuoy(f: s57.Feature) bool {
 }
 
 const OBJL_NEWOBJ: u16 = 163;
+const OBJL_BCNSPP: u16 = 9;
 const ATTR_CLSNAM: u16 = 191;
 const ATTR_SYMINS: u16 = 192;
 
@@ -2088,8 +2105,10 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
                 // reads them. First the global value remaps (TECSOU/QUASOU), then the
                 // per-class permitted-value restriction. "" => every value dropped, so
                 // omit the attribute.
-                const tv = try s65RemapValue(a, at.code, v);
-                const pv = try filterPermitted(a, code, aname, tv);
+                const tv = try s65RemapValue(a, f.objl, at.code, v);
+                // The kind of a bridge is of the bridge, also when the object is a span.
+                const class = if (at.code == s57.ATTR_CATBRG) "Bridge" else code;
+                const pv = try filterPermitted(a, class, aname, tv);
                 if (pv.len > 0) try attrs.append(a, .{ .name = aname, .value = pv });
             }
         }
@@ -2466,10 +2485,11 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
 
         // The Bridge feature of a span goes first, so that the span, which has the
         // clearances, is the class of the feature for a reader of one class.
-        if ((span_fixed or span_opening) and needsBridgeAndSpan(f, code))
-            try out.append(a, .{ .feature_index = i, .code = "Bridge", .primitive = prim, .root = try ofClass(a, "Bridge", attrs.items, children.items), .points = points });
+        const bridge: ?CNode = if (span_fixed or span_opening) try bridgeOf(a, attrs.items, children.items) else null;
+        if (bridge) |root| if (needsBridgeAndSpan(f, code))
+            try out.append(a, .{ .feature_index = i, .code = "Bridge", .primitive = prim, .root = root, .points = points });
 
-        try out.append(a, .{ .feature_index = i, .code = code, .primitive = prim, .root = try ofClass(a, code, attrs.items, children.items), .points = points });
+        try out.append(a, .{ .feature_index = i, .code = code, .primitive = prim, .root = try ofClass(a, code, attrs.items, children.items), .bridge = bridge, .points = points });
     }
     return out.items;
 }
@@ -3171,14 +3191,14 @@ test "s65RemapValue: TECSOU/QUASOU S-65 value conversion" {
     const a = arena.allocator();
 
     // Non-remapped code passes through untouched.
-    try std.testing.expectEqualStrings("5", try s65RemapValue(a, s57.ATTR_VALSOU, "5"));
+    try std.testing.expectEqualStrings("5", try s65RemapValue(a, 0, s57.ATTR_VALSOU, "5"));
     // TECSOU: 6->18, 7->15, 14->17, list order preserved, in-list values kept.
-    try std.testing.expectEqualStrings("3,18", try s65RemapValue(a, s57.ATTR_TECSOU, "3,6"));
-    try std.testing.expectEqualStrings("17", try s65RemapValue(a, s57.ATTR_TECSOU, "14"));
-    try std.testing.expectEqualStrings("3,15,17", try s65RemapValue(a, s57.ATTR_TECSOU, "3,7,14"));
+    try std.testing.expectEqualStrings("3,18", try s65RemapValue(a, 0, s57.ATTR_TECSOU, "3,6"));
+    try std.testing.expectEqualStrings("17", try s65RemapValue(a, 0, s57.ATTR_TECSOU, "14"));
+    try std.testing.expectEqualStrings("3,15,17", try s65RemapValue(a, 0, s57.ATTR_TECSOU, "3,7,14"));
     // QUASOU: 5 dropped, others kept.
-    try std.testing.expectEqualStrings("", try s65RemapValue(a, s57.ATTR_QUASOU, "5"));
-    try std.testing.expectEqualStrings("6", try s65RemapValue(a, s57.ATTR_QUASOU, "6"));
+    try std.testing.expectEqualStrings("", try s65RemapValue(a, 0, s57.ATTR_QUASOU, "5"));
+    try std.testing.expectEqualStrings("6", try s65RemapValue(a, 0, s57.ATTR_QUASOU, "6"));
 }
 
 test "s65RemapQuapos: S-65 §2.2.3 QUAPOS -> qualityOfHorizontalMeasurement map" {

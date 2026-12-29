@@ -40,8 +40,9 @@ tile57 reads a native S-101 chart (S-100 Part 10a) into the S-101 portrayal mode
 
 On the SHOM test datasets of France and on the S-164 conformance set of updates, each feature portrays with no error. This includes complex attributes, such as light sectors and buoy topmarks. The pick report gives the S-101 class of each feature and its full attribute tree, with the nested complex attributes. Text stays UTF-8.
 
-One part of native S-101 is not complete:
+Two parts of native S-101 are not complete:
 
+- **Charts of an older edition of S-101.** tile57 knows the class names of the feature catalogue 2.1.0. A chart of an older edition can have other names, such as `RestrictedAreaNavigational`, which is `RestrictedArea` now. tile57 shows such an object with question marks, as an unknown object. This does not concern S-57 charts.
 - **Associations between features.** The reader parses the `FASC` and `INAS` records. The query report does not resolve the StructureEquipment relation (for example, a light that its beacon supports), so it does not group related features. The test charts have no portrayal that uses this relation.
 
 ## Updates
