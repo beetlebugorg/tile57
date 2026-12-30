@@ -247,7 +247,9 @@ test "S-65: a category with another number in S-101 changes to it" {
         .{ 4, 3, 8, "4", "AnchorageArea", "categoryOfCargo", "7" }, // 9.2.1: explosives
         .{ 3, 1, 8, "4", "AnchorBerth", "categoryOfCargo", "7" }, // 9.2.2: explosives
         .{ 112, 3, 56, "26", "RestrictedArea", "categoryOfRestrictedArea", "32" }, // 11.1: water skiing
-        .{ 94, 2, 47, "5", "PipelineSubmarineOnLand", "categoryOfPipelinePipe", "7" }, // 11.6: bubbles
+        .{ 94, 2, 47, "5", "PipelineSubmarineOnLand", "categoryOfPipelinePipe", "7" }, // 11.6.1: bubbles
+        .{ 92, 3, 47, "5", "SubmarinePipelineArea", "categoryOfPipelinePipe", "5" }, // 11.6.4: an area keeps it
+        .{ 92, 3, 47, "2,5", "SubmarinePipelineArea", "categoryOfPipelinePipe", "2,5" },
         .{ 9, 1, 66, "9", "SpecialPurposeGeneralBeacon", "categoryOfSpecialPurposeMark", "10" }, // 12.3.1: ODAS
         .{ 19, 1, 66, "9", "SpecialPurposeGeneralBuoy", "categoryOfSpecialPurposeMark", "9" }, // a buoy keeps it
         .{ 19, 1, 66, "9,27", "SpecialPurposeGeneralBuoy", "categoryOfSpecialPurposeMark", "9,27" },
