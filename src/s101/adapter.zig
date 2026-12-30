@@ -1037,13 +1037,16 @@ fn resolveLightClass(f: s57.Feature) []const u8 {
 // prohibits or remaps some raw S-57 enumerate values in S-101. Applied per S-57
 // attribute code so it covers every feature class that reads the attribute.
 //
-//   TECSOU (§2.2.3.5): 6 (swept by wire-drag) and 7 (found by laser) are prohibited
-//     in S-101 -> drop; 14 (computer generated) -> 17 (hyperspectral imagery). Every
+//   TECSOU (§2.2.3.5): 6 (swept by wire-drag) -> 18 (mechanically swept), 7 (found by
+//     laser) -> 15 (LIDAR), 14 (computer generated) -> 17 (hyperspectral imagery). Every
 //     surviving S-57 value is already in the S-101 techniqueOfVerticalMeasurement list.
 //   QUASOU (§2.2.3.3): 5 (no bottom found) is prohibited for quality of vertical
 //     measurement -> drop. (On SOUNDG proper, S-65 re-routes the feature to
 //     DepthNoBottomFound; SOUNDG is emitted as a multipoint upstream of this adapter,
 //     so here — Wreck/Obstruction/UnderwaterAwashRock — the attribute simply drops.)
+//
+//   A number of one class only: CATSPM 9 -> 10 for BCNSPP (§12.3.1), and CATPIP
+//     5 -> 7 for PIPSOL (§11.6.1). Another class keeps the number of S-57.
 //
 //   CATCBL: 4 (telephone) and 5 (telegraph) have the one value 10
 //     (telecommunications cable) in S-101.
@@ -1078,7 +1081,7 @@ fn s65RemapValue(a: std.mem.Allocator, objl: u16, code: u16, v: []const u8) ![]c
             s57.ATTR_CATSPM => if (n == 9 and objl == OBJL_BCNSPP) 10 else n,
             s57.ATTR_CATACH => if (n == 9) 10 else n, // up to 24 hours -> a limited time
             ATTR_CATREA => if (n == 26) 32 else n, // water skiing -> recreation
-            ATTR_CATPIP => if (n == 5) 7 else n, // bubbler system -> bubble curtain
+            ATTR_CATPIP => if (n == 5 and objl == OBJL_PIPSOL) 7 else n, // bubbler system -> bubble curtain (11.6.1)
             s57.ATTR_TECSOU => switch (n) {
                 6 => 18, // swept by wire-drag -> mechanically swept
                 7 => 15, // found by laser -> found by LIDAR
