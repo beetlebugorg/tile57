@@ -34,6 +34,10 @@ In each output, ground with no depth area has the color for no data (`NODTA`). I
 
 A run with no rule error is not a full S-52 display. This page lists the parts that are not complete. The list comes from the code of the engine.
 
+## Encrypted charts
+
+tile57 does not open an encrypted chart (IHO S-63). Many charts that are sold come in this form. The file has the name of a chart, such as `GB5X01SW.000`, and the open gives an error.
+
 ## Native S-101 charts
 
 tile57 reads a native S-101 chart (S-100 Part 10a) into the S-101 portrayal model with no conversion. The engine finds the format from the file, so `png`, `bake`, and the C API read a native S-101 `.000` file. The engine applies the sequential update files (`.001` and after): it inserts, deletes, and modifies records by their identity.
