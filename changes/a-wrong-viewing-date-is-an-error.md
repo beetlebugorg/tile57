@@ -1,2 +1,3 @@
 <!-- area: API -->
 - **A viewing date that is not a date is an error now.** The C API took `date_view` as no viewing date when it was wrong, and the Go and JavaScript bindings cut a longer text: `202612259` became `20261225`. A day that no calendar has, such as `20260229`, hid objects by a wrong date. A call with such a text gives `TILE57_ERR_BADARG`, and JavaScript names the three forms: `YYYYMMDD`, `today`, and empty.
+- **Breaking: an empty `date_view` means no date.** In 0.4.0 it meant today in the map style. Now no object is hidden by its dates, so a summer buoy shows in winter too. Set `"today"` for the day of today.
