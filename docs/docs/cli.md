@@ -57,6 +57,7 @@ These commands take an optional CATALOG argument: the folder of an S-101 Portray
 | `tile57 objlcount CHART OBJL ?PRIM?` | Counts the features of one S-57 class code in a chart. |
 | `tile57 cases index CHART...` | Prints where each symbol, line style, and area pattern of the catalogue draws in each chart, with counts and, with `--instances`, positions. The catalogue page uses it to find real cases. |
 | `tile57 cases ground --index FILE CHART...` | Prints the typical ground of each catalogue item as JSON: land, or a depth band. The catalogue page draws each item on its ground. |
+| `tile57 cases drawn FILE` | Draws a small picture at each place of FILE with the item and without it, and prints how many pixels differ, where the item stands, and whether the producer withdrew the chart. A line of FILE has the archive, the kind, the ID, the longitude, the latitude, the zoom, and settings as NAME=VALUE, with tabs between them. |
 | `tile57 raster info CHART` | Prints what a raster chart declares, beside what its file name says. |
 
 Each command that reads a `.000` file applies its updates, in either format. An update lies beside the `.000` file, or in a [folder of its own](guides/enc-root.md#updates-in-folders-of-their-own). Standard error gets the line `UPDATE NOT USED` for each update that is not in the chart, with the reason, and `CHART CANCELLED` for a chart that its producer withdrew. The output of `features` has the same facts in its member `report`. A chart that does not open, or that has no features, is an error with the exit code 1.
@@ -70,7 +71,7 @@ The commands `cells`, `features`, and `catalog` give the same data as the C func
 | `tile57 version` | Prints the version. |
 | `tile57 help` | Prints the usage. |
 
-The commands `zoomsizes`, `audit-holes`, `audit-pairs`, `partdbg-png`, `gpudbg`, and `fcattrs` are diagnostics of the development of the engine. They can change with no notice. The reference lists them.
+The commands `zoomsizes`, `audit-holes`, `audit-ground`, `audit-pairs`, `partdbg-png`, `gpudbg`, and `fcattrs` are diagnostics of the development of the engine. They can change with no notice. The reference lists them.
 
 A command with missing or wrong arguments prints an error and its usage. In this version, the exit code is 0 in that case.
 

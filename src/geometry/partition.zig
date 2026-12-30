@@ -129,7 +129,7 @@ pub const Partition = struct {
         const n = 16;
         for ([_]f64{ west, south, east, north }) |v| if (!(@abs(v) <= 360)) return 0;
         const wide = if (east < west) east + 360 - west else east - west;
-        if (!(north >= south) or wide > 360) return 0;
+        if (!(north >= south) or wide < 0 or wide > 360) return 0;
         const governing = self.mapForZoom(z) orelse return 0;
         var xs: [n]i64 = undefined;
         for (&xs, 0..) |*x, i| {
@@ -397,11 +397,12 @@ pub const MAGIC = [4]u8{ 'T', '5', '7', 'P' };
 // 4: per-face input digests + (name,date) identity — incremental adoption
 // 5: the checksum at the end
 // 6: a map from zoom 0 on
-pub const FORMAT_VERSION: u32 = 6;
+// 7: the ownership by snap rounding (boolean.zig): no piece of a chart is missing
+pub const FORMAT_VERSION: u32 = 7;
 
 pub const LoadError = error{
     BadMagic,
-    UnsupportedVersion, // v4 and earlier: no checksum; rebuild fresh
+    UnsupportedVersion, // an older generation: rebuild fresh
     /// The bytes are not the ones that `serialize` wrote.
     BadChecksum,
     Truncated,
@@ -1055,6 +1056,8 @@ test "coarsestScale: the coarsest cell of the places in a view, also over the 18
     for ([_]f64{ std.math.nan(f64), std.math.inf(f64), 1e300 }) |bad|
         try testing.expectEqual(@as(i32, 0), part.coarsestScale(bad, 0.1, 0.9, 0.9, 14));
     try testing.expectEqual(@as(i32, 0), part.coarsestScale(0.1, 0.9, 0.9, 0.1, 14));
+    // The east side stays west of the west side, also one turn of the world later.
+    try testing.expectEqual(@as(i32, 0), part.coarsestScale(360.9, 0.1, 0.1, 0.9, 14));
 }
 
 test "coarsestScale: the same as shownAt for each place, with random charts and views" {

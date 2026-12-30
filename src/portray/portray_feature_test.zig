@@ -843,6 +843,47 @@ test "a bridge shows its clearances, its name, and one symbol when it opens" {
     try std.testing.expectEqualStrings("Landmark", (try shownOf(a, "BRIDGE", 1, "VERCLR=26", .{})).class);
 }
 
+test "the report of a bridge has its construction and its use, also with a clearance" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const names = [_][]const u8{ "bridgeConstruction", "bridgeFunction", "categoryOfOpeningBridge", "openingBridge" };
+    // The attributes, the class, and the value of each of the names.
+    const Kind = struct { []const u8, []const u8, [names.len]?[]const u8 };
+    for ([_]Kind{
+        .{ "CATBRG=12", "Bridge", .{ "4", null, null, null } },
+        .{ "CATBRG=12 VERCLR=26", "SpanFixed", .{ "4", null, null, null } },
+        .{ "CATBRG=12 VERCLR=26 OBJNAM=Bay", "SpanFixed", .{ "4", null, null, null } },
+        .{ "CATBRG=10 HORCLR=60", "SpanFixed", .{ "2", null, null, null } },
+        .{ "CATBRG=11 VERCLR=26", "SpanFixed", .{ null, "4", null, null } },
+        .{ "CATBRG=2,9 VERCLR=20 HORCLR=50", "SpanFixed", .{ null, "3", "3", "true" } },
+        .{ "CATBRG=9,4 VERCCL=5 VERCOP=38", "SpanOpening", .{ null, "3", "4", "true" } },
+        .{ "CATBRG=1 VERCLR=26", "SpanFixed", .{ null, null, null, null } },
+        // The order of a list makes no difference, and only a kind that opens is a category.
+        .{ "CATBRG=6,9 VERCLR=7.6 NOBJNM=Bay", "SpanFixed", .{ "3", "3", null, null } },
+        .{ "CATBRG=9,6 VERCLR=7.6 NOBJNM=Bay", "SpanFixed", .{ "3", "3", null, null } },
+        .{ "CATBRG=9,6 VERCLR=7.6", "SpanFixed", .{ "3", "3", null, null } },
+        .{ "CATBRG=3,12 VERCLR=7.6", "SpanFixed", .{ "4", null, "3", "true" } },
+    }) |r| for ([_]u8{ 2, 3 }) |prim| {
+        errdefer std.debug.print("{s}\n", .{r[0]});
+        const got = try resultOf(a, "BRIDGE", prim, r[0], .{});
+        try std.testing.expectEqualStrings(r[1], got.s101_class);
+        for (names, r[2]) |name, want| {
+            const at: ?portray.Attribute = attribute(got.s101_attrs, name) catch null;
+            if (want) |w| try std.testing.expectEqualStrings(w, (at orelse return error.NoAttribute).values[0]) else try std.testing.expect(at == null);
+        }
+        // Each attribute is there one time.
+        for (got.s101_attrs, 0..) |x, i| for (got.s101_attrs[i + 1 ..]) |y| try std.testing.expect(!std.mem.eql(u8, x.code, y.code));
+    };
+}
+
+test "a buoy with instruments has the symbol of a large buoy" {
+    try expectClasses(&.{
+        .{ "BOYSPP", 1, "BOYSHP=4 COLOUR=3 CATSPM=9", "SpecialPurposeGeneralBuoy", "BOYSUP01" },
+        .{ "BOYSPP", 1, "BOYSHP=4 COLOUR=3 CATSPM=10", "SpecialPurposeGeneralBuoy", "BOYPIL01" },
+    });
+}
+
 test "a gate shows the height and the width of its open passage" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -1303,6 +1344,33 @@ test "a danger of a native chart with no depth and no water level is a danger" {
     }
 }
 
+test "one value that a rule cannot read leaves the rest of the chart" {
+    // A comparison is strict: it stops at such a value.
+    if (portray.engine == .compare) return error.SkipZigTest;
+    portray.setQuiet(true);
+    std.testing.log_level = .err; // the mark has a warning
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const s101 = @import("s101");
+    const dangers = [_]s101.testchart.Danger{
+        .{ .class = .wreck, .water_level = "3" },
+        .{ .class = .wreck, .water_level = "3", .category = "x" },
+        .{ .class = .rock, .water_level = "3" },
+    };
+    var loaded = try s101.native.parseDataset(std.testing.allocator, try s101.testchart.s101Dangers(a, &dangers), &.{});
+    defer loaded.cell.deinit();
+    const streams = try portray.portrayCellWithAdapted(a, &loaded.cell, loaded.adapted, "", .{ .safety_contour = 10 });
+    for (streams[2..], 0..) |stream, i| {
+        errdefer std.debug.print("row {d}: {s}\n", .{ i, stream orelse "-" });
+        try std.testing.expect(has(stream, "PointInstruction:"));
+        try std.testing.expectEqual(i == 1 and portray.engine == .zig, has(stream, "PointInstruction:QUESMRK1"));
+    }
+    // The danger pass of the bake reads the same value.
+    const baked = try portray.portrayCellVariantsAdapted(a, &loaded.cell, loaded.adapted, "");
+    try std.testing.expectEqual(streams.len, baked.dangers.?.len);
+}
+
 // The bake gives a danger with no depth the depth of `missingClearanceDepth`. Where the
 // rules find a depth by themselves, both must give the same picture.
 test "the careful depth of a danger gives what the rules give without it" {
@@ -1682,4 +1750,43 @@ test "a rock, a wreck, and an obstruction are three kinds, and two of each kind 
     const rock = want[0].choice.shoal[0] orelse want[0].choice.shoal[1].?;
     const wreck = want[1].choice.shoal[0] orelse want[1].choice.shoal[1].?;
     try std.testing.expect(!std.mem.eql(u8, rock, wreck));
+}
+
+// Only an S-101 chart can state two directions. Its reader joins them with a comma.
+test "a radio calling-in point shows a mark for each of its two directions" {
+    portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Case = struct { flow: []const u8, bearing: []const u8, marks: []const u8 };
+    const one = "Rotation:GeographicCRS,45;PointInstruction:RDOCAL02";
+    const rows = [_]Case{
+        .{ .flow = "4", .bearing = "45,225", .marks = one ++ ";Rotation:GeographicCRS,225;PointInstruction:RDOCAL02;Rotation:PortrayalCRS,0" },
+        .{ .flow = "4", .bearing = "45", .marks = "Rotation:GeographicCRS,45;PointInstruction:RDOCAL03;Rotation:PortrayalCRS,0" },
+        .{ .flow = "1", .bearing = "45", .marks = one },
+        // Traffic in one direction has one mark, with the first of the two.
+        .{ .flow = "1", .bearing = "45,225", .marks = one },
+    };
+    var b = try write.Builder.init(a, .{ .dsnm = "TEST11.000", .isdt = "20261228", .params = .{ .cscl = 12000 } });
+    var adapted: [rows.len]portray.Adapted = undefined;
+    for (rows, &adapted, 0..) |row, *to, i| {
+        const at = [3]f64{ -76.47 + @as(f64, @floatFromInt(i)) * 0.01, 38.95, 0 };
+        _ = try b.point(try b.objectCode("RDOCAL"), .{ .lon = at[0], .lat = at[1] }, &.{});
+        to.* = .{
+            .feature_index = @intCast(i),
+            .code = "RadioCallingInPoint",
+            .primitive = "Point",
+            .root = .{ .simple = try a.dupe(@typeInfo(@FieldType(@FieldType(portray.Adapted, "root"), "simple")).pointer.child, &.{
+                .{ .name = "trafficFlow", .value = row.flow },
+                .{ .name = "orientationValue", .value = row.bearing },
+            }) },
+            .points = try a.dupe([3]f64, &.{at}),
+        };
+    }
+    const cell = try s57.parseCell(a, try b.write(a, null));
+    for (rows, try portray.portrayCellWithAdapted(a, &cell, &adapted, "", .{})) |row, stream| {
+        errdefer std.debug.print("{s} {s}: {s}\n", .{ row.flow, row.bearing, stream orelse "-" });
+        try std.testing.expect(has(stream, row.marks));
+        try std.testing.expectEqual(std.mem.count(u8, row.marks, "PointInstruction"), std.mem.count(u8, stream.?, "PointInstruction"));
+    }
 }

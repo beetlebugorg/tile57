@@ -409,23 +409,25 @@ fn newPlaces(a: std.mem.Allocator, part: *const Partition, others: []const u32, 
     const at = s57.LonLat{ .lon_e7 = area.at[0], .lat_e7 = area.at[1] };
     const stays = shows(part, others, ci, first, old);
     const all = try points(a, area.rings);
-    const seen = try geometry.boolean.compute(a, all, try geometry.plane.rectClipRings(a, ground, around(boxOf(area))), .intersect);
+    const near = try geometry.plane.rectClipRings(a, ground, around(boxOf(area)));
+    const seen = geometry.boolean.compute(a, all, near, .intersect) catch |e| switch (e) {
+        // A damaged chart. Its sign stays where the bake has it.
+        error.TooComplex => return &.{},
+        else => return e,
+    };
     // Parts can touch at a corner, and one ring can go around several of them.
-    const rings = try geometry.faces.split(a, seen);
+    const seen_parts = try geometry.faces.parts(a, try geometry.faces.split(a, seen));
     // The sign of the bake is right for an area with no part covered.
-    if (stays and size(rings) > size(all) * (1 - 1e-6)) return &.{};
+    var ground_seen: f64 = 0;
+    for (seen_parts) |piece| for (piece, 0..) |ring, i| {
+        ground_seen += if (i == 0) @abs(ringArea(ring)) else -@abs(ringArea(ring));
+    };
+    if (stays and ground_seen > size(all) * (1 - 1e-6)) return &.{};
     var out = std.ArrayList(Place).empty;
-    for (rings, 0..) |outer, i| {
-        if (outer.len < 3 or depth(rings, i) % 2 == 1) continue; // a hole
-        var piece = std.ArrayList([]const Pt).empty;
-        try piece.append(a, outer);
-        for (rings, 0..) |ring, j| {
-            if (j == i or ring.len < 3 or depth(rings, j) != depth(rings, i) + 1) continue;
-            if (geometry.boolean.pointInEvenOdd(&.{outer}, ring[0].x, ring[0].y)) try piece.append(a, ring);
-        }
-        const in = geometry.boolean.pointInEvenOdd(piece.items, old.x, old.y);
-        const parts = try a.alloc([]s57.LonLat, piece.items.len);
-        for (piece.items, parts) |ring, *q| q.* = try lonLats(a, ring);
+    for (seen_parts) |piece| {
+        const in = geometry.boolean.pointInEvenOdd(piece, old.x, old.y);
+        const parts = try a.alloc([]s57.LonLat, piece.len);
+        for (piece, parts) |ring, *q| q.* = try lonLats(a, ring);
         const p = middle(a, parts, cscl) orelse if (in) at else continue;
         try out.append(a, .{ .part = parts, .at = p });
     }
@@ -498,7 +500,7 @@ fn faceIn(a: std.mem.Allocator, map: geometry.partition.BandMap, ci: usize, rect
         if (turn != 0) for (rings) |ring| for (ring) |*p| {
             p.x += turn;
         };
-        if (rings.len > 0) out = if (out.len == 0) rings else try geometry.boolean.compute(a, out, rings, .unite);
+        if (rings.len > 0) out = if (out.len == 0) rings else try geometry.boolean.computeOr(a, out, rings, .unite, out);
     }
     return out;
 }
@@ -546,12 +548,12 @@ pub fn groundOf(a: std.mem.Allocator, part: *const Partition, near: []const u32,
         for (near) |cj| try others.appendSlice(a, try faceIn(a, map, cj, rect));
         const own = try faceIn(a, map, ci, rect);
         if (own.len > 0) {
-            const more = try geometry.boolean.compute(a, rest, own, .intersect);
+            const more = try geometry.boolean.computeOr(a, rest, own, .intersect, rest);
             // One part can have its ground from two maps.
-            seen = if (seen.len == 0) more else if (more.len == 0) seen else try geometry.boolean.compute(a, seen, more, .unite);
+            seen = if (seen.len == 0) more else if (more.len == 0) seen else try geometry.boolean.computeOr(a, seen, more, .unite, seen);
             try others.appendSlice(a, own);
         }
-        if (others.items.len > 0) rest = try geometry.boolean.compute(a, rest, others.items, .diff);
+        if (others.items.len > 0) rest = try geometry.boolean.computeOr(a, rest, others.items, .diff, rest);
     }
     return seen;
 }
@@ -662,4 +664,25 @@ test "the ground of a chart is where the maps show it" {
         try std.testing.expect(seen > 1000);
         try std.testing.expect(bad < 80);
     }
+}
+
+test "the sign of an area that is too complex to cut stays in its place" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // The teeth of the area cross the teeth of the ground.
+    const n = 3000;
+    const area = try a.alloc([2]i32, 2 * n + 1);
+    const ground = try a.alloc(Pt, area.len);
+    for (area, ground, 0..) |*p, *q, i| {
+        const at: [2]i32 = if (i == 2 * n) .{ 80 * n, -40 } else .{ @intCast(i * 40), if (i % 2 == 0) 0 else 80 * n };
+        p.* = at;
+        q.* = .{ .x = at[1], .y = at[0] };
+    }
+    var part = try geometry.partition.build(std.testing.allocator, &.{
+        .{ .cscl = 100_000, .band_floor = 9, .order = 0, .cov1 = &.{&.{&.{ .{ .x = -100, .y = -100 }, .{ .x = 90 * n, .y = -100 }, .{ .x = 90 * n, .y = 90 * n }, .{ .x = -100, .y = 90 * n } }}} },
+    });
+    defer part.deinit();
+    const moves = try movesOf(a, &part, &.{}, &.{ground}, 0, 0, .{ .object = 1, .at = .{ 40, 100 }, .rings = &.{area} });
+    try std.testing.expectEqual(0, moves.len);
 }

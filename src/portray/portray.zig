@@ -29,6 +29,11 @@ pub const TraceEvent = trace.TraceEvent;
 pub const FeatureTrace = trace.FeatureTrace;
 
 pub const Context = @import("context.zig").Context;
+pub const engine = @import("dispatch.zig").engine;
+/// Whether this build has the Lua rules: for the rule trace and a folder of own rules.
+pub const has_lua = @import("dispatch.zig").has_lua;
+/// The attributes that each reference rule reads, by class.
+pub const rule_reads = @import("rules/reads.zig");
 pub const setQuiet = host.setQuiet;
 pub const danger_test = @import("dangers.zig").danger_test;
 
@@ -65,8 +70,44 @@ pub const cellFeatures = feature_mod.cellFeatures;
 // (tg_embedded_lua), and the functions of the host. Zig emits an export only
 // for a file that is analyzed, also when a program takes only `Context`.
 comptime {
-    _ = @import("rules_embed.zig");
+    if (@import("rule_options").lua) _ = @import("rules_embed.zig");
     _ = host;
+}
+
+/// True when the native rule of a row can read all of it. For tests.
+pub fn readable(arena: std.mem.Allocator, row: Adapted, ctx: Context) error{OutOfMemory}!bool {
+    const native = @import("native.zig");
+    var scratch = native.Stream{ .arena = arena };
+    _ = native.render(&scratch, 0, row, .fromContext(ctx)) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Unsupported => return false,
+    };
+    return true;
+}
+
+/// The stream of each row from the native rules, and from the reference rules.
+/// The native one is empty when no native rule takes the row. For tests: a
+/// program uses one engine. Each row needs a feature of its own.
+pub const Streams = struct { native: []const []const u8, reference: []const ?[]const u8 };
+pub fn bothEngines(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []const adapter.Adapted, ctx: Context) !Streams {
+    if (engine != .lua) return error.RequiresReferenceRules;
+    const native = @import("native.zig");
+    const edges = try arena.alloc(bool, adapted.len);
+    const rows = try arena.dupe(adapter.Adapted, adapted);
+    for (rows, edges) |*row, *own| {
+        own.* = pass.readsQuality(cell, row.*);
+        if (own.*) try row.attachEdges(arena, cell);
+    }
+    try pass.markStructures(arena, cell, rows);
+    if (ctx.shared_edges) {
+        const own = try arena.alloc(usize, rows.len);
+        for (own, 0..) |*o, i| o.* = i;
+        const on = try pass.featuresOnEdges(arena, cell, rows, own);
+        try @import("rules/depth_edges.zig").attach(arena, cell, rows, &on);
+    }
+    const out = try arena.alloc([]const u8, adapted.len);
+    _ = try native.prepare(arena, rows, edges, out, .fromContext(ctx));
+    return .{ .native = out, .reference = try pass.runAdapted(arena, cell, adapted, "", ctx) };
 }
 
 /// Portray a cell with the settings of the tiles (Context.bake), and with the
@@ -150,6 +191,7 @@ pub fn portrayCellTracedAdapted(arena: std.mem.Allocator, cell: *const s57.Cell,
 /// the features of the pass. Returns 0 when the chunk runs, 1 on a Lua error,
 /// and 2 when the chunk does not compile.
 pub fn probeBridge(arena: std.mem.Allocator, cell: *const s57.Cell, adapted: []adapter.Adapted, chunk: []const u8) !c_int {
+    if (!@import("rule_options").lua) return error.ProbeRequiresLua;
     const results = try arena.alloc([]const u8, adapted.len);
     for (results) |*r| r.* = "";
     const feat_to_adapted = try arena.alloc(?usize, cell.features.len);

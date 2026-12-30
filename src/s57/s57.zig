@@ -3004,6 +3004,48 @@ pub const ResolvedRecords = struct {
     features: []const Feature,
 };
 
+/// The points that the features of any chart may take together, and for a large chart
+/// how often they may take each stored point. Charts of NOAA and the test charts of the
+/// IHO take one 4 times in the mean at most.
+const FREE_USE = 2_000_000;
+const MAX_USE = 16;
+
+/// Each feature copies the points of the edges that it names. So a small file, where many
+/// names are of one long edge, could fill the memory. Such a chart is error.TooLarge.
+pub fn checkUse(vectors: []const VectorRecord, features: []const Feature, edges: *const std.AutoHashMap(u32, usize), soundings: *const std.AutoHashMap(u64, usize)) !void {
+    var stored: u64 = 0;
+    for (vectors) |v| stored += v.points.len + v.soundings.len;
+    const most = FREE_USE + MAX_USE * stored;
+    var used: u64 = 0;
+    for (features) |f| for (f.refs) |ref| {
+        // The two nodes at the ends of an edge count too.
+        if (ref.name.rcnm == RCNM_VE) {
+            if (edges.get(ref.name.rcid)) |i| used += vectors[i].points.len + 2;
+        } else if (soundings.get(vkey.of(ref.name.rcnm, ref.name.rcid))) |i| used += vectors[i].soundings.len;
+        if (used > most) return error.TooLarge;
+    };
+}
+
+test "a small chart cannot take its points without a limit" {
+    const a = std.testing.allocator;
+    const points = try a.alloc(LonLat, 1000);
+    defer a.free(points);
+    @memset(points, .init(1, 1));
+    const vectors = [_]VectorRecord{.{ .rcnm = RCNM_VE, .rcid = 7, .points = points, .soundings = &.{} }};
+    var edges = std.AutoHashMap(u32, usize).init(a);
+    defer edges.deinit();
+    try edges.put(7, 0);
+    var soundings = std.AutoHashMap(u64, usize).init(a);
+    defer soundings.deinit();
+    const refs = try a.alloc(SpatialRef, 1000);
+    defer a.free(refs);
+    @memset(refs, .{ .name = .{ .rcnm = RCNM_VE, .rcid = 7 }, .ornt = 1 });
+    const one: Feature = .{ .rcnm = 100, .rcid = 1, .prim = 3, .objl = 42, .refs = refs };
+    // 1,000 names of 1,002 points each: two such features are over the limit.
+    try checkUse(&vectors, &.{one}, &edges, &soundings);
+    try std.testing.expectError(error.TooLarge, checkUse(&vectors, &.{ one, one, one }, &edges, &soundings));
+}
+
 /// On success the cell takes ownership of the arena and its records.
 /// On error the caller still owns the arena and the records.
 pub fn assemble(gpa: Allocator, storage: *std.heap.ArenaAllocator, records: ResolvedRecords) !Cell {
@@ -3041,6 +3083,8 @@ pub fn assemble(gpa: Allocator, storage: *std.heap.ArenaAllocator, records: Reso
             try sounding_vecs.put(vkey.of(v.rcnm, v.rcid), i);
         }
     }
+
+    try checkUse(vectors, features, &edges, &sounding_vecs);
 
     // Coast-coincident boundary masking set (S-57 App. B.1 Annex A §17 scn 2): the
     // edge RCIDs used by any COALNE/LNDARE/SLCONS feature. A non-coast-definer area's

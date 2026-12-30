@@ -186,7 +186,7 @@ pub fn clipFeatureToFace(a: std.mem.Allocator, out: *std.ArrayList(mvt.Feature),
                 });
                 break :blk @as([]const []const Pt, clipped_face);
             } else face;
-            const clipped = try boolean.compute(a, poly, f, .intersect);
+            const clipped = try boolean.computeOr(a, poly, f, .intersect, poly);
             if (clipped.len == 0) return;
             const parts = try a.alloc([]const mvt.Point, clipped.len);
             for (clipped, 0..) |ring, i| parts[i] = try narrowRing(a, ring);

@@ -4,7 +4,7 @@ tile57 holds only the data of the current work, and does the expensive work one 
 
 ## The model
 
-- **The bake is the expensive step.** It parses the chart, runs the Lua rules for each feature, and encodes the tiles. It runs one time for each chart and edition.
+- **The bake is the expensive step.** It parses the chart, runs the rules for each feature, and encodes the tiles. It runs one time for each chart and edition.
 - **A bake holds one chart.** Each bake thread holds the full data of one chart. Set the count of threads (`-j N`, or `workers` in C) from the memory of the host, not from its cores.
 - **The compositor maps the archives into memory.** The kernel reads the pages of an archive when the compositor reads its tiles. A library of many charts does not go into memory.
 - **A composed tile is cheap.** The compositor clips the stored tiles of the owners, with no portrayal.

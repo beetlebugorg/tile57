@@ -30,6 +30,7 @@ pub const Source = struct {
     adapted: []const s101.adapter.Adapted,
     ranks: scene.PointRanks,
     geometry: scene.LazyGeometry,
+    ranks_pending: bool = false,
     languages: []const Str,
     frames: frame.Frames(Context, Pass) = .{},
 
@@ -40,6 +41,7 @@ pub const Source = struct {
     }
 
     const Input = struct {
+        scratch: Allocator,
         cell: *s57.Cell,
         adapted: []const s101.adapter.Adapted,
         geo: scene.GeoParts,
@@ -49,11 +51,12 @@ pub const Source = struct {
     fn run(src: Input, a: Allocator, ctx: Context) !Pass {
         // One context. There is no table of alternate outcomes to bake.
         const streams = try portray.portrayCellStrict(a, src.cell, src.adapted, ctx);
+        const parsed = try scene.buildParsed(a, src.cell, streams, null, null, null, &.{}, null);
         return .{
             .streams = streams,
             .lights = scene.collectLightReach(src.cell, streams),
-            .parsed = try scene.buildParsed(a, src.cell, streams, null, null, null, &.{}, null),
-            .cuts = try scene.shared_edges.build(a, src.cell, .{ .base = streams, .geo = src.geo, .ranks = src.ranks }),
+            .parsed = parsed,
+            .cuts = try scene.shared_edges.buildWithScratch(a, src.scratch, src.cell, .{ .base = streams, .geo = src.geo, .ranks = src.ranks, .prepared = parsed }),
         };
     }
 
@@ -65,7 +68,14 @@ pub const Source = struct {
     }
 
     pub fn prepare(self: *Source, a: Allocator, cell: *s57.Cell, geo: scene.GeoParts, ctx: Context) !void {
-        const input = Input{ .cell = cell, .adapted = self.adapted, .geo = geo, .ranks = &self.ranks };
+        // Charts outside the view often need only their coverage. Publish
+        // both references before the first use of projected geometry.
+        if (self.ranks_pending) {
+            self.ranks = try scene.buildPointRanks(a, a, cell);
+            self.geometry.ranks = self.ranks;
+            self.ranks_pending = false;
+        }
+        const input = Input{ .scratch = a, .cell = cell, .adapted = self.adapted, .geo = geo, .ranks = &self.ranks };
         _ = try self.frames.prepare(a, ctx, input, run);
     }
 
@@ -82,7 +92,10 @@ pub fn load(cb: anytype, a: Allocator, tmp: Allocator, loaded: s101.source.Opene
     if (saved == null) cell.unfold(scene.bake_enc.NEAR_MERIDIAN);
     const ad = loaded.adapted orelse try s101.adapter.adaptCell(a, cell);
     for (ad) |row| if (row.feature_index >= cell.features.len) return error.PortrayalFailed;
-    var ranks = saved orelse try scene.buildPointRanks(tmp, tmp, cell);
+    // A cache may be exported before the first frame. Keep ranks eager
+    // when there is a cache revision, including a miss or a stale entry.
+    const pending = saved == null and revision == null;
+    var ranks = if (pending) scene.PointRanks.empty else saved orelse try scene.buildPointRanks(tmp, tmp, cell);
     errdefer if (saved == null) ranks.deinit(tmp);
     const g = try scene.LazyGeometry.init(a, tmp, cell, ranks);
     const state = try a.create(Source);
@@ -92,6 +105,7 @@ pub fn load(cb: anytype, a: Allocator, tmp: Allocator, loaded: s101.source.Opene
         .adapted = ad,
         .ranks = ranks,
         .geometry = g,
+        .ranks_pending = pending,
         .languages = try s101.adapter.languages(a, ad),
     };
     cb.geo = g.parts;

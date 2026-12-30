@@ -15,7 +15,7 @@ The build writes these files:
 
 | File | Description |
 |---|---|
-| `zig-out/lib/libtile57.a` | The static library. It has the engine, the portrayal catalogue, Lua, and the fonts. |
+| `zig-out/lib/libtile57.a` | The static library. It has the engine, the portrayal rules and catalogue, and the fonts. |
 | `include/tile57.h` | The header of the C API. |
 
 ## Get a chart

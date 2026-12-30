@@ -45,6 +45,17 @@ command {tile57 audit-holes} {
     error {tile57 audit-holes} {usage: tile57 audit-holes}
 }
 
+command {tile57 audit-ground} {
+    group cli:Diagnostics
+    synopsis {tile57 audit-ground DIR ?POINTS?}
+    summary {Checks that each place of a baked library belongs to the right chart.}
+    description {A diagnostic of the development of the engine. It asks at POINTS places of each chart, 200 by default, which chart has the ground, for each map of the ownership. The right chart is the first one, in the order of the map, whose coverage has the place. It prints the first 40 places with a fault, and the counts. The correct count of each fault is zero. It can change with no notice.}
+    example {tile57 audit-ground out} {
+        0 with no chart, 0 with another chart, 0 with two charts
+    }
+    error {tile57 audit-ground} {usage: tile57 audit-ground}
+}
+
 command {tile57 audit-gaps} {
     group cli:Diagnostics
     synopsis {tile57 audit-gaps ARCHIVE...}

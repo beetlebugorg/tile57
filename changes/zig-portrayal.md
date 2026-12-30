@@ -1,0 +1,2 @@
+<!-- area: Rules -->
+- **The portrayal rules of S-101 are in Zig, and a new chart shows sooner.** They give the same instructions as the Lua rules of the IHO for every object of 317 charts of NOAA, and the same tiles, pictures, and answers to taps for 473 charts. A release has no Lua now. A trace of a rule and a folder of your own rules need it, and `zig build -Dlua-rules` keeps it for them. `-Drule-engine=lua` draws with the Lua rules, and `-Drule-engine=compare` runs both and stops at the first difference.

@@ -63,6 +63,7 @@ extern size_t tgc_info_binding_count(const char *code, size_t code_len);
 extern void tgc_binding(unsigned char kind, const char *code, size_t code_len, size_t j,
                         const char **ref, size_t *ref_len, int *lower, int *upper);
 extern const char *tgc_simple_valuetype(const char *code, size_t code_len, size_t *len);
+extern _Bool tgc_simple_is_list(const char *code, size_t code_len);
 
 /* Embedded S-101 Lua rule source by `require` name (rules_embed.zig). Returns the
  * source bytes (or NULL if the module isn't embedded) so the rules can be loaded
@@ -129,34 +130,6 @@ long tile57_diag_lua_selftest(void) {
 
 /* The embedded Lua version string (e.g. "Lua 5.4"). */
 const char *tile57_diag_lua_version(void) { return LUA_VERSION; }
-
-/* Value of the TILE57_S101_RULES env var (S-101 rules dir), or NULL. (Zig
- * env access is behind Io; reading it here keeps the rules lookup simple.)
- * Used only as a fallback when a caller's rules_dir argument is NULL. */
-const char *tg_env_rules(void) { return getenv("TILE57_S101_RULES"); }
-
-/* TILE57_COLORPROFILE override: if the env var names a readable colorProfile.xml,
- * slurp it whole and return its bytes with *len set; NULL when unset/unreadable so
- * the caller falls back to the embedded profile. Mirrors the TILE57_S101_RULES
- * on-disk rules override, but hands back BYTES (Zig's Colors.init parses a slice).
- * The buffer is intentionally never freed: it backs a process-lifetime colour table
- * whose token keys slice INTO it, so it must outlive every render (one leak/process). */
-const char *tg_colorprofile_override(size_t *len) {
-    const char *path = getenv("TILE57_COLORPROFILE");
-    if (!path || !*path) return NULL;
-    FILE *f = fopen(path, "rb");
-    if (!f) return NULL;
-    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return NULL; }
-    long n = ftell(f);
-    if (n <= 0 || fseek(f, 0, SEEK_SET) != 0) { fclose(f); return NULL; }
-    char *buf = (char *)malloc((size_t)n);
-    if (!buf) { fclose(f); return NULL; }
-    size_t got = fread(buf, 1, (size_t)n, f);
-    fclose(f);
-    if (got != (size_t)n) { free(buf); return NULL; }
-    *len = got;
-    return buf;
-}
 
 /* Suppress the per-cell "[s101] portrayed …" stderr summary. Set once before a
  * parallel bake (many threads would otherwise garble the progress output); read
@@ -1131,13 +1104,11 @@ static int lp_feature_simple_attr(lua_State *L) { /* (id, path, code) -> {value(
         /* enumeration / integer attributes are S-57 comma-separated lists (e.g.
          * COLOUR "1,3", NATSUR "4,6"); the framework expects ONE array element per
          * value, so a rule like hasValue(COLOUR, 3) can match. text / real / date
-         * values are single-valued and served verbatim. Mirrors Go splitValue
-         * (s101/complex.go:258). */
+         * values are single-valued and served verbatim, but a radio calling-in
+         * point can have two directions. */
         size_t vtl = 0;
         const char *vt = tgc_simple_valuetype(code, strlen(code), &vtl);
-        int is_list = vt != NULL &&
-            ((vtl == 11 && memcmp(vt, "enumeration", 11) == 0) ||
-             (vtl == 7 && memcmp(vt, "integer", 7) == 0));
+        int is_list = tgc_simple_is_list(code, strlen(code));
         /* The signalGroup of a rhythm (rhythmOfLight, sectorCharacteristics) is a
          * list: SIGGRP "(6)(1)" of Q(6)+LFl has one group in brackets for each
          * rhythm. Each value keeps its brackets. The signalGroup of a feature (a

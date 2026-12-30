@@ -315,15 +315,26 @@ test "the signature is the chart's shorthand" {
 // ---- the report -------------------------------------------------------------
 
 /// Classes the generated table cannot name: the S-57 meta, collection, and
-/// tide objects that S-101 does not contain, and the classes whose S-57 alias
-/// is claimed by more than one S-101 feature.
+/// tide objects and the few geo objects that S-101 does not contain, and the
+/// classes whose S-57 alias is claimed by more than one S-101 feature.
 const class_leftovers = [_]catalog.AttrName{
     .{ .acronym = "ADMARE", .name = "Administration area" },
     .{ .acronym = "BRIDGE", .name = "Bridge" },
     .{ .acronym = "CTNARE", .name = "Caution area" },
     .{ .acronym = "LIGHTS", .name = "Light" },
+    .{ .acronym = "MORFAC", .name = "Mooring/warping facility" },
     .{ .acronym = "RESARE", .name = "Restricted area" },
+    .{ .acronym = "TOPMAR", .name = "Topmark" },
+    .{ .acronym = "TSELNE", .name = "Traffic separation line" },
+    .{ .acronym = "TSEZNE", .name = "Traffic separation zone" },
+    .{ .acronym = "TSSRON", .name = "Traffic separation scheme roundabout" },
     .{ .acronym = "UNSARE", .name = "Unsurveyed area" },
+    .{ .acronym = "CANBNK", .name = "Canal bank" },
+    .{ .acronym = "CTRPNT", .name = "Control point" },
+    .{ .acronym = "ICNARE", .name = "Incineration area" },
+    .{ .acronym = "LAKSHR", .name = "Lake shore" },
+    .{ .acronym = "RIVBNK", .name = "River bank" },
+    .{ .acronym = "SQUARE", .name = "Square" },
     // The table of S-101 calls each one a virtual AIS aid, and only some are.
     .{ .acronym = "NEWOBJ", .name = "New object" },
     .{ .acronym = "M_NPUB", .name = "Nautical publication note" },
@@ -333,8 +344,13 @@ const class_leftovers = [_]catalog.AttrName{
     .{ .acronym = "M_ACCY", .name = "Data accuracy" },
     .{ .acronym = "M_SREL", .name = "Survey reliability" },
     .{ .acronym = "M_CSCL", .name = "Compilation scale" },
+    .{ .acronym = "M_HDAT", .name = "Horizontal datum" },
+    .{ .acronym = "M_HOPA", .name = "Horizontal datum shift" },
+    .{ .acronym = "M_PROD", .name = "Production information" },
+    .{ .acronym = "M_UNIT", .name = "Units of measurement" },
     .{ .acronym = "C_AGGR", .name = "Aggregation" },
     .{ .acronym = "C_ASSO", .name = "Association" },
+    .{ .acronym = "C_STAC", .name = "Stacked on or under" },
     .{ .acronym = "TS_PRH", .name = "Tidal stream, harmonic prediction" },
     .{ .acronym = "TS_PNH", .name = "Tidal stream, non-harmonic prediction" },
     .{ .acronym = "TS_TIS", .name = "Tidal stream, time series" },
@@ -715,6 +731,33 @@ test "report composes the page" {
     try std.testing.expect(std.mem.indexOf(u8, out, "Quick-flashing") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "1:30,000 and larger") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "Chart 12283 (US)") != null);
+}
+
+test "each object class of S-57 has a name in the report" {
+    // The feature and meta classes of the S-57 object catalogue. A new S-101
+    // catalogue can take the alias of a class away, and then a tap showed "MORFAC".
+    const classes =
+        "ADMARE AIRARE ACHBRT ACHARE BCNCAR BCNISD BCNLAT BCNSAW BCNSPP BERTHS BRIDGE BUISGL " ++
+        "BUAARE BOYCAR BOYINB BOYISD BOYLAT BOYSAW BOYSPP CBLARE CBLOHD CBLSUB CANALS CANBNK " ++
+        "CTSARE CAUSWY CTNARE CHKPNT CGUSTA COALNE CONZNE COSARE CTRPNT CONVYR CRANES CURENT " ++
+        "CUSZNE DAMCON DAYMAR DWRTCL DWRTPT DEPARE DEPCNT DISMAR DOCARE DRGARE DRYDOC DMPGRD " ++
+        "DYKCON EXEZNE FAIRWY FNCLNE FERYRT FSHZNE FSHFAC FSHGRD FLODOC FOGSIG FORSTC FRPARE " ++
+        "GATCON GRIDRN HRBARE HRBFAC HULKES ICEARE ICNARE ISTZNE LAKARE LAKSHR LNDARE LNDELV " ++
+        "LNDRGN LNDMRK LIGHTS LITFLT LITVES LOCMAG LOKBSN LOGPON MAGVAR MARCUL MIPARE MORFAC " ++
+        "NAVLNE OBSTRN OFSPLF OSPARE OILBAR PILPNT PILBOP PIPARE PIPOHD PIPSOL PONTON PRCARE " ++
+        "PRDARE PYLONS RADLNE RADRNG RADRFL RADSTA RTPBCN RDOCAL RDOSTA RAILWY RAPIDS RCRTCL " ++
+        "RECTRC RCTLPT RSCSTA RESARE RETRFL RIVERS RIVBNK ROADWY RUNWAY SNDWAV SEAARE SPLARE " ++
+        "SBDARE SLCONS SISTAT SISTAW SILTNK SLOTOP SLOGRD SMCFAC SOUNDG SPRING SQUARE STSLNE " ++
+        "SUBTLN SWPARE TESARE TS_PRH TS_PNH TS_PAD TS_TIS T_HMON T_NHMN T_TIMS TIDEWY TOPMAR " ++
+        "TSELNE TSSBND TSSCRS TSSLPT TSSRON TSEZNE TUNNEL TWRTPT UWTROC UNSARE VEGATN WATTUR " ++
+        "WATFAL WEDKLP WRECKS TS_FEB NEWOBJ M_ACCY M_CSCL M_COVR M_HDAT M_HOPA M_NPUB M_NSYS " ++
+        "M_PROD M_QUAL M_SDAT M_SREL M_UNIT M_VDAT C_AGGR C_ASSO C_STAC";
+    var it = std.mem.tokenizeScalar(u8, classes, ' ');
+    while (it.next()) |cls| {
+        errdefer std.debug.print("no name for {s}\n", .{cls});
+        try std.testing.expect(!std.mem.eql(u8, className(cls), cls));
+    }
+    try std.testing.expectEqualStrings("Mooring/warping facility", className("MORFAC"));
 }
 
 test "an object of a class of its own is no virtual AIS aid in the report" {

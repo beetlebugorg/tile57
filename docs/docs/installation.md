@@ -4,6 +4,9 @@ Each [release](https://github.com/beetlebugorg/tile57/releases) has programs for
 
 - The `tile57` program.
 - The static library `libtile57.a`.
+- On Windows also the DLL `bin/tile57.dll`, with its import library `lib/dll/tile57.lib`. The DLL shows only the functions of the header.
+
+Which library is for whom: `libtile57.a` puts tile57 into your program, which then needs no other file, and `-ltile57` finds it. For a program that loads the DLL, as MSVC, C#, or Python do, link `lib/dll/tile57.lib` by its whole path and give `tile57.dll` with your program.
 - The C header `include/tile57.h`.
 
 The program and the library have the IHO S-101 Portrayal Catalogue in them. They need no other file at run time.
@@ -58,7 +61,7 @@ tile57 version
 
 On macOS, write `shasum -a 256 -c` in place of `sha256sum -c`.
 
-From version 0.5.0, a release also has `SHA256SUMS.sig`, the Ed25519 signature of `SHA256SUMS` by the owner of tile57. The public key is in [`tools/release/key.txt`](https://github.com/beetlebugorg/tile57/blob/main/tools/release/key.txt). To check the signature, download all files of the release into one folder, and run this command in a checkout of tile57:
+From 1.0.0-beta1, a release also has `SHA256SUMS.sig`, the Ed25519 signature of `SHA256SUMS` by the owner of tile57. The public key is in [`tools/release/key.txt`](https://github.com/beetlebugorg/tile57/blob/main/tools/release/key.txt). To check the signature, download all files of the release into one folder, and run this command in a checkout of tile57:
 
 ```sh
 zig run tools/release/verify.zig -- FOLDER
@@ -97,7 +100,7 @@ The submodule command gets the IHO S-101 Portrayal Catalogue in `vendor/`. `zig 
 | `zig-out/bin/tile57` | The `tile57` program: bake, render, and inspect charts, and write the portrayal assets ([The CLI](cli.md)). |
 | `zig-out/lib/libtile57.a` | The static library of the [C API](c-api.md) (`include/tile57.h`). |
 
-The catalogue is necessary at build time only. `zig build` embeds the catalogue in the program with `@embedFile`: the Lua portrayal rules, the symbols, the line styles, the area fills, and the color profile. The build also compiles Lua 5.4 from `vendor/lua`, so the host needs no Lua.
+The catalogue is necessary at build time only. `zig build` embeds the catalogue in the program with `@embedFile`: the symbols, the line styles, the area fills, and the color profile. The portrayal rules are in Zig. A build for development also has the Lua rules of the catalogue, with Lua 5.4 from `vendor/lua`, so the host needs no Lua. In a release build, `-Dlua-rules` keeps them.
 
 ## Use the Zig package
 
@@ -120,9 +123,9 @@ The fetcher of Zig does not get git submodules. The package gets the portrayal c
 
 | Name | Description |
 |---|---|
-| `TILE57_S101_RULES` | A folder of S-101 portrayal rules for raw S-57 charts. The rules are in the program, so set this variable only to use another catalogue. It applies when a caller gives `NULL` (C) or `null` (Zig) for the rules folder. |
+| `TILE57_S101_RULES` | A folder of S-101 portrayal rules for raw S-57 charts. The rules are in the program, so set this variable only to use another catalogue. It needs a build with the Lua rules (`-Dlua-rules`). It applies when a caller gives `NULL` (C) or `null` (Zig) for the rules folder. |
 | `TILE57_FONT_FALLBACK` | A TrueType file or collection for the scripts that the embedded font does not have. `tile57 png`, `tile57 pdf`, and `tile57 ascii` read it ([Known limitations](limitations.md)). |
 
-On the command line, `--rules DIR` sets the rules folder of one command, and a CATALOG argument sets the catalogue of the asset commands. An explicit path has priority over the embedded catalogue. The rules run without the io, os, and debug libraries of Lua.
+On the command line, `--rules DIR` sets the rules folder of one command, and a CATALOG argument sets the catalogue of the asset commands. An explicit path has priority over the embedded catalogue. Own rules are Lua files, and they need a build with the Lua rules (`-Dlua-rules`). They run without the io, os, and debug libraries of Lua.
 
 Next: [Getting started](getting-started.md) bakes a chart and gets a tile.

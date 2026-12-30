@@ -25,7 +25,7 @@ const scene = @import("scene.zig");
 const pmtiles = @import("tiles").pmtiles;
 const tile = @import("tiles").tile;
 const style = @import("style"); // displayDenomZ: the physical display-scale formula
-const geometry = @import("geometry"); // Martinez boolean for the coverage-clipped composite
+const geometry = @import("geometry"); // the polygon operations for the coverage-clipped composite
 
 /// A parsed + portrayed cell ready to bake. `portrayal` is the per-feature S-101
 /// instruction stream (null = bake with the classify() fallback); `bounds` is
@@ -203,13 +203,13 @@ pub fn livePaintOrder(a: std.mem.Allocator, ctx: anytype, order: []u32, step: u8
 }
 
 /// coverClipForCell's per-tile verdict — the cheap FULL/EMPTY/SEAM classifier
-/// (spec §2.2) in front of the Martinez boolean:
+/// (spec §2.2) in front of geometry.boolean:
 ///   .none  — no finer/earlier coverage touches this tile: emit unclipped (the
 ///            overwhelmingly common case; zero geometry cost).
 ///   .full  — some one covering cell's coverage contains the WHOLE tile: the
 ///            cell contributes nothing here, skip it entirely.
 ///   .rings — a coverage EDGE crosses the tile (a true seam): the exact
-///            projected+unioned subtrahend, Martinez runs only here.
+///            projected+unioned subtrahend, geometry.boolean runs only here.
 pub const CoverClip = union(enum) { none, full, rings: []const []const mvt.Point };
 
 // Does segment a-b intersect the axis-aligned lon/lat rect [w,s,e,n]?
@@ -301,7 +301,7 @@ fn clipForCell(a: std.mem.Allocator, ctx: anytype, idxs: []const u32, reach_only
     // boolean: most tiles are either fully inside one covering cell (drop the
     // whole cell) or touched by no covering edge (emit unclipped) — a rider
     // deep inside or far outside the finer coverage costs a few segment/rect
-    // tests instead of a per-tile Martinez union.
+    // tests instead of a union for each tile.
     const tbll = tile.tileBoundsLonLat(z, x, y);
     // Pad by the tile buffer so the box-clipped operands the SEAM path builds
     // agree with the classification (BUFFER/EXTENT of the tile span per side).
@@ -352,7 +352,8 @@ fn clipForCell(a: std.mem.Allocator, ctx: anytype, idxs: []const u32, reach_only
         }
     }
     if (covers.items.len == 0) return .none;
-    const uni = try geometry.boolean.unionAll(a, covers.items);
+    // With no cut, the coarser chart shows below the finer one.
+    const uni = geometry.boolean.unionAll(a, covers.items) catch |err| return if (err == error.TooComplex) .none else err;
     if (uni.len == 0) return .none;
     const out = try a.alloc([]const mvt.Point, uni.len);
     for (uni, 0..) |r, i| {
@@ -378,7 +379,7 @@ pub fn tileFullyCovered(a: std.mem.Allocator, cover_clip: []const []const mvt.Po
         for (r, 0..) |p, k| br[k] = .{ .x = p.x, .y = p.y };
         try clip.append(a, br);
     }
-    const rem = try geometry.boolean.compute(a, &subj, clip.items, .diff);
+    const rem = try geometry.boolean.computeOr(a, &subj, clip.items, .diff, &subj);
     return rem.len == 0;
 }
 
@@ -878,7 +879,7 @@ const TileGenCtx = struct {
             // the ONE cross-band mechanism — no carryGate / suppress_whole / smax.
             // The FULL/EMPTY/SEAM classifier keeps the common cases free: .full
             // (a covering cell owns the whole tile) skips the cell entirely,
-            // .none emits it unclipped, and only true seam tiles run Martinez.
+            // .none emits it unclipped, and only true seam tiles run geometry.boolean.
             const clip = try coverClipForCell(scratch, BackendCov{ .backends = c.backends }, idxs, reach_only, idx, z, x, y, box);
             if (clip == .full) continue;
             const cover_clip: ?[]const []const mvt.Point = switch (clip) {

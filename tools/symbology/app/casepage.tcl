@@ -336,7 +336,7 @@ proc symbology::casepage::Archive {name} {
         set entry [lindex $open $i]
         set open [lreplace $open $i $i]
     } else {
-        set entry [list $name [engine::chartopen [app::read $name]]]
+        set entry [list $name [engine::chartopen [list -bytes [app::read $name]]]]
     }
     lappend open $entry
     while {[llength $open] > $keep} {

@@ -89,6 +89,8 @@ test cases-settings {
     equal [dict get [symbology::cases settings INFORM01 base day] show_inform_callouts] 1
     equal [dict get [symbology::cases settings DQUALA11 base day] data_quality] 1
     equal [dict get [symbology::cases settings LOWACC01 base day] data_quality] 1
+    equal [dict get [symbology::cases settings SOUNDS54 base day] show_isolated_dangers_shallow] 0 "a danger symbol covers the depth"
+    equal [dict get [symbology::cases settings ISODGR01 base day] show_isolated_dangers_shallow] 1
 }
 
 test cases-settings-mariner {

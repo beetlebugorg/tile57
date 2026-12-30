@@ -542,6 +542,25 @@ fn tgc_simple_valuetype(code_ptr: [*]const u8, code_len: usize, out_len: *usize)
     return vt.ptr;
 }
 
+/// True when a rule reads the values of simple attribute `code` as a list. The
+/// reader joins them with commas. A number has one value, but a radio calling-in
+/// point can have two directions.
+fn tgc_simple_is_list(code_ptr: [*]const u8, code_len: usize) callconv(.c) bool {
+    var len: usize = 0;
+    const vt = tgc_simple_valuetype(code_ptr, code_len, &len)[0..len];
+    return std.mem.eql(u8, vt, "enumeration") or std.mem.eql(u8, vt, "integer") or
+        std.mem.eql(u8, code_ptr[0..code_len], repeated_number);
+}
+const repeated_number = "orientationValue";
+
+test "one number of the catalogue has more than one value" {
+    ensureLoaded();
+    const c = &g_cat.?;
+    var it = c.simple_valuetype.iterator();
+    while (it.next()) |e| if (std.mem.eql(u8, e.value_ptr.*, "real"))
+        try std.testing.expectEqual(std.mem.eql(u8, e.key_ptr.*, repeated_number), isRepeated(e.key_ptr.*));
+}
+
 test "catalogue loads + resolves aliases + bindings" {
     try std.testing.expect(tgc_loaded());
     try std.testing.expect(tgc_feature_count() > 100);
@@ -608,6 +627,7 @@ comptime {
         "tgc_complex_binding_count",
         "tgc_binding",
         "tgc_simple_valuetype",
+        "tgc_simple_is_list",
     }) |name| @export(&@field(@This(), name), .{ .name = name, .visibility = .hidden });
 }
 

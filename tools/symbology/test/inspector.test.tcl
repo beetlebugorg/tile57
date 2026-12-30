@@ -92,7 +92,7 @@ test inspector-2.1 {a click shows the features there, with the attributes in wor
     insptest::start
     # The middle of the canvas is on the place of a light.
     set geometry [engine::chartgeometry [dict get $symbology::inspector::chart handle] \
-        [dict get $symbology::inspector::chart bytes] LIGHTS]
+        [dict get $symbology::inspector::chart source] LIGHTS]
     set handle [dict get $symbology::inspector::chart handle]
     foreach i [engine::chartfeatures $handle LIGHTS] {
         set attrs [dict get [engine::chartfeature $handle $i] attrs]
@@ -131,7 +131,7 @@ test inspector-2.6 {the name of a beacon is as on the chart, and the line below 
         if {[dict exists [engine::chartfeature $h $i] attrs OBJNAM]} break
     }
     set name [dict get [engine::chartfeature $h $i] attrs OBJNAM]
-    symbology::inspector::pick {*}[dict get [engine::chartgeometry $h [dict get $symbology::inspector::chart bytes] BCNSPP] $i coordinates]
+    symbology::inspector::pick {*}[dict get [engine::chartgeometry $h [dict get $symbology::inspector::chart source] BCNSPP] $i coordinates]
     symbology::inspector::select [insptest::row $name]
     set t $paths::drawer.instructions.tree
     foreach id [$t children {}] {
@@ -172,7 +172,7 @@ test inspector-2.7 {a click finds what the picture shows with the minimum scale 
         set attrs [dict get [engine::chartfeature $h $i] attrs]
         if {[dict exists $attrs SCAMIN] && [dict get $attrs SCAMIN] < 100000} break
     }
-    set at [dict get [engine::chartgeometry $h [dict get $symbology::inspector::chart bytes] BOYLAT] $i coordinates]
+    set at [dict get [engine::chartgeometry $h [dict get $symbology::inspector::chart source] BOYLAT] $i coordinates]
     symbology::inspector::go {*}$at 12
     set out {}
     foreach mariner {{} {ignore_scamin 1} {}} {
@@ -261,6 +261,55 @@ test inspector-3.5 {the zoom has limits} -body {
     list $in [lindex [insptest::shown view] 2]
 } -cleanup insptest::start -result {18 6}
 
+# The view came from a link, so it has the same numbers as the state. Then
+# something else asks for the picture while the zoom waits for its drawing.
+test inspector-3.6 {a zoom stays, and gets its picture, when something else changes in the middle of it} -body {
+    set out {}
+    foreach change {
+        {}
+        {symbology::inspector::Schedule}
+        {symbology::state::set scheme dark}
+        {symbology::state::set palette dusk}
+        {symbology::shell::tab symbols; update; symbology::shell::tab inspector}
+    } {
+        insptest::start
+        symbology::state::set place {-76.47000 38.97000 14}
+        insptest::settle
+        for {set i 0} {$i < 6} {incr i} {symbology::inspector::ZoomAt 200 100 -0.3}
+        eval $change
+        insptest::settle
+        lappend out [format %.1f [lindex [insptest::shown view] 2]] [format %.1f [lindex $symbology::inspector::base 2]] \
+            [format %.3f [$insptest::C cget -zoom]] [lindex [symbology::state::get place] 2]
+        symbology::state::set scheme light
+        symbology::state::set palette day
+    }
+    set out
+} -cleanup {
+    insptest::start
+} -result [lrepeat 5 12.2 12.2 1.000 12.2]
+
+test inspector-3.7 {a link wins over a move that waits for its picture} -body {
+    insptest::start
+    symbology::inspector::ZoomAt 200 100 -1
+    symbology::state::set place {-76.47000 38.97000 15}
+    insptest::settle
+    list [insptest::shown view] [$insptest::C cget -zoom]
+} -cleanup {
+    insptest::start
+} -result {{-76.47000 38.97000 15} 1}
+
+test inspector-3.8 {a move back to the drawn view shows the picture at its size} -body {
+    insptest::start
+    set at $symbology::inspector::view
+    symbology::inspector::zoom -2
+    set small [$insptest::C cget -zoom]
+    set symbology::inspector::view $at
+    symbology::inspector::Draw
+    list $small [$insptest::C cget -zoom]
+} -cleanup {
+    insptest::start
+} -result {0.25 1}
+
 # ---- the links ------------------------------------------------------------------------------------
 
 test inspector-4.1 {a link opens the chart at its place, and the route follows the view} -body {
@@ -323,6 +372,13 @@ test inspector-5.2 {a file that is no chart gives a message} -body {
 } -cleanup {
     symbology::history::notice ""
 } -result {"paths.tcl" is not a chart: a chart is a .000 or a .pmtiles file.}
+
+test inspector-5.2.1 {a chart of a folder opens by its path, so the engine reads the updates beside it} -body {
+    symbology::state::set item US5MD1MC
+    update
+    set c $symbology::inspector::chart
+    list [string match "*/US5MD1MC.000" [dict get $c source]] [dict get $c update] [dict get $c complete]
+} -result {1 0 1}
 
 test inspector-5.3 {bytes that do not parse give a message, and another chart opens after it} -body {
     symbology::inspector::add BAD.000 "012345L garbage"

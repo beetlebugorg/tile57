@@ -55,13 +55,19 @@ exec tclsh "$0" "$@"
 #   charts.txt     NAME SCALE WEST SOUTH EAST NORTH
 #   items.txt      KIND ID CHARTS VARIANT
 #   KIND-ID.txt    NAME COUNT LON LAT
+#   coast-LEVEL.txt X0 Y0 X1 Y1 X Y X Y...
 #
 # A file of an item has one line for each chart and each square of one
 # degree: the count of the places there, and one of them. VARIANT is base,
-# or the mariner setting without which no chart draws the item. An INDEX is
+# or the mariner setting without which no chart draws the item. The coast is
+# the one of the charts of 1:150,000 or smaller, one line of it on a line of
+# the file, after the box around it. X and Y are the place on a web map in
+# millionths of the world, and a place west of 0 degrees has an X of 1000000
+# more. LEVEL is world, far, middle, or near: the detail is 280, 56, 17, or 5
+# of these units, and 280 are 0.1 degrees. It needs an ENC_DIR, because an INDEX has no coast. An INDEX is
 # a file with the output of `tile57 cases index --instances`, for a person
 # who runs that on many processors. All the charts of NOAA take about 5
-# minutes on one processor, and the folder has 13 MB.
+# minutes on one processor, and the folder has 20 MB.
 #
 # With DIR, the PortrayalCatalog folder, items.txt also has each item that
 # nothing draws, with 0 charts and the VARIANT norule. Its name is in no
@@ -566,6 +572,155 @@ proc fetch {argv} {
     download [lindex [readManifest $manifest] 0] $cache
 }
 
+# The candidates in turns: the first one of each chart, then the second one of
+# each chart, and so on.
+proc chartsInTurn {cand} {
+    set n [dict create]
+    set turns {}
+    foreach c $cand {
+        dict incr n [lindex $c 1]
+        lappend turns [list [dict get $n [lindex $c 1]] $c]
+    }
+    lmap t [lsort -index 0 -integer $turns] {lindex $t 1}
+}
+
+# The first $need candidates of each item that the engine really draws with the
+# settings of the app. The rules also name an item that the picture does not
+# have, such as a digit of a depth below the symbol of a danger. Each case gets
+# the place where the item stands in the picture. A withdrawn chart is only for
+# an item with no other place.
+proc pickDrawn {cands bake} {
+    global need
+    set cases [dict create]
+    set old [dict create]
+    dict for {key -} $cands {dict set cases $key {}; dict set old $key {}}
+    for {set from 0; set step 8} 1 {incr from $step; set step 40} {
+        set ask {}
+        dict for {key cand} $cands {
+            if {[llength [dict get $cases $key]] >= $need} continue
+            foreach c [lrange $cand $from [expr {$from + $step - 1}]] {
+                lappend ask [list $key $c [file join $bake [lindex $c 1] [lindex $c 1].pmtiles]]
+            }
+        }
+        if {![llength $ask]} break
+        foreach a $ask line [drawnCases $ask $bake] {
+            lassign $a key c
+            lassign $line n lon lat withdrawn
+            if {!$n} continue
+            lassign $c clutter name lon0 lat0 variant z
+            set c [list $clutter $name $lon $lat $variant $z $lon0 $lat0]
+            if {$withdrawn} {
+                dict lappend old $key $c
+            } elseif {[llength [dict get $cases $key]] < $need && ![shown [dict get $cases $key] $c]} {
+                dict lappend cases $key $c
+            }
+        }
+    }
+    dict for {key pick} $cases {
+        foreach c [dict get $old $key] {
+            if {[llength $pick] >= $need} break
+            if {![shown $pick $c]} {lappend pick $c}
+        }
+        dict set cases $key $pick
+        if {![llength $pick] && [llength [dict get $cands $key]]} {log "no picture has $key: [llength [dict get $cands $key]] places"}
+    }
+    return $cases
+}
+
+# True when a case of the pick is the same: the same variant, less than 32 px
+# away.
+proc shown {pick c} {
+    lassign $c - name lon lat variant z
+    lassign [worldPx $lon $lat $z] x y
+    foreach p $pick {
+        if {[lindex $p 1] ne $name || [lindex $p 4] ne $variant} continue
+        lassign [worldPx [lindex $p 2] [lindex $p 3] $z] px py
+        if {hypot($px - $x, $py - $y) < 32} {return 1}
+    }
+    return 0
+}
+
+# Writes the archives: the tiles of the views of each chart. Returns the count
+# of the archives, of the tiles, and of the bytes.
+proc writeArchives {cases bake out} {
+    global viewW viewH
+    set tiles [dict create]
+    dict for {key pick} $cases {
+        foreach c $pick {
+            lassign $c - name lon lat variant z lon0 lat0
+            # The engine moves the sign of a large area into the view. It reads
+            # the sign from the tile of its place in the chart.
+            foreach {vlon vlat} [list $lon $lat $lon0 $lat0] {
+                lassign [worldPx $vlon $vlat $z] x y
+                set x0 [expr {int(floor(($x - $viewW / 2.0) / 512))}]
+                set x1 [expr {int(floor(($x + $viewW / 2.0) / 512))}]
+                set y0 [expr {int(floor(($y - $viewH / 2.0) / 512))}]
+                set y1 [expr {int(floor(($y + $viewH / 2.0) / 512))}]
+                for {set tx $x0} {$tx <= $x1} {incr tx} {
+                    for {set ty $y0} {$ty <= $y1} {incr ty} {dict lappend tiles $name [tileId $z $tx $ty]}
+                }
+            }
+        }
+    }
+    set bytes 0
+    set ntiles 0
+    foreach f [glob -nocomplain -directory $out *.pmtiles] {file delete $f}
+    dict for {name ids} $tiles {
+        set path [file join $bake $name $name.pmtiles]
+        if {![file exists $path]} {log "no archive for $name"; continue}
+        set src [pmOpen $path]
+        incr ntiles [pmWrite $src $ids [file join $out $name.pmtiles]]
+        close [dict get $src ch]
+        incr bytes [file size [file join $out $name.pmtiles]]
+    }
+    list [dict size $tiles] $ntiles $bytes
+}
+
+# The chart, the place, and the variant of a case in the index of the rules.
+proc indexPlace {c} {
+    lassign $c - name - - variant - lon0 lat0
+    list $name $lon0 $lat0 $variant
+}
+
+# The cases that the archives of OUT do not draw: an item, and the places of the
+# index.
+proc emptyCases {cases out} {
+    set bad [dict create]
+    set ask {}
+    dict for {key pick} $cases {
+        foreach c $pick {lappend ask [list $key $c [file join $out [lindex $c 1].pmtiles]]}
+    }
+    foreach a $ask line [drawnCases $ask $out] {
+        lassign $a key c
+        if {![lindex $line 0]} {dict lappend bad $key [indexPlace $c]}
+    }
+    return $bad
+}
+
+# Runs `tile57 cases drawn`. Each question is an item, a case, and an archive.
+proc drawnCases {ask dir} {
+    global root tile57
+    if {![llength $ask]} {return {}}
+    if {![llength [info commands ::symbology::cases::settings]]} {
+        uplevel #0 [list source [file join $root tools symbology app cases.tcl]]
+    }
+    set list [file join $dir drawn.txt]
+    set ch [open $list w]
+    foreach a $ask {
+        lassign $a key c path
+        lassign $c - name lon lat variant z
+        lassign [split $key :] kind id
+        # The app draws tiles of 512 px, one zoom level less than its picture.
+        set f [list $path $kind $id $lon $lat [expr {$z + 1}]]
+        dict for {k v} [symbology::cases::settings $id $variant day] {lappend f $k=$v}
+        puts $ch [join $f \t]
+    }
+    close $ch
+    set lines [split [exec $tile57 cases drawn $list] \n]
+    file delete $list
+    return $lines
+}
+
 proc build {argv} {
     global root env noaa tile57 need viewW viewH
     set out [file join $root zig-out catalogue]
@@ -627,10 +782,12 @@ proc build {argv} {
         }
     }
     # 4. Pick the cases.
-    set cases [dict create]
+    set cands [dict create]
+    set want [dict create]
     foreach it $items {
         lassign $it key wantN in
         if {$in ne ""} continue
+        dict set want $key $wantN
         set cand {}
         foreach p [expr {[dict exists $places $key] ? [dict get $places $key] : {}}] {
             lassign $p name lon lat variant
@@ -646,48 +803,39 @@ proc build {argv} {
             }
             lappend cand [list $clutter $name $lon $lat $variant $z]
         }
-        set cand [lsort -index 0 -integer [lsort -index 2 -real [lsort -index 1 $cand]]]
-        # Different charts first.
-        set pick {}
-        set used {}
-        foreach pass {0 1} {
-            foreach c $cand {
-                if {[llength $pick] >= $need} break
-                if {$c in $pick} continue
-                if {$pass == 0 && [lindex $c 1] in $used} continue
-                lappend pick $c
-                lappend used [lindex $c 1]
-            }
-        }
-        if {[llength $pick] != $wantN} {log "coverage: $key has [llength $pick] cases, the manifest has $wantN"}
-        dict set cases $key $pick
+        dict set cands $key [chartsInTurn [lsort -index 0 -integer [lsort -index 2 -real [lsort -index 1 $cand]]]]
     }
-    # 5. The archives: the tiles of the views of each chart.
+    set cases [pickDrawn $cands $bake]
+    # 5. The archives. A case that its own archive does not draw gives way to
+    # the next candidate.
     file mkdir $out
-    set tiles [dict create]
-    dict for {key pick} $cases {
-        foreach c $pick {
-            lassign $c - name lon lat variant z
-            lassign [worldPx $lon $lat $z] x y
-            set x0 [expr {int(floor(($x - $viewW / 2.0) / 512))}]
-            set x1 [expr {int(floor(($x + $viewW / 2.0) / 512))}]
-            set y0 [expr {int(floor(($y - $viewH / 2.0) / 512))}]
-            set y1 [expr {int(floor(($y + $viewH / 2.0) / 512))}]
-            for {set tx $x0} {$tx <= $x1} {incr tx} {
-                for {set ty $y0} {$ty <= $y1} {incr ty} {dict lappend tiles $name [tileId $z $tx $ty]}
-            }
+    foreach pass {1 2 3} {
+        set size [writeArchives $cases $bake $out]
+        set bad [emptyCases $cases $out]
+        if {![dict size $bad]} break
+        set again [dict create]
+        dict for {key places} $bad {
+            dict set again $key [lmap c [dict get $cands $key] {
+                if {[lrange $c 1 4] in $places} continue
+                set c
+            }]
+        }
+        set cands [dict merge $cands $again]
+        if {$pass < 3} {
+            set cases [dict merge $cases [pickDrawn $again $bake]]
+            continue
+        }
+        dict for {key places} $bad {
+            log "the archives do not show [llength $places] cases of $key"
+            dict set cases $key [lmap c [dict get $cases $key] {
+                if {[indexPlace $c] in $places} continue
+                set c
+            }]
         }
     }
-    set bytes 0
-    set ntiles 0
-    foreach f [glob -nocomplain -directory $out *.pmtiles] {file delete $f}
-    dict for {name ids} $tiles {
-        set path [file join $bake $name $name.pmtiles]
-        if {![file exists $path]} {log "no archive for $name"; continue}
-        set src [pmOpen $path]
-        incr ntiles [pmWrite $src $ids [file join $out $name.pmtiles]]
-        close [dict get $src ch]
-        incr bytes [file size [file join $out $name.pmtiles]]
+    dict for {key pick} $cases {
+        set n [dict get $want $key]
+        if {[llength $pick] != $n} {log "coverage: $key has [llength $pick] cases, the manifest has $n"}
     }
     # 6. The index.
     set rows {}
@@ -709,7 +857,8 @@ proc build {argv} {
     set ch [open [file join $out index.json] w]
     puts $ch "\[\n[join $rows ",\n"]\n\]"
     close $ch
-    log "[dict size $tiles] archives, $ntiles tiles, [format %.1f [expr {$bytes / 1e6}]] MB in $out"
+    lassign $size narchives ntiles bytes
+    log "$narchives archives, $ntiles tiles, [format %.1f [expr {$bytes / 1e6}]] MB in $out"
     inspectorCharts [file join $enc ENC_ROOT] $out
 }
 
@@ -772,6 +921,175 @@ proc readPlaces {ch} {
     }
 }
 
+# ---- the coast ------------------------------------------------------------
+
+# The lines of the coast, each place from one chart. The charts of 1:FROM come
+# first, then the ones of a smaller scale, and then the more detailed ones. A
+# chart loses each part of its coast in a square of 0.05 degrees that has the
+# coast of an earlier chart, or that is beside one.
+proc coastLines {coast from} {
+    set all {}
+    set taken [dict create]
+    set scales [lsort -integer -unique [lmap c $coast {lindex $c 0}]]
+    foreach scale [concat [lmap s $scales {if {$s < $from} continue; set s}] \
+        [lreverse [lmap s $scales {if {$s >= $from} continue; set s}]]] {
+        set now [dict create]
+        foreach c $coast {
+            if {[lindex $c 0] != $scale} continue
+            foreach line [lindex $c 1] {
+                set part {}
+                foreach {lon lat} $line {
+                    set at [expr {int(floor($lon * 20))}],[expr {int(floor($lat * 20))}]
+                    if {[dict exists $taken $at]} {
+                        if {[llength $part] > 2} {lappend all $part}
+                        set part {}
+                        continue
+                    }
+                    dict set now $at 1
+                    lappend part $lon $lat
+                }
+                if {[llength $part] > 2} {lappend all $part}
+            }
+        }
+        dict for {at -} $now {
+            lassign [split $at ,] i j
+            foreach di {-1 0 1} {foreach dj {-1 0 1} {dict set taken [expr {$i + $di}],[expr {$j + $dj}] 1}}
+        }
+    }
+    return $all
+}
+
+# Joins the lines that meet end to end. A chart has a new line at each
+# change of an attribute.
+proc joinLines {lines} {
+    set ends [dict create]
+    set n 0
+    foreach l $lines {
+        set line($n) $l
+        dict lappend ends [lrange $l 0 1] $n
+        dict lappend ends [lrange $l end-1 end] $n
+        incr n
+    }
+    set out {}
+    for {set i 0} {$i < $n} {incr i} {
+        if {![info exists line($i)]} continue
+        set l $line($i)
+        unset line($i)
+        foreach side {end start} {
+            while 1 {
+                set at [expr {$side eq "end" ? [lrange $l end-1 end] : [lrange $l 0 1]}]
+                set next [lsearch -inline -not -exact [lmap k [dict get $ends $at] {expr {[info exists line($k)] ? $k : ""}}] ""]
+                if {$next eq ""} break
+                set m $line($next)
+                unset line($next)
+                if {([lrange $m 0 1] eq $at) != ($side eq "end")} {
+                    set turned {}
+                    foreach {lat lon} [lreverse $m] {lappend turned $lon $lat}
+                    set m $turned
+                }
+                if {$side eq "end"} {
+                    lappend l {*}[lrange $m 2 end]
+                } else {
+                    set l [concat $m [lrange $l 2 end]]
+                }
+            }
+        }
+        lappend out $l
+    }
+    return $out
+}
+
+# The line with fewer points: none that it loses is more than TOL off. An
+# island smaller than TOL gives "".
+proc thinLine {line tol} {
+    set x {}
+    set y {}
+    set px -9999
+    set py -9999
+    foreach {a b} $line {
+        if {hypot($a - $px, $b - $py) < $tol / 4.0} continue
+        lappend x [set px $a]
+        lappend y [set py $b]
+    }
+    set last [expr {[llength $x] - 1}]
+    if {$last < 1} {return ""}
+    set keep [dict create 0 1 $last 1]
+    set todo [list 0 $last]
+    set long 0
+    while {[llength $todo]} {
+        set b [lindex $todo end]
+        set a [lindex $todo end-1]
+        set todo [lrange $todo 0 end-2]
+        set ax [lindex $x $a]
+        set ay [lindex $y $a]
+        set dx [expr {[lindex $x $b] - $ax}]
+        set dy [expr {[lindex $y $b] - $ay}]
+        set size [expr {hypot($dx, $dy)}]
+        set most $tol
+        set at -1
+        for {set i [expr {$a + 1}]} {$i < $b} {incr i} {
+            set ex [expr {[lindex $x $i] - $ax}]
+            set ey [expr {[lindex $y $i] - $ay}]
+            # The ends of an island are one place, and have no line between them.
+            set d [expr {$size < $tol ? hypot($ex, $ey) : abs($ex * $dy - $ey * $dx) / $size}]
+            if {$d > $most} {
+                set most $d
+                set at $i
+            }
+        }
+        if {$at < 0} {
+            set long [expr {max($long, $size)}]
+            continue
+        }
+        dict set keep $at 1
+        lappend todo $a $at $at $b
+    }
+    if {$long < $tol} {return ""}
+    set out {}
+    foreach i [lsort -integer [dict keys $keep]] {
+        lappend out [expr {round([lindex $x $i])}] [expr {round([lindex $y $i])}]
+    }
+    return $out
+}
+
+# A place in millionths of the world.
+proc worldPlace {lon lat} {
+    list [expr {($lon / 360.0 + 0.5 + ($lon < 0)) * 1e6}] \
+        [expr {(0.5 - log(tan(0.7853981634 + $lat * 0.0087266463)) / 6.283185307) * 1e6}]
+}
+
+# Writes the four files of the coast. PATHS are the charts, and BOX has their
+# scale.
+proc writeCoast {dir paths boxName} {
+    global tile57
+    upvar 1 $boxName box
+    set coast {}
+    foreach path $paths {
+        set name [file rootname [file tail $path]]
+        if {![info exists box($name)] || [lindex $box($name) 0] < 150000} continue
+        set lines {}
+        if {[catch {exec -ignorestderr $tile57 features $path COALNE 2>/dev/null} json]} {
+            log "no coast of $name: [lindex [split $json \n] end]"
+            continue
+        }
+        foreach {- points} [regexp -all -inline {"type":"LineString","coordinates":\[(\[[^a-z]*\])\]} $json] {
+            lappend lines [string map {\[ {} \] {} , { }} $points]
+        }
+        if {[llength $lines]} {lappend coast [list [lindex $box($name) 0] $lines]}
+    }
+    foreach {level from tol} {world 600000 280 far 600000 56 middle 150000 17 near 150000 5} {
+        set ch [open [file join $dir coast-$level.txt] w]
+        foreach line [joinLines [coastLines $coast $from]] {
+            set line [thinLine [concat {*}[lmap {lon lat} $line {worldPlace $lon $lat}]] $tol]
+            if {$line eq ""} continue
+            set xs [lsort -integer [lmap {x y} $line {set x}]]
+            set ys [lsort -integer [lmap {x y} $line {set y}]]
+            puts $ch "[lindex $xs 0] [lindex $ys 0] [lindex $xs end] [lindex $ys end] $line"
+        }
+        close $ch
+    }
+}
+
 proc places {argv} {
     global root tile57
     set out [file join $root zig-out catalogue]
@@ -795,6 +1113,7 @@ proc places {argv} {
     if {![llength $dirs] && ![llength $files]} {die "use: places ?-o OUT? ?-catalog DIR? ENC_DIR|INDEX..."}
     set idle [expr {$catalog eq "" ? {} : [unruled $catalog]}]
     array set box {}
+    set paths {}
     set place [dict create]
     foreach f $files {
         set ch [open $f]
@@ -850,6 +1169,10 @@ proc places {argv} {
         if {![dict exists $items [list $kind $id]]} {puts $index "[dict get $words $kind] $id 0 norule"}
     }
     close $index
+    if {$paths ne ""} {
+        log "the coast"
+        writeCoast $dir $paths box
+    }
     log "[dict size $items] items on [array size box] charts in $dir"
 }
 

@@ -599,9 +599,9 @@ tile57_status tile57_chart_open_source(const char *path, tile57_chart **out, til
  * the chart is asked for. That call waits for them, for some chart more than a
  * second. A second thread that asks for the same chart waits for the first.
  *
- * As for the bake, a withdrawn chart opens, has no tiles, and puts its withdrawal in
- * the library. An update that cannot be used is in tile57_chart_report. A file that is
- * no chart fails the open.
+ * A withdrawn chart opens too. Its own tiles have the mark of the cancellation, and
+ * tile57_compose_open leaves the chart out. An update that cannot be used is in
+ * tile57_chart_report. A file that is no chart fails the open.
  *
  * The chart file is read again when the rules run. A file that changed since the open
  * gives TILE57_ERR_IO: close the chart and open it again. */
@@ -1005,7 +1005,10 @@ float tile57_mariner_image_dim(const tile57_mariner *m);
  * TILE57_ERR_BADARG. lon, lat and zoom must be finite and |lon| at most 36000
  * (rotation and pixel ratio finite too), and zoom at most 24; else
  * TILE57_ERR_BADARG. The same rule holds for tile57_chart_query and
- * tile57_compose_query, but they take any finite zoom. */
+ * tile57_compose_query, but they take any finite zoom.
+ *
+ * A tile of the view that does not read is an error, and there is no picture: with a
+ * gap it would look like open water. */
 
 /* The view as a PNG, in *out / *out_len (free with tile57_free). */
 tile57_status tile57_chart_png(tile57_chart *chart, double lon, double lat, double zoom,
@@ -2029,7 +2032,10 @@ tile57_status tile57_aux_get(tile57_aux *a, const char *name,
 void tile57_aux_close(tile57_aux *a);
 
 /* The composed cursor pick (S-52 §10.8, across chart boundaries): tile57_chart_query across
- * the whole composed set, with the same rule for `m`. */
+ * the whole composed set, with the same rule for `m`. A tile that does not read is an error,
+ * here and in tile57_chart_query, and also for the calls about the water and the contour:
+ * an answer without it would look like open water. The callback can have some features
+ * of the place by then. */
 tile57_status tile57_compose_query(tile57_compose *c, double lon, double lat, double zoom,
                                    const tile57_mariner *m, const tile57_query_cb *cb,
                                    tile57_error *err);
@@ -2205,6 +2211,19 @@ int32_t tile57_compose_coarsest_scale(tile57_compose *c, double west, double sou
 /* The same for a map that draws the tiles of tile57_compose_tile_at_step. */
 int32_t tile57_compose_coarsest_scale_at_step(tile57_compose *c, double west, double south,
                                               double east, double north, uint8_t step);
+
+/* The compilation scale of the most detailed chart in a view, as its denominator:
+ * 12000 for 1:12,000. 0 where no chart has ground, for a view that is not one, and for
+ * a NULL handle.
+ *
+ * A map can end its zoom here, for example at four times this scale. A chart that waits
+ * behind a wider one counts too (tile57_compose_held), so the end never comes before it,
+ * and the answer is the same at each zoom.
+ *
+ * The view is as in tile57_compose_coarsest_scale, and the call looks at the same
+ * 16 by 16 places of it: ask when the view has moved, and not for each frame. */
+int32_t tile57_compose_finest_scale(tile57_compose *c, double west, double south,
+                                    double east, double north);
 
 /* A finer chart that waits, while a wider one is on the screen. */
 typedef struct {
