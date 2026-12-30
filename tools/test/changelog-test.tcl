@@ -34,6 +34,9 @@ set out [changelog::read [file join $dir CHANGELOG.md]]
 is "the release has its section" [regexp {## Unreleased\n\n## v1.1.0 \(2026-02-02\)\n\nA lead\.\n\n### Dangers and depths\n\n- a wreck \(#7\)} $out] 1
 is "the entry moved" [file exists [file join $dir changes 1.1.0 7-a.md]] 1
 is "the notes" [string trim [lindex [changelog::section $out v1.0.0] 1]] "- first"
+foreach {version want} {1.2.0-beta1 0 1.2.0-beta.2 0 1.2 1 1.2.0-beta 1 v1.2.0 1} {
+    is "the name $version" [catch {changelog::main [list --release $version 2026-03-03]}] $want
+}
 changelog::write [file join $dir changes 8-b.md] "- no area"
 is "an entry with no area stops" [catch {changelog::entries [file join $dir changes]}] 1
 file delete -force $dir
