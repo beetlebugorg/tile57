@@ -133,7 +133,7 @@ proc changelog::main {argv} {
         }
         --release {
             lassign $argv - version date
-            if {![regexp {^\d+\.\d+\.\d+(-[a-z]+\.\d+)?$} $version] || ![regexp {^\d{4}-\d\d-\d\d$} $date]} {
+            if {![regexp {^\d+\.\d+\.\d+(-[a-z]+\.?\d+)?$} $version] || ![regexp {^\d{4}-\d\d-\d\d$} $date]} {
                 error "usage: tools/changelog.tcl --release VERSION YYYY-MM-DD"
             }
             set e [entries $dir]
