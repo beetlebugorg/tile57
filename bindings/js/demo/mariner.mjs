@@ -12,12 +12,13 @@ const KEY = "tile57.mariner";
 const M_TO_FT = 3.28084;
 
 // Recreational defaults over the engine's ship-scale canon. The S-52
-// defaults (safety contour 10 m, metres) suit SOLAS drafts; a sailboat draws
-// about 2 m, and a 10 m safety contour paints most of a harbor as unsafe.
+// defaults (safety contour 30 m, metres) suit SOLAS drafts; a sailboat draws
+// about 2 m, and a 30 m safety contour paints a whole harbor as unsafe.
+// Four shades of water and symbolized boundaries show more of the chart.
 // Depths display in feet, the recreational convention on US charts (the
 // stored values stay metric under the hood). The mariner's own stored
 // settings still win over these.
-const RECREATIONAL = { shallowContour: 2, safetyContour: 3, deepContour: 10, safetyDepth: 3, depthUnit: "ft" };
+const RECREATIONAL = { shallowContour: 2, safetyContour: 3, deepContour: 10, safetyDepth: 3, depthUnit: "ft", fourShadeWater: true, boundaryStyle: "symbolized" };
 
 export function loadStored(defaults) {
   let stored = {};

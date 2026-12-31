@@ -301,6 +301,7 @@ const SCtx = struct {
     contour_field: std.json.Value, // DEPCNT label text-field (SAFCON01 unit)
     text_field: std.json.Value, // label text-field (dredged depth unit)
     common: []const std.json.Value, // filters AND-ed onto every chart layer
+    safety_over: ?std.json.Value, // the same, for every layer but the labels of the contours
     danger_must_show: std.json.Value, // true for a danger that no gate may hide
     text_group: ?std.json.Value, // extra filter for text layers
     image_beneath: bool, // a radar picture or an image is under the chart (writeSort)
@@ -486,6 +487,7 @@ fn applyBucket(js: *Stringify, base: anytype, has_base: bool, bkt: Bucket, s: *c
     if (has_base) n += 1;
     if (has_clause) n += 1;
     if (has_oscl) n += 1;
+    if (s.safety_over != null) n += 1;
     if (extra != null) n += 1;
     if (n > 0) {
         try js.objectField("filter");
@@ -505,6 +507,7 @@ fn applyBucket(js: *Stringify, base: anytype, has_base: bool, bkt: Bucket, s: *c
         }
         if (has_oscl) try writeOsclClause(js, s.oscl_gate, bkt.oscl == .at_scale);
         for (s.common) |c| try js.write(c);
+        if (s.safety_over) |f| try js.write(f);
         if (extra) |e| try js.write(e);
         if (wrap) try js.endArray();
     }
@@ -1009,7 +1012,10 @@ fn contourLabelLayer(js: *Stringify, s: *const SCtx, sl: []const u8, bkt: Bucket
     // is unreadable coarser than ~1:112k anyway.
     try js.objectField("minzoom");
     try js.write(@as(u32, 9));
-    try applyBucket(js, .{ "has", "valdco" }, true, bkt, s, null); // contour value labels (scamin text) band-independent
+    // The safety contour hides the line of a depth contour, and not its value.
+    var labels = s.*;
+    labels.safety_over = null;
+    try applyBucket(js, .{ "has", "valdco" }, true, bkt, &labels, null); // contour value labels (scamin text) band-independent
     try js.objectField("layout");
     try js.beginObject();
     try js.objectField("symbol-placement");
@@ -1185,6 +1191,7 @@ pub fn json(alloc: std.mem.Allocator, opts: Options) ![]u8 {
         .contour_field = try mariner.contourLabelField(b, &m),
         .text_field = try mariner.labelTextField(b, &m),
         .common = try mariner.commonChartFilters(ba, &m, opts.enabled_bands, opts.now_unix),
+        .safety_over = try mariner.safetyOverFilter(b, &m),
         .danger_must_show = try mariner.dangerMustShow(b, &m),
         .text_group = try mariner.textGroupFilter(b, &m),
         .image_beneath = m.imageBeneath(),
@@ -2155,9 +2162,9 @@ const cs_ct =
     \\{"day":{"DEPDW":"#c9edff","DEPMD":"#9bc4e0","DEPMS":"#6aa5cf","DEPVS":"#3a86bf","DEPIT":"#bfe6ff","CHGRD":"#5a5a44","CHBLK":"#000000"},"dusk":{"DEPDW":"#0a141e","CHBLK":"#6b7f89","SNDG2":"#8ca6b3"},"night":{"DEPDW":"#050a0f","CHBLK":"#252d31","SNDG2":"#364147"}}
 ;
 
-test "buildFromTemplate: defaults bake SEABED fill + category/M_QUAL filter (single-pass)" {
+test "buildFromTemplate: four shades bake SEABED fill + category/M_QUAL filter (single-pass)" {
     const a = std.testing.allocator;
-    const m = mariner.Settings{};
+    const m = mariner.Settings{ .safety_contour = 10, .four_shade_water = true };
     const out = try buildFromTemplate(a, cs_template, &m, cs_ct, null, 1700000000);
     defer a.free(out);
     try std.testing.expect(std.mem.indexOf(u8, out, "DEPMD") != null); // SEABED01 band

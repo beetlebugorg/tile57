@@ -12,6 +12,7 @@ const sym = @import("symbols.zig");
 const figure = @import("figure.zig");
 const PX_PER_MM = @import("sndfrm.zig").PX_PER_MM;
 const EXTENT = @import("tiles").tile.EXTENT;
+const band = @import("tiles").band;
 
 /// C callback: one call per feature the query point falls in. Pointers are valid
 /// only for the duration of the call.
@@ -166,6 +167,7 @@ pub const QuerySurface = struct {
             alone.vg_over = 0;
             alone.cat_over = null;
             alone.radar_over = false;
+            alone.safety_over = null;
             self.visible = !meta.cancelled and resolve.visible(&alone, null, self.scale, m);
             return;
         }
@@ -177,15 +179,17 @@ pub const QuerySurface = struct {
         // far away.
         const far_legs = self.cb != null and meta.sect == 1;
         self.visible = !meta.cancelled and !far_legs and (self.ignore_scamin or (self.scale.shows(meta.scamin) and resolve.signFits(meta.fit_scale, self.scale, 1))) and
-            !(self.safety_contour != null and (meta.masked or meta.vg_over != 0));
+            !(self.safety_contour != null and (meta.masked or meta.vg_over != 0)) and
+            !(if (self.safety_contour) |value| if (meta.safety_over) |e| e.shows(value) else false else false);
     }
     fn endFeature(ctx: *anyopaque) rs.Error!void {
         const self = sp(ctx);
         if (!self.hit or !self.visible) return;
-        // The overscale pattern and the line between two charts are about the charts,
-        // and no objects of them.
-        if (self.cur.overscale or self.cur.vg == @import("tiles").band.OVERSCALE_VIEWING_GROUP) return;
         const m = self.cur;
+        // The overscale pattern and the limit of a chart or of a scale are about the
+        // charts, and no objects of them. Only the answer for one view has them.
+        const about_chart = m.overscale or m.vg == band.OVERSCALE_VIEWING_GROUP or m.vg == band.UNOFFICIAL_VIEWING_GROUP;
+        if (about_chart and self.safety_contour == null) return;
         self.parts.drawn = !self.tap;
         if (self.hits) |h| h.feature(h.ctx, &self.cur, self.parts);
         if (self.cb) |cb| cb.feature(cb.ctx, m.class.ptr, m.class.len, m.s57_json.ptr, m.s57_json.len, m.cell_name.ptr, m.cell_name.len);

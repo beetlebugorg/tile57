@@ -2,26 +2,26 @@
 
 const std = @import("std");
 
-/// S-101 context parameters for a portrayal pass. The defaults are the start
-/// values of the mariner (style/mariner.zig), which are not the ones of S-52:
-/// 10 m in place of 30 m, and the dangers in shallow water on. The tile path
+/// S-101 context parameters for a portrayal pass. The defaults are the ones
+/// of the S-101 Portrayal Catalogue, and the start values of the mariner
+/// (style/mariner.zig) are the same. The tile path
 /// uses `bake`, which is fixed, and defers mariner choices to swappable props.
 /// A native render passes the mariner's REAL settings here — the rules then evaluate the
 /// actual safety contour, boundary style, and point-symbol style, with no
 /// prop-swap machinery.
 pub const Context = struct {
-    plain_boundaries: bool = false, // S-52 §8.6.1 boundary symbolization
+    plain_boundaries: bool = true, // S-52 §8.6.1 boundary symbolization
     simplified_symbols: bool = false, // S-52 §11.2.2 point-symbol style
     radar_overlay: bool = false,
-    four_shades: bool = true,
+    four_shades: bool = false,
     full_light_lines: bool = false,
     ignore_scale_minimum: bool = false,
     shallow_water_dangers: bool = true,
-    safety_contour: f64 = 10,
-    safety_depth: f64 = 10,
+    safety_contour: f64 = 30,
+    safety_depth: f64 = 30,
     shallow_contour: f64 = 2,
     deep_contour: f64 = 30,
-    safety_height: f64 = 0,
+    safety_height: f64 = 20,
     /// ISO 639-2 code the rules match featureName.language against. The
     /// catalogue's GetFeatureName returns the entry whose language equals this
     /// and falls back to the nameUsage 1 entry when none does.
@@ -39,7 +39,7 @@ pub const Context = struct {
     /// The rules use the radar setting only for the display plane, so the
     /// tiles get the plane of each mark with the radar on, and a renderer
     /// orders the marks by it only with a radar picture (render.paint.key).
-    pub const bake: Context = .{ .radar_overlay = true, .shallow_water_dangers = false, .safety_contour = 30, .safety_depth = 30, .shared_edges = false };
+    pub const bake: Context = .{ .plain_boundaries = false, .four_shades = true, .safety_height = 0, .radar_overlay = true, .shallow_water_dangers = false, .safety_contour = 30, .safety_depth = 30, .shared_edges = false };
 
     /// This context with the fields of `change`, such as
     /// `Context.bake.with(.{ .plain_boundaries = true })`. Each pass of the

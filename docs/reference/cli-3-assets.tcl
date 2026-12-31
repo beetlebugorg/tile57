@@ -38,7 +38,7 @@ command {tile57 style} {
 
         The background layer has the color for no data (`NODTA`), so ground with no depth area and no land shows gray.
 
-        The mariner flags are the flags of `tile57 render`: `--palette`, `--safety`, `--safety-depth`, `--shallow`, `--deep`, `--two-shades`, `--shallow-pattern`, `--feet`, `--date`, `--language`, `--no-names`, `--no-light-text`, `--no-other-text`, `--no-other`, `--soundings`, `--no-soundings`, `--plain`, `--simplified`, `--shallow-dangers`, `--full-sectors`, and `--official-text`. With one or more of them, the style shows the display of those settings, and the other settings take their defaults. With none, the style is the template, and a client sets the display. `--palette` is the same as `--scheme`.
+        The mariner flags are the flags of `tile57 render`: `--palette`, `--safety`, `--safety-depth`, `--shallow`, `--deep`, `--two-shades`, `--four-shades`, `--shallow-pattern`, `--feet`, `--date`, `--language`, `--no-names`, `--no-light-text`, `--no-other-text`, `--no-other`, `--soundings`, `--no-soundings`, `--plain`, `--symbolized`, `--simplified`, `--shallow-dangers`, `--full-sectors`, and `--official-text`. With one or more of them, the style shows the display of those settings, and the other settings take their defaults. With none, the style is the template, and a client sets the display. `--palette` is the same as `--scheme`.
     }
     argument CATALOG { summary {A folder of an S-101 Portrayal Catalogue.} }
     option -o {
@@ -83,11 +83,11 @@ command {tile57 style} {
     }
     option --safety {
         synopsis {--safety METERS}
-        summary {The safety contour.}
+        summary {The safety contour. The default is 30.}
     }
     option --safety-depth {
         synopsis {--safety-depth METERS}
-        summary {The safety depth.}
+        summary {The safety depth. The default is 30.}
     }
     option --shallow {
         synopsis {--shallow METERS}
@@ -97,7 +97,8 @@ command {tile57 style} {
         synopsis {--deep METERS}
         summary {The deep contour.}
     }
-    option --two-shades { summary {Fills the water with two shades in place of four.} }
+    option --two-shades { summary {Fills the water with two shades. This is the default.} }
+    option --four-shades { summary {Fills the water with four shades in place of two.} }
     option --shallow-pattern { summary {Draws the pattern `DIAMOND1` on water that is not deeper than the safety contour.} }
     option --feet { summary {Shows depths in feet.} }
     option --date {
@@ -115,7 +116,8 @@ command {tile57 style} {
     option --no-other { summary {Hides the display category Other.} }
     option --soundings { summary {Shows the soundings.} }
     option --no-soundings { summary {Hides the soundings.} }
-    option --plain { summary {Draws plain boundaries in place of symbolized boundaries.} }
+    option --plain { summary {Draws plain boundaries. This is the default.} }
+    option --symbolized { summary {Draws symbolized boundaries in place of plain boundaries.} }
     option --simplified { summary {Draws simplified point symbols in place of paper chart symbols.} }
     option --shallow-dangers { summary {Shows the isolated dangers in unsafe water. This is the default.} }
     option --no-shallow-dangers { summary {Hides the marks of the isolated dangers in unsafe water.} }
@@ -123,7 +125,7 @@ command {tile57 style} {
     example {tile57 style --scheme night -o style.json} {
         wrote style.json (night,
     }
-    example {tile57 style -o shades.json --safety 5 --two-shades --plain} {
+    example {tile57 style -o shades.json --safety 5 --four-shades --symbolized} {
         wrote shades.json (day,
     }
     error {tile57 style} {error: missing -o/--output <out.json>}

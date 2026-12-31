@@ -23,6 +23,7 @@ const Context = tile57.portray.Context;
 const Hit = tile57.Chart.QueryHit;
 const paint = tile57.render.paint;
 const s57 = tile57.formats.s57;
+const band = tile57.band;
 
 /// The viewing group of the safety contour, which the view draws as its own
 /// line.
@@ -65,8 +66,39 @@ const List = struct {
         }
     }
 
+    /// The item of a hit that is about the chart, and no object of it: the
+    /// overscale pattern, the limit of a scale, or that of an unofficial chart.
+    fn aboutChart(l: *List, hit: Hit) !void {
+        if (hit.class.len != 0 or !hit.parts.drawn) return;
+        const vg = try std.fmt.allocPrint(l.a, "{d}", .{hit.vg});
+        var item = Item{
+            .kind = .line,
+            .id = "simple",
+            .color = "",
+            .viewing_group = vg,
+            .viewing_groups = vg,
+            .priority = std.math.lossyCast(i32, hit.display_priority),
+            .plane = if (hit.display_plane == 0) "UnderRadar" else "OverRadar",
+            .instruction = 0,
+        };
+        switch (hit.vg) {
+            band.OVERSCALE_VIEWING_GROUP => if (hit.parts.line) {
+                item.color = "CHGRD";
+            } else if (hit.parts.inside) {
+                item.kind = .pattern;
+                item.id = "OVERSC01";
+            } else return,
+            band.UNOFFICIAL_VIEWING_GROUP => if (hit.parts.line) {
+                item.id = "NONHODAT";
+            } else return,
+            else => return,
+        }
+        const layer: paint.Layer = if (item.kind == .line) .line else .pattern;
+        try l.add(layer, item, "", 0, hit.display_priority, hit.display_plane);
+    }
+
     /// The items `list` of a feature.
-    fn drawn(l: *List, list: []const Item, hit: Hit, class: []const u8, feature: u32) !void {
+    fn drawn(l: *List, list: []const Item, hit: Hit, class: []const u8, feature: u32, prim: u8) !void {
         var digits = false;
         for (list) |x| {
             var item = x;
@@ -89,6 +121,8 @@ const List = struct {
             // The view leaves the limit of an area out on some edges, and it
             // draws the safety contour only between safe and unsafe water.
             if (item.kind == .line and !hit.parts.drawn) continue;
+            // The number of a depth contour can be at the point without its line.
+            if (item.kind == .line and prim == 2 and !safety and !hit.parts.line) continue;
             if (item.kind == .line and (if (safety) !hit.parts.safety else hit.parts.bareEdge())) continue;
             // The view composes the digits of a danger from its depth.
             if (item.kind == .symbol and isDigit(item.id)) {
@@ -188,7 +222,10 @@ fn newObject(a: std.mem.Allocator, p: tile57.formats.s101.instructions.Portrayal
 pub fn items(it: *Interp, cell: *const s57.Cell, streams: []const ?[]const u8, hits: []const Hit, ctx: Context, official: bool, scale: ?Scale) Error!Value {
     var l = List{ .a = it.alloc(), .ctx = ctx, .official = official };
     for (hits) |hit| {
-        const fi = hit.feature orelse continue;
+        const fi = hit.feature orelse {
+            l.aboutChart(hit) catch return error.OutOfMemory;
+            continue;
+        };
         if (fi >= cell.features.len) continue;
         const f = cell.features[fi];
         const class = try binding.classOf(it, cell, fi);
@@ -212,13 +249,13 @@ pub fn items(it: *Interp, cell: *const s57.Cell, streams: []const ?[]const u8, h
             continue;
         }
         if (tile57.scene.newObjectDrawing(l.a, f) catch return error.OutOfMemory) |p| {
-            l.drawn(newObject(l.a, p) catch return error.OutOfMemory, hit, class, fi) catch return error.OutOfMemory;
+            l.drawn(newObject(l.a, p) catch return error.OutOfMemory, hit, class, fi, f.prim) catch return error.OutOfMemory;
             continue;
         }
         const raw = (if (fi < streams.len) streams[fi] else null) orelse continue;
         const all = tile57.portray.items(l.a, raw) catch return error.OutOfMemory;
         const shown = shownSigns(l.a, cell, fi, raw, all, scale) catch return error.OutOfMemory;
-        l.drawn(shown, hit, class, fi) catch return error.OutOfMemory;
+        l.drawn(shown, hit, class, fi, f.prim) catch return error.OutOfMemory;
     }
     // The sort is stable: equal keys keep the order of the features.
     std.mem.sort(Row, l.rows.items, {}, Row.before);

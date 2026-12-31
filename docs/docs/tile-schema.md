@@ -102,6 +102,7 @@ Some choices compare a depth of the tile with a depth of the mariner. A renderer
 | `vg_over` | int | A part of a line that lies under a line of higher priority on the same edge has the viewing group of that other line here. A renderer must draw this part only while that group is off (S-52 PresLib 10.3.4.1). |
 | `cat_over` | int | The `display_category` of that other line, when a mariner can turn it off and still see this one. A renderer must then also draw the part while that category is off. |
 | `radar_over` | int | `1` when that other line is under the radar (`display_plane` 0) and this one is over it. A renderer must then also draw the part while the picture of a radar, or another image, is beneath the chart. |
+| `over_lo`, `over_hi`, `over_valdco` | number | A part of a line that lies on an edge of the [safety contour](#safety_contour) has the `safety_lo`, `safety_hi`, and `valdco` of that edge here. A renderer must draw this part only while the edge does not show as the safety contour (S-52 PresLib 10.3.4.1). The label of a depth contour stays. |
 | `bnd` | int | The style of the boundaries: `0` plain, `1` symbolized. |
 | `pts` | int | The style of the point symbols: `0` paper chart, `1` simplified. |
 | `sect` | int | The legs of the light sectors: `0` short legs of 25 mm, `1` legs of the full length. |

@@ -25,9 +25,9 @@ foreach {- k v} [regexp -all -inline {"(\w+)"\s*:\s*("[^"]*"|[^,\}\s]+)} $marine
         SafetyDepth { lappend flags --safety-depth $v }
         ShallowContour { lappend flags --shallow $v }
         DeepContour { lappend flags --deep $v }
-        FourShades { if {$v eq "false"} { lappend flags --two-shades } }
+        FourShades { lappend flags [expr {$v eq "false" ? "--two-shades" : "--four-shades"}] }
         ShallowWaterDangers { if {$v eq "true"} { lappend flags --shallow-dangers } }
-        PlainBoundaries { if {$v eq "true"} { lappend flags --plain } }
+        PlainBoundaries { lappend flags [expr {$v eq "false" ? "--symbolized" : "--plain"}] }
         SimplifiedSymbols { if {$v eq "true"} { lappend flags --simplified } }
         FullLightLines { if {$v eq "true"} { lappend flags --full-sectors } }
         default { puts stderr "tile57-maplibre: no flag for the setting $k" }

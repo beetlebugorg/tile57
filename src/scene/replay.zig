@@ -78,6 +78,11 @@ fn metaFromProps(props: []const mvt.Prop) rs.FeatureMeta {
         .vg_over = propInt(props, "vg_over", 0),
         .cat_over = if (propOf(props, "cat_over")) |_| propInt(props, "cat_over", 1) else null,
         .radar_over = propInt(props, "radar_over", 0) != 0,
+        .safety_over = if (propF64(props, "over_hi")) |hi| .{
+            .lo = propF64(props, "over_lo") orelse -std.math.inf(f64),
+            .hi = hi,
+            .valdco = propF64(props, "over_valdco"),
+        } else null,
         .scamin = if (overscale) oscl else if (propOf(props, "scamin")) |_| propInt(props, "scamin", 0) else null,
         .fit_scale = if (propOf(props, "fit_scale")) |_| propInt(props, "fit_scale", 0) else null,
         .fit_scale_turned = if (propOf(props, "fit_scale_turned")) |_| propInt(props, "fit_scale_turned", 0) else null,

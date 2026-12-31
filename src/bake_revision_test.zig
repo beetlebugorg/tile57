@@ -18,7 +18,7 @@ const portray = @import("portray");
 /// - Something else, such as another tile for a point at an edge: copy the digest,
 ///   and leave the number.
 const REVISION = 16;
-const DIGEST = 0x1b58629765760d55;
+const DIGEST = 0x445bc335c313cc52;
 
 /// What the digest has of a feature. A feature with none of `VALUES` is not in it: a
 /// change of its look needs no new bake.

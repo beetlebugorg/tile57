@@ -309,6 +309,20 @@ pub fn attrAcronym(attl: u16) ?[]const u8 {
     return c.attr_acronym.get(attl);
 }
 
+/// The name of an attribute for a report: its acronym, or "ATTR" and the code for one
+/// that the catalogue does not know. S-52 PresLib 10.8.6 keeps the value of an unknown
+/// attribute for the cursor pick. `buf` holds the name of an unknown one.
+pub fn attrName(buf: *[9]u8, attl: u16) []const u8 {
+    return attrAcronym(attl) orelse std.fmt.bufPrint(buf, "ATTR{d}", .{attl}) catch unreachable;
+}
+
+test "an attribute that the catalogue does not know has its code as the name" {
+    var buf: [9]u8 = undefined;
+    try std.testing.expectEqualStrings("VALSOU", attrName(&buf, 179));
+    try std.testing.expectEqualStrings("ATTR777", attrName(&buf, 777));
+    try std.testing.expectEqualStrings("ATTR65535", attrName(&buf, 65535));
+}
+
 // ---- Zig-side lookups (for the S-101 adapter) ----------------------------
 
 pub fn resolveFeature(s57_acronym: []const u8) ?[]const u8 {

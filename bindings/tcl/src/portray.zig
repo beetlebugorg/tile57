@@ -3,7 +3,7 @@
 //!
 //!   features {FEATURE ...}   timings {write_ms parse_ms adapt_ms rules_ms total_ms}
 //!
-//! A FEATURE has the keys id, class, prim, s101 {class C attrs TREE},
+//! A FEATURE has the keys id, class, prim, s101 {class C attrs TREE others LIST},
 //! instructions {{KEY VALUE} ...}, raw (the instruction text), items, and
 //! trace. All keys are always there. TREE is a list of attributes: a simple
 //! one is {code CODE complex 0 values {V ...}}, and a complex one is
@@ -57,12 +57,17 @@ fn featureVal(it: *Interp, h: Head, f: tile57.portray.FeatureResult) Error!Value
     });
     const events = try it.alloc().alloc(Value, f.trace.len);
     for (f.trace, events) |e, *o| o.* = try eventVal(it, e);
+    const others = try it.alloc().alloc(Value, f.s101_others.len);
+    for (f.s101_others, others) |x, *o| o.* = try listVal(it, &.{
+        try strVal(it, "class"), try strVal(it, x.class),
+        try strVal(it, "attrs"), try treeVal(it, x.attrs),
+    });
     const raw = f.instructions orelse "";
     return listVal(it, &.{
         try strVal(it, "id"),           h.id,
         try strVal(it, "class"),        try strVal(it, h.class),
         try strVal(it, "prim"),         try strVal(it, h.prim),
-        try strVal(it, "s101"),         try listVal(it, &.{ try strVal(it, "class"), try strVal(it, f.s101_class), try strVal(it, "attrs"), try treeVal(it, f.s101_attrs) }),
+        try strVal(it, "s101"),         try listVal(it, &.{ try strVal(it, "class"), try strVal(it, f.s101_class), try strVal(it, "attrs"), try treeVal(it, f.s101_attrs), try strVal(it, "others"), try listVal(it, others) }),
         try strVal(it, "instructions"), try binding.instructionList(it, raw),
         try strVal(it, "raw"),          try strVal(it, raw),
         try strVal(it, "items"),        try listVal(it, items),

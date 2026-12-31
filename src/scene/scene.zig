@@ -930,6 +930,7 @@ pub const TileSurface = struct {
             .vg_over = meta.vg_over,
             .cat_over = meta.cat_over,
             .radar_over = meta.radar_over,
+            .safety_over = meta.safety_over,
             .zone = meta.zone,
             // The warning lines have their limit in `oscl` alone. Only a scene for
             // a host has it as a SCAMIN too (replay.metaFromProps).
@@ -1729,6 +1730,7 @@ const Meta = struct {
     vg_over: i64 = 0, // the viewing group of the line that hides this part (0 = none)
     cat_over: ?i64 = null, // the display category of that line, when it can be off alone
     radar_over: bool = false, // that line is under the radar, and this one over it
+    safety_over: ?rs.SafetyEdge = null, // the safety contour that hides this part
     figure: bool = false, // a line that is a light figure (rs.FeatureMeta.figure)
 };
 
@@ -1947,8 +1949,8 @@ fn appendJsonString(a: Allocator, buf: *std.ArrayList(u8), s: []const u8) !void 
 
 /// Compact JSON of the feature's full S-57 attribute set (acronym -> value) for the
 /// S-52 §10.8 cursor-pick report + the dev feature inspector — host-canonical-backend
-/// "Still needed" #4. Mirrors the Go baker's encodeS57Attrs: skip an attr with no
-/// catalogue acronym or a blank value; "" when the feature has no reportable attribute
+/// "Still needed" #4. Mirrors the Go baker's encodeS57Attrs: skip an attr with a
+/// blank value (one with no catalogue acronym has the name "ATTR" and its code); "" when the feature has no reportable attribute
 /// (the caller omits the `s57` prop). Values are the raw trimmed S-57 strings — the
 /// Zig parser keeps ATTF/NATF values as text, so unlike the Go path there's no typed
 /// re-format; the client (web/s57-catalogue.json) maps acronyms->labels and displays
@@ -1958,7 +1960,8 @@ pub fn encodeS57Attrs(a: Allocator, f: s57.Feature) ![]const u8 {
     var buf = std.ArrayList(u8).empty;
     var n: usize = 0;
     for (f.stated orelse f.attrs, 0..) |at, i| {
-        const acr = catalogue.attrAcronym(at.code) orelse continue;
+        var name: [9]u8 = undefined;
+        const acr = catalogue.attrName(&name, at.code);
         const v = std.mem.trim(u8, at.value, " \t\r\n");
         if (v.len == 0) continue;
         try buf.append(a, if (n == 0) '{' else ',');
@@ -1989,8 +1992,8 @@ test "encodeS57Attrs: acronym->value JSON; skips blank + unknown; escapes" {
     defer arena.deinit();
     const a = arena.allocator();
 
-    // DRVAL1 present, DRVAL2 blank (skipped), an out-of-range code with no acronym
-    // (skipped) -> only the one reportable attribute.
+    // DRVAL1 present, DRVAL2 blank (skipped), and a code with no acronym, which
+    // keeps its number -> two reportable attributes.
     {
         const attrs = [_]s57.Attr{
             .{ .code = s57.ATTR_DRVAL1, .value = "9.1" },
@@ -1998,7 +2001,7 @@ test "encodeS57Attrs: acronym->value JSON; skips blank + unknown; escapes" {
             .{ .code = 65535, .value = "x" },
         };
         const f = s57.Feature{ .rcnm = 100, .rcid = 1, .prim = 3, .objl = 42, .attrs = &attrs };
-        try std.testing.expectEqualStrings("{\"DRVAL1\":\"9.1\"}", try encodeS57Attrs(a, f));
+        try std.testing.expectEqualStrings("{\"DRVAL1\":\"9.1\",\"ATTR65535\":\"x\"}", try encodeS57Attrs(a, f));
     }
     // No reportable attribute -> "" (the caller omits the s57 prop).
     {
@@ -2039,6 +2042,11 @@ fn appendMeta(a: Allocator, props: *std.ArrayList(mvt.Prop), m: Meta) !void {
     if (m.vg_over != 0) try props.append(a, .{ .key = "vg_over", .value = .{ .int = m.vg_over } });
     if (m.cat_over) |c| try props.append(a, .{ .key = "cat_over", .value = .{ .int = c } });
     if (m.radar_over) try props.append(a, .{ .key = "radar_over", .value = .{ .int = 1 } });
+    if (m.safety_over) |e| {
+        if (std.math.isFinite(e.lo)) try props.append(a, .{ .key = "over_lo", .value = .{ .double = e.lo } });
+        try props.append(a, .{ .key = "over_hi", .value = .{ .double = e.hi } });
+        if (e.valdco) |v| try props.append(a, .{ .key = "over_valdco", .value = .{ .double = v } });
+    }
     // A side with no limit has no property.
     if (m.zone) |r| {
         if (std.math.isFinite(r.lo)) try props.append(a, .{ .key = "zone_lo", .value = .{ .double = r.lo } });
@@ -3934,6 +3942,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
                 umeta.vg_over = u.over.vg;
                 umeta.cat_over = u.over.category;
                 umeta.radar_over = u.over.radar;
+                umeta.safety_over = if (u.over.safety) |e| e.edge() else null;
                 try emitCutLine(la, u.parts, ln, solid, umeta, valdco, z, x, y, tb, box, opts, surf);
             }
             continue;
@@ -4103,6 +4112,9 @@ fn emitCutLine(a: Allocator, kept: s57.DrawnBoundary, ln: instructions.Line, sol
     try linestyle.drawPlainLine(a, parts, ln.color, ln.width, dash, box, detail, &fmeta, valdco, surf);
 }
 
+/// The display priority of the safety contour (S-101 DEPARE03).
+pub const SAFETY_CONTOUR_PRIORITY = 24;
+
 /// The safety contour on the edges that depth area `fi` draws: a DEPSC line of
 /// 0.64 mm in viewing group 13010 at priority 24 (S-101 DEPARE03). Each line has
 /// its range, so a surface shows only those of the mariner's safety contour.
@@ -4120,7 +4132,7 @@ fn emitSafetyEdges(a: Allocator, cell: s57.Cell, fi: usize, base: rs.FeatureMeta
         var parts: []const []const mvt.Point = &.{proj};
         if (opts.cover_clip) |cc| parts = clipRunsOutsideCover(a, parts, cc);
         var meta = base;
-        meta.display_priority = 24;
+        meta.display_priority = SAFETY_CONTOUR_PRIORITY;
         meta.display_plane = 1; // DEPARE03
         meta.display_category = 0;
         meta.vg = 13010;
@@ -4243,9 +4255,9 @@ fn ownSystemLimit(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize) !s57.
 /// A marine navigation-system meta-area whose boundary is the IALA-A / IALA-B system
 /// limit: stroke each ring with the MARSYS51 complex linestyle — the dashed "—A——B—"
 /// pattern carrying the EMMARS01 (IALA-A) and EMMARS02 (IALA-B) letter symbols — or
-/// NAVARE51 when ORIENT marks a direction of buoyage. The S-101 catalogue routes
-/// M_NSYS to nothing (the S-101 adapter excludes it so this rule owns it), so without this
-/// the boundary draws nothing. DrawingPriority 12.
+/// NAVARE51 when ORIENT marks a direction of buoyage. S-101 has the area as a
+/// NavigationalSystemOfMarks, whose rule draws nothing, so without this the boundary is
+/// not there. DrawingPriority 12.
 fn emitNavSystemFallback(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, z: u8, x: u32, y: u32, tb: [4]f64, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
     if (pastFar(f, fi, featureScamin(f), opts)) return;
     if (opts.suppress_lines) return;
@@ -4476,6 +4488,41 @@ fn emitScaleBoundary(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, ge
     });
     try surf.strokeLine("CHGRD", 1, .solid, lines.items, null);
     try surf.endFeature();
+}
+
+/// True for a chart of S-57 that no hydrographic office made. The number of the
+/// producer is 65535, or the code of the producer, the first two characters of the
+/// name, begins with a digit (S-57 Part 3 §4.3.1, S-64 Ed 3.0.3 test 3.4).
+fn isUnofficial(cell: s57.Cell) bool {
+    if (cell.native) return false;
+    if (cell.dsid.agen == 65535) return true;
+    const stem = std.fs.path.stem(cell.dsid.dsnm);
+    return stem.len == 8 and std.ascii.isDigit(stem[0]);
+}
+
+/// The limit of the data of a chart that is not official: the line style NONHODAT
+/// on the coverage, over the radar, in the display base (S-52 PresLib e4.0.0
+/// Part I §10.1.7). It is the limit of the cell, so its masked edges show too.
+fn emitUnofficialLimit(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize, geo: ?GeoParts, z: u8, x: u32, y: u32, box: tile.Box, opts: CellOpts, surf: rs.Surface) !void {
+    if (opts.suppress_lines) return;
+    const parts = featureParts(a, cell, geo, fi, f) catch return;
+    const own = if (opts.cover_clip) |cc| clipGeoPartsOutsideCover(a, parts, cc, z, x, y) else parts;
+    if (own.len == 0) return;
+    // It tells about the chart, so it has no class and no report.
+    const fmeta = rs.FeatureMeta{
+        .display_priority = 3,
+        .display_plane = 1,
+        .display_category = 0,
+        .vg = @import("tiles").band.UNOFFICIAL_VIEWING_GROUP,
+        .band = opts.band,
+    };
+    if (linestyle.lookup("NONHODAT")) |info|
+        return linestyle.drawComplexLine(a, own, info, "NONHODAT", "NINFO", !opts.suppress_points, z, x, y, box, &fmeta, surf);
+    for (own) |gp| {
+        const proj = try a.alloc(mvt.Point, gp.len);
+        for (gp, 0..) |pt, i| proj[i] = tile.project(pt.lon(), pt.lat(), z, x, y, tile.EXTENT);
+        try linestyle.drawPlainLine(a, &.{proj}, "NINFO", 1, .solid, box, opts.detail, &fmeta, null, surf);
+    }
 }
 
 /// A portrayal pass and the language it was run for.
@@ -5152,6 +5199,8 @@ fn appendCellFeatures(
         }
         if (!later and f.objl == OBJL_M_CSCL and f.prim == 3)
             try emitScaleBoundary(a, cell.*, f, fi, geo, z, x, y, tb, box, fopts, surf);
+        if (!later and isCoverageFeature(f) and isUnofficial(cell.*))
+            try emitUnofficialLimit(a, cell.*, f, fi, geo, z, x, y, box, fopts, surf);
         if (f.objl == 129 and !pastFar(f, fi, featureScamin(f), fopts)) {
             const smeta = rs.FeatureMeta{
                 .display_priority = 18,
@@ -5177,7 +5226,9 @@ fn appendCellFeatures(
             try processFeatureParsed(a, cell.*, f, fi, geo, geo_world, sp, &.{}, 2, 2, 2, z, x, y, tb, box, fopts, surf);
             continue;
         }
-        const stream: ?[]const u8 = if (portrayal) |pp| (if (fi < pp.len) pp[fi] else null) else null;
+        // S-101 has no drawing for a navigational system of marks. Its limit is here.
+        const system = f.objl == 306 and cell.native_adapted == null and std.mem.trim(u8, f.attr(s57.ATTR_ORIENT) orelse "", " ").len == 0;
+        const stream: ?[]const u8 = if (system) null else if (portrayal) |pp| (if (fi < pp.len) pp[fi] else null) else null;
         const errored = ready == null and stream != null and std.mem.startsWith(u8, stream.?, "ERROR:");
         if (stream) |s| {
             if (!errored) {
@@ -5204,6 +5255,9 @@ fn appendCellFeatures(
             continue;
         }
         if (f.objl == 306 and f.prim == 3) {
+            // The report of a position has the buoyage system (S-64 Ed 3.0.3 test 4.4).
+            if (surf.wantsPickArea() and !hasAdditionalInfo(f))
+                try emitPickArea(a, cell.*, f, fi, geo, geo_world, z, x, y, box, fopts, surf);
             try emitNavSystemFallback(a, cell.*, f, fi, geo, z, x, y, tb, box, fopts, surf);
             continue;
         }

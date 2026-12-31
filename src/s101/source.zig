@@ -17,6 +17,7 @@ const s57 = @import("s57");
 const adapter = @import("adapter.zig");
 const dataset = @import("dataset.zig");
 const native = @import("native.zig");
+const in_dispute = @import("in_dispute.zig");
 
 /// The most any single chart file may claim. Charts have a few MiB, so a size
 /// past this marks a damaged or hostile file.
@@ -480,7 +481,10 @@ pub fn open(gpa: Allocator, files: Files) !Opened {
     };
     errdefer out.cell.deinit();
     out.cell.unfold(null);
-    if (out.adapted == null) try s57.charted_feet.restore(&out.cell);
+    if (out.adapted == null) {
+        try s57.charted_feet.restore(&out.cell);
+        try in_dispute.cut(&out.cell);
+    }
     const r = &out.report;
     r.looked = files.looked;
     r.applied = std.math.lossyCast(u32, out.cell.updates_applied);

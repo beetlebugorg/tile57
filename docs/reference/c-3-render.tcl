@@ -799,7 +799,7 @@ command tile57_mariner_defaults {
     synopsis {void tile57_mariner_defaults(tile57_mariner *m);}
     summary {Fills a `tile57_mariner` with the default display settings.}
     description {
-        The defaults are for smaller boats, and not the ones of S-52: the safety contour and the safety depth are 10 m (S-52 has 30 m), and the dangers in shallow water are on. A danger between 10 and 30 m has only its own symbol, and no danger mark (ISODGR01), until `safety_contour` is deeper.
+        The depths, the water shades, the dangers, and the symbols have the start values of the S-101 Portrayal Catalogue: the safety contour and the safety depth are 30 m, the water has two shades, the boundaries are plain, and the dangers in shallow water are on. A host for smaller boats sets its own values.
 
         The `tile57_mariner` struct has the S-52 display settings of the mariner: the colour scheme, the contours and the safety depth, the depth unit, the display categories, the text groups, the boundary and point styles, the date, and the sizes. The view renders read it at each call, and `tile57_style_build` writes it into a style. Start from the defaults and change the fields that your user interface sets. `date_view` is an empty string, which means today.
 

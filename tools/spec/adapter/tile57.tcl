@@ -146,7 +146,10 @@ proc adapter::view {dict} {
 # switch is off.
 #
 # The zoom of `png` counts tiles of 256 px, and Zoom counts tiles of 512 px:
-# the same view has one zoom more.
+# the same view has one zoom more. A map keeps its zoom when it moves, and one
+# scale at another latitude is another zoom. So a picture has a zoom of whole
+# thousandths: a small move keeps the zoom. It is rounded up, to a scale at most
+# 0.07 % larger, so an object or a chart that begins at the scale is there.
 proc adapter::picture {lon lat scale w h} {
     variable settings
     variable selections
@@ -161,7 +164,7 @@ proc adapter::picture {lon lat scale w h} {
     set v [dict merge {Palette day DisplayMode other} $selections]
     set mode [dict get $v DisplayMode]
     dict with m {}
-    set png [$shown png -at [list $lon $lat] -zoom [expr {[Zoom $scale $lat] + 1}] \
+    set png [$shown png -at [list $lon $lat] -zoom [expr {ceil(1000 * [Zoom $scale $lat] - 1e-6) / 1000.0 + 1}] \
         -size [list $w $h] -mariner [dict create \
         scheme [dict get $v Palette] \
         display_base 1 display_standard [expr {$mode ne "base"}] display_other [expr {$mode eq "other"}] \
@@ -222,10 +225,12 @@ proc adapter::s101 {lon lat scale} {
     foreach i [$c at $lon $lat [Zoom $scale $lat] 1] {
         foreach f [dict get [$c portray $i] features] {
             if {[dict get $f s101 class] eq ""} continue
-            set values {}
-            Values values "" [dict get $f s101 attrs]
-            lappend out [dict create class [dict get $f class] prim [dict get $f prim] \
-                type [dict get $f s101 class] values $values]
+            foreach x [list [dict get $f s101] {*}[dict get $f s101 others]] {
+                set values {}
+                Values values "" [dict get $x attrs]
+                lappend out [dict create class [dict get $f class] prim [dict get $f prim] \
+                    type [dict get $x class] values $values]
+            }
         }
     }
     return $out

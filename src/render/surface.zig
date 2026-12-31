@@ -303,6 +303,9 @@ pub const FeatureMeta = struct {
     /// True when that line is under the radar and this one is over it: then this part
     /// also shows while an image is beneath the chart (Settings.imageBeneath).
     radar_over: bool = false,
+    /// The safety contour on the same edge. While it shows, this part of the line does
+    /// not, and the label of a depth contour stays (S-52 PresLib 10.3.4.1).
+    safety_over: ?SafetyEdge = null,
     /// The depth range of a data-quality zone. Null for each other feature and
     /// for a zone with no range.
     zone: ?ZoneRange = null,

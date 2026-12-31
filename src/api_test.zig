@@ -1154,6 +1154,56 @@ test "Chart.queryFeaturesWith follows the safety contour: a danger in safe water
     }
 }
 
+test "a view answers for the limits of an unofficial chart and of a scale, and for the buoyage system" {
+    const a = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(a);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    for ([_]struct { name: []const u8, agen: u16, official: bool }{
+        .{ .name = "GB5X01NE.000", .agen = 540, .official = true },
+        .{ .name = "1B5X01NE.000", .agen = 540, .official = false },
+        .{ .name = "GB5X01NE.000", .agen = 65535, .official = false },
+    }) |c| {
+        errdefer std.debug.print("chart {s}, producer {d}\n", .{ c.name, c.agen });
+        var b = try tile57.enc.Builder.init(a, .{ .dsnm = c.name, .agen = c.agen, .params = .{ .cscl = 12000 } });
+        defer b.deinit();
+        const whole = [_]tile57.enc.Point{ .{ .lon = 10, .lat = 50 }, .{ .lon = 10.02, .lat = 50 }, .{ .lon = 10.02, .lat = 50.01 }, .{ .lon = 10, .lat = 50.01 }, .{ .lon = 10, .lat = 50 } };
+        const east = [_]tile57.enc.Point{ .{ .lon = 10.01, .lat = 50 }, .{ .lon = 10.02, .lat = 50 }, .{ .lon = 10.02, .lat = 50.01 }, .{ .lon = 10.01, .lat = 50.01 }, .{ .lon = 10.01, .lat = 50 } };
+        _ = try b.area(try b.objectCode("M_COVR"), &.{&whole}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+        _ = try b.area(try b.objectCode("M_NSYS"), &.{&whole}, &.{.{ .code = try b.attributeCode("MARSYS"), .value = "1" }});
+        _ = try b.area(try b.objectCode("M_CSCL"), &.{&east}, &.{.{ .code = try b.attributeCode("CSCALE"), .value = "8000" }});
+        const bytes = try b.write(arena, null);
+        var cell = try tile57.formats.s57.parseCell(a, bytes);
+        defer cell.deinit();
+        const chart = try tile57.Chart.openBytes(bytes, .auto, null);
+        defer chart.deinit();
+        const streams = try tile57.portray.cell(arena, &cell, "", .{});
+        for ([_]struct { lon: f64, limit: bool = false, scale: bool = false }{
+            .{ .lon = 10, .limit = !c.official },
+            .{ .lon = 10.005 },
+            .{ .lon = 10.01, .scale = true },
+        }) |at| {
+            errdefer std.debug.print("longitude {d}\n", .{at.lon});
+            var limit = false;
+            var scale = false;
+            for (try chart.queryFeaturesWith(arena, at.lon, 50.005, 14, .{ .view = .{ .streams = streams, .safety_contour = 30 } })) |h| {
+                if (h.class.len > 0) continue;
+                if (h.vg == 11060) limit = h.parts.line;
+                if (h.vg == 21030) scale = h.parts.line;
+            }
+            try testing.expectEqual(at.limit, limit);
+            try testing.expectEqual(at.scale, scale);
+        }
+        // A tap finds the buoyage system, and no line about the chart.
+        var system = false;
+        for (try chart.queryFeatures(arena, 10.005, 50.005, 14)) |h| {
+            if (std.mem.eql(u8, h.class, "M_NSYS")) system = true;
+        }
+        try testing.expect(system);
+        for (try chart.queryFeatures(arena, 10, 50.005, 14)) |h| try testing.expect(h.class.len > 0);
+    }
+}
+
 fn expectObstructions(want: []const ?u32, hits: []const tile57.Chart.QueryHit) !void {
     var n: usize = 0;
     for (hits) |h| {
@@ -1452,12 +1502,13 @@ test "portray.marinerContext gives the settings of the mariner to the rules" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const d = try tile57.portray.marinerContext(arena.allocator(), .{});
-    try testing.expectEqual(@as(f64, 10), d.safety_contour);
-    try testing.expect(!d.simplified_symbols and !d.plain_boundaries and d.four_shades);
+    // The values that S-101 starts with.
+    try testing.expectEqual(@as(f64, 30), d.safety_contour);
+    try testing.expect(!d.simplified_symbols and d.plain_boundaries and !d.four_shades);
     try testing.expectEqualStrings("eng", d.preferred_language);
-    const c = try tile57.portray.marinerContext(arena.allocator(), .{ .safety_contour = 5, .simplified_points = true, .boundary_style = .plain, .four_shade_water = false, .show_full_sector_lines = true, .preferred_language = "fra" });
+    const c = try tile57.portray.marinerContext(arena.allocator(), .{ .safety_contour = 5, .simplified_points = true, .boundary_style = .symbolized, .four_shade_water = true, .show_full_sector_lines = true, .preferred_language = "fra" });
     try testing.expectEqual(@as(f64, 5), c.safety_contour);
-    try testing.expect(c.simplified_symbols and c.plain_boundaries and !c.four_shades and c.full_light_lines);
+    try testing.expect(c.simplified_symbols and !c.plain_boundaries and c.four_shades and c.full_light_lines);
     try testing.expectEqualStrings("fra", c.preferred_language);
 }
 
@@ -2024,7 +2075,8 @@ test "a small area shows a whole sign of its pattern in each place" {
     defer tile57.freeBytes(pm);
     const chart = try tile57.Chart.openBytes(pm, .pmtiles, null);
     defer chart.deinit();
-    const settings: tile57.render.resolve.Settings = .{ .display_other = true };
+    // A plain line has the color of the sign and can lie over its edge.
+    const settings: tile57.render.resolve.Settings = .{ .display_other = true, .boundary_style = .symbolized };
     const size = 600;
     const at = Place.of(corner, size / 2, size / 2);
     const out = try chart.renderView(at[0], at[1], zoom, size, size, .day, &settings, .ppm, null);

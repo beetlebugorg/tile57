@@ -117,9 +117,23 @@ const Maker = struct {
         return .{ .code = "featureName", .nodes = nodes };
     }
 
-    /// One sector or one directional light, as the preparation of a chart
-    /// makes them: a light with several sectors is several objects.
-    fn sector(m: Maker) !Child {
+    /// The sectors of a light: one or two rhythms with one to four sectors each.
+    fn sectors(m: Maker) !Child {
+        const rhythms = try m.a.alloc(Node, 1 + m.r.uintLessThan(usize, 2));
+        for (rhythms) |*rhythm| {
+            const nodes = try m.a.alloc(Node, 1 + m.r.uintLessThan(usize, 4));
+            // The sort of the reference rule has no fixed order for equal ranges, so
+            // three or more sectors have a range each.
+            const ranges = [_]Str{ "10", "3", "17.5", "9.5" };
+            const first = m.r.uintLessThan(usize, ranges.len);
+            for (nodes, 0..) |*to, i| to.* = try m.sector(if (nodes.len > 2) ranges[(first + i) % ranges.len] else if (m.r.boolean()) m.pick(&.{ "3", "9", "10", "17.5" }) else null);
+            rhythm.* = try m.node(&.{ .{ "lightCharacteristic", m.pick(&.{ "1", "2", "4", "8", "25" }) }, .{ "signalGroup", m.pick(&.{ "(2)", "(1)", "(6)(1)" }) }, .{ "signalPeriod", m.pick(&.{ "10", "7.5" }) } }, &.{.{ .code = "lightSector", .nodes = nodes }});
+        }
+        return .{ .code = "sectorCharacteristics", .nodes = rhythms };
+    }
+
+    /// One sector or one direction of a light.
+    fn sector(m: Maker, range: ?Str) !Node {
         const bearings = [_]Str{ "0", "45", "90.5", "180.931", "271.5", "359.6" };
         var kind = std.ArrayList(Child).empty;
         switch (m.r.uintLessThan(u8, 5)) {
@@ -140,14 +154,10 @@ const Maker = struct {
         }
         var simple = std.ArrayList([2]Str).empty;
         try simple.append(m.a, .{ "colour", m.pick(&.{ "1", "3", "4", "6", "5", "1,3", "1,4", "1,3,1", "3,1,3", "6,1,11" }) });
-        if (m.r.boolean()) try simple.append(m.a, .{ "valueOfNominalRange", m.pick(&.{ "3", "9", "10", "17.5" }) });
+        if (range) |v| try simple.append(m.a, .{ "valueOfNominalRange", v });
         if (m.r.uintLessThan(u8, 3) == 0) try simple.append(m.a, .{ "lightVisibility", m.pick(&.{ "1", "3", "7", "8" }) });
         if (m.r.uintLessThan(u8, 3) == 0) try simple.append(m.a, .{ "sectorArcExtension", "1" });
-        const sectors = try m.a.alloc(Node, 1);
-        sectors[0] = try m.node(simple.items, kind.items);
-        const nodes = try m.a.alloc(Node, 1);
-        nodes[0] = try m.node(&.{ .{ "lightCharacteristic", m.pick(&.{ "1", "2", "4", "8", "25" }) }, .{ "signalGroup", m.pick(&.{ "(2)", "(1)", "(6)(1)" }) }, .{ "signalPeriod", m.pick(&.{ "10", "7.5" }) } }, &.{.{ .code = "lightSector", .nodes = sectors }});
-        return .{ .code = "sectorCharacteristics", .nodes = nodes };
+        return m.node(simple.items, kind.items);
     }
 
     fn bound(m: Maker, name: Str) bool {
@@ -171,7 +181,7 @@ const Maker = struct {
             const share = 1 + m.r.uintLessThan(u8, 4);
             while (it.next()) |name| if (m.r.uintLessThan(u8, 4) < share) {
                 if (std.mem.eql(u8, name, "sectorCharacteristics")) {
-                    try children.append(m.a, try m.sector());
+                    try children.append(m.a, try m.sectors());
                 } else if (try m.complex(name)) |c| {
                     try children.append(m.a, c);
                     // The adapter can leave the value of S-57 beside it.

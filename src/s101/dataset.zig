@@ -923,12 +923,30 @@ fn parseSurface(a: Allocator, rec: iso.RecordView) !SurfaceRec {
     return .{ .rcid = u32le(s, 1), .rings = rings.items };
 }
 
+/// The name of a feature class in the catalogue of this engine. A chart of an older
+/// edition of S-101 can have a name that the catalogue has no more.
+fn currentClass(name: []const u8) []const u8 {
+    const renamed = [_][2][]const u8{
+        .{ "RestrictedAreaNavigational", "RestrictedArea" },
+        .{ "RestrictedAreaRegulatory", "RestrictedArea" },
+        .{ "SweptArea", "HighConfidenceDepthArea" },
+    };
+    for (renamed) |r| if (std.mem.eql(u8, name, r[0])) return r[1];
+    return name;
+}
+
+test "a class name of an older feature catalogue reads as the one of today" {
+    try std.testing.expectEqualStrings("RestrictedArea", currentClass("RestrictedAreaNavigational"));
+    try std.testing.expectEqualStrings("HighConfidenceDepthArea", currentClass("SweptArea"));
+    try std.testing.expectEqualStrings("Wreck", currentClass("Wreck"));
+}
+
 fn parseFeature(a: Allocator, rec: iso.RecordView, t: Tables) !FeatureRec {
     const f = rec.field("FRID") orelse return error.MissingField;
     const nftc = u16le(f, 5);
     var fr: FeatureRec = .{
         .rcid = u32le(f, 1),
-        .class = try a.dupe(u8, t.fc.name(nftc) orelse ""),
+        .class = try a.dupe(u8, currentClass(t.fc.name(nftc) orelse "")),
         .nftc = nftc,
         .ruin = u8at(f, 9),
         .version = u16le(f, 7),

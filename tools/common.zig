@@ -88,6 +88,8 @@ pub fn marinerFlag(f: *Flags, arg: []const u8, m: anytype, palette: *?[]const u8
         m.deep_contour = metres(f, arg) orelse return null;
     } else if (eql(u8, arg, "--two-shades")) {
         m.four_shade_water = false;
+    } else if (eql(u8, arg, "--four-shades")) {
+        m.four_shade_water = true;
     } else if (eql(u8, arg, "--shallow-pattern")) {
         m.shallow_pattern = true;
     } else if (eql(u8, arg, "--feet")) {
@@ -120,6 +122,8 @@ pub fn marinerFlag(f: *Flags, arg: []const u8, m: anytype, palette: *?[]const u8
         m.show_soundings = false;
     } else if (eql(u8, arg, "--plain")) {
         m.boundary_style = .plain;
+    } else if (eql(u8, arg, "--symbolized")) {
+        m.boundary_style = .symbolized;
     } else if (eql(u8, arg, "--simplified")) {
         m.simplified_points = true;
     } else if (eql(u8, arg, "--shallow-dangers")) {
@@ -385,10 +389,11 @@ pub fn printUsage(io: std.Io) void {
         \\  tile57 style [CATALOG] -o <style.json> [--scheme S] [--sprite URL] [--glyphs URL] [mariner flags]
         \\      Write one MapLibre style.json for the tiles of a bake. The mariner
         \\      flags are those of render: --palette, --safety M, --safety-depth M,
-        \\      --shallow M, --deep M, --two-shades, --shallow-pattern, --feet,
+        \\      --shallow M, --deep M, --two-shades, --four-shades,
+        \\      --shallow-pattern, --feet,
         \\      --language CODE,
         \\      --no-names, --no-light-text, --no-other-text, --no-other,
-        \\      --soundings, --no-soundings, --plain, --simplified,
+        \\      --soundings, --no-soundings, --plain, --symbolized, --simplified,
         \\      --no-shallow-dangers, --full-sectors, --official-text.
         \\      With none, the style is the template.
         \\

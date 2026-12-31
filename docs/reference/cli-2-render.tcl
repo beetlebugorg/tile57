@@ -45,11 +45,11 @@ command {tile57 png} {
     }
     option --safety {
         synopsis {--safety METERS}
-        summary {The safety contour.}
+        summary {The safety contour. The default is 30.}
     }
     option --safety-depth {
         synopsis {--safety-depth METERS}
-        summary {The safety depth.}
+        summary {The safety depth. The default is 30.}
     }
     option --shallow {
         synopsis {--shallow METERS}
@@ -59,7 +59,8 @@ command {tile57 png} {
         synopsis {--deep METERS}
         summary {The deep contour.}
     }
-    option --two-shades { summary {Fills the water with two shades in place of four.} }
+    option --two-shades { summary {Fills the water with two shades. This is the default.} }
+    option --four-shades { summary {Fills the water with four shades in place of two.} }
     option --shallow-pattern { summary {Draws the pattern `DIAMOND1` on water that is not deeper than the safety contour.} }
     option --feet { summary {Shows depths in feet.} }
     option --date {
@@ -81,7 +82,8 @@ command {tile57 png} {
     }
     option --soundings { summary {Shows the soundings.} }
     option --no-soundings { summary {Hides the soundings.} }
-    option --plain { summary {Draws plain boundaries in place of symbolized boundaries.} }
+    option --plain { summary {Draws plain boundaries. This is the default.} }
+    option --symbolized { summary {Draws symbolized boundaries in place of plain boundaries.} }
     option --simplified { summary {Draws simplified point symbols in place of paper chart symbols.} }
     option --shallow-dangers { summary {Shows the isolated dangers in unsafe water. This is the default.} }
     option --no-shallow-dangers { summary {Hides the marks of the isolated dangers in unsafe water.} }

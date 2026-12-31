@@ -17,6 +17,7 @@ pub const Once = @import("once.zig").Once;
 
 pub const catalogue = @import("catalogue.zig");
 pub const adapter = @import("adapter.zig");
+pub const in_dispute = @import("in_dispute.zig");
 pub const schema = @import("schema.zig");
 pub const instructions = @import("instructions.zig");
 pub const dataset = @import("dataset.zig");
@@ -28,6 +29,7 @@ test {
     _ = @import("once.zig");
     _ = catalogue;
     _ = adapter;
+    _ = in_dispute;
     _ = schema;
     _ = instructions;
     _ = dataset;
