@@ -366,6 +366,9 @@ pub const FeatureMeta = struct {
     /// Set on a line that is a light figure at the scale of its tile. A surface
     /// that draws the figures itself (`Surface.draw_figure`) leaves the line out.
     figure: bool = false,
+    /// The latitude for the zoom at which SCAMIN admits the feature, when it is not the
+    /// middle of the tile: a light figure has that of the tile of its light.
+    gate_lat: ?f64 = null,
 };
 
 /// A figure that a rule draws around a light, in millimetres on the screen: the

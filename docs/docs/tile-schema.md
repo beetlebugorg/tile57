@@ -115,7 +115,7 @@ Some choices compare a depth of the tile with a depth of the mariner. A renderer
 
 These fields repeat a value of the feature in the form that a filter or a sort key of MapLibre needs. A renderer can calculate each of them from the other fields and a latitude: the mean of the latitudes of the north edge and the south edge of the tile.
 
-A zoom in these fields is one of MapLibre: the world is 512 pixels wide at zoom 0, and a pixel is 0.2645 mm. The scale of a zoom changes with the latitude, so the same `scamin` gives another `vz` in a tile farther north.
+A zoom in these fields is one of MapLibre: the world is 512 pixels wide at zoom 0, and a pixel is 0.2645 mm. The scale of a zoom changes with the latitude, so the same `scamin` gives another `vz` in a tile farther north. The figure of a light, such as its ring, has the `vz` of the tile that has the light, so the two show and go together.
 
 | Field | Type | Description |
 | --- | --- | --- |

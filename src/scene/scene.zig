@@ -714,6 +714,8 @@ pub const CellOpts = struct {
     /// Below the band of the chart: an object with a SCAMIN under this one shows at no
     /// scale of the tile. 0 = none.
     far_below: f64 = 0,
+    /// See rs.FeatureMeta.gate_lat.
+    gate_lat: ?f64 = null,
     /// True when an object leaves the tiles FAR_ZOOMS zooms past its SCAMIN (`farPast`).
     /// False for a native chart of S-101: most of its classes have no S-57 code, so
     /// the hazards among them cannot be told from the rest, and each object stays.
@@ -955,6 +957,7 @@ pub const TileSurface = struct {
             .safety = meta.safety,
             .danger = meta.danger,
             .figure = meta.figure,
+            .gate_lat = meta.gate_lat,
         };
     }
 
@@ -1319,6 +1322,8 @@ fn augmentV3(a: Allocator, feats: []mvt.Feature, kind: AugmentKind, gate_lat: f6
         for ([_][2][]const u8{ .{ "scamin", "vz" }, .{ "fit_scale", "fz" }, .{ "fit_scale_turned", "fzt" } }) |gate| {
             const n = propNum(f.properties, gate[0]) orelse continue;
             if (n <= 0) continue;
+            // The figure of a light in another tile has its vz already (appendMeta).
+            if (propValue(f.properties, gate[1]) != null) continue;
             const z: f32 = @floatCast(style.scaminDisplayZoom(n, gate_lat));
             try extra.append(a, .{ .key = gate[1], .value = .{ .float = z } });
         }
@@ -1364,6 +1369,24 @@ pub fn featureScamin(f: s57.Feature) ?i64 {
     const v = f.attr(ATTR_SCAMIN) orelse return null;
     const n = std.fmt.parseInt(i64, std.mem.trim(u8, v, " "), 10) catch return null;
     return if (n > 0) n else null;
+}
+
+/// The scale of a tile at the zoom after it, so no display with the scale minimum on
+/// shows an object that is limited to less. `tb` are the bounds of the tile.
+fn farBelow(tb: [4]f64, z: u8) f64 {
+    return style.scaminGateK(@max(@abs(tb[1]), @abs(tb[3]))) / @as(f64, @floatFromInt(@as(u64, 1) << @intCast(z))) / 2.0;
+}
+
+/// The bounds of the tile of zoom `z` that has the light at `lon`, `lat`, or null when
+/// it is in the row of the tile with the bounds `tb`. The limits of an object go by the
+/// latitude of its tile. So the ring of a light needs those of the tile of the light: with
+/// its own, a tile shows a part of the ring when the tile of the light hides the light.
+fn rowOfLight(lon: f64, lat: f64, z: u8, tb: [4]f64) ?[4]f64 {
+    if (lat >= tb[1] and lat <= tb[3]) return null;
+    const n: f64 = @floatFromInt(@as(u64, 1) << @intCast(z));
+    const y = @floor(tile.lonLatToWorld(lon, lat)[1] * n);
+    if (!(y >= 0 and y < n)) return null;
+    return tile.tileBoundsLonLat(z, 0, @intFromFloat(y));
 }
 
 /// True when `scamin` hides an object at each scale of a tile below the band of its
@@ -1732,6 +1755,7 @@ const Meta = struct {
     radar_over: bool = false, // that line is under the radar, and this one over it
     safety_over: ?rs.SafetyEdge = null, // the safety contour that hides this part
     figure: bool = false, // a line that is a light figure (rs.FeatureMeta.figure)
+    gate_lat: ?f64 = null, // the latitude for its vz (rs.FeatureMeta.gate_lat)
 };
 
 test "appendMeta gives the dates of an object, and none for a range with no order" {
@@ -2058,7 +2082,11 @@ fn appendMeta(a: Allocator, props: *std.ArrayList(mvt.Prop), m: Meta) !void {
     if (m.cell.len > 0) try props.append(a, .{ .key = "cell", .value = .{ .string = m.cell } });
     if (m.lnam.len > 0) try props.append(a, .{ .key = "LNAM", .value = .{ .string = m.lnam } });
     if (m.lnam_refs.len > 0) try props.append(a, .{ .key = "LNAM_REFS", .value = .{ .string = m.lnam_refs } });
-    if (m.scamin) |sc| try props.append(a, .{ .key = "scamin", .value = .{ .int = sc } });
+    if (m.scamin) |sc| {
+        try props.append(a, .{ .key = "scamin", .value = .{ .int = sc } });
+        if (m.gate_lat) |lat| if (sc > 0)
+            try props.append(a, .{ .key = "vz", .value = .{ .float = @floatCast(style.scaminDisplayZoom(@floatFromInt(sc), lat)) } });
+    }
     if (m.fit_scale) |n| try props.append(a, .{ .key = "fit_scale", .value = .{ .int = n } });
     if (m.fit_scale_turned) |n| try props.append(a, .{ .key = "fit_scale_turned", .value = .{ .int = n } });
     // bnd/pts are emitted only for the style-variant passes (0/1); the common case
@@ -3736,6 +3764,7 @@ fn processFeatureParsed(a: Allocator, cell: s57.Cell, f: s57.Feature, fi: usize,
         .pts = pts,
         .sect = sect,
         .danger = danger,
+        .gate_lat = opts.gate_lat,
     };
 
     // ── Point features ──────────────────────────────────────────────────────────
@@ -5114,12 +5143,7 @@ fn appendCellFeatures(
     // window the geometry is generalized to what the display can resolve; inside
     // it nothing changes (see detailAt).
     const detail = detailAt(z, cell.params.cscl);
-    // The scale of the tile at the zoom after it, so no display with the scale minimum on
-    // shows an object that is limited to less.
-    const far_below: f64 = if (z < subband_floor)
-        @import("style").scaminGateK(@max(@abs(tb[1]), @abs(tb[3]))) / @as(f64, @floatFromInt(@as(u64, 1) << @intCast(z))) / 2.0
-    else
-        0;
+    const far_below: f64 = if (z < subband_floor) farBelow(tb, z) else 0;
     const far_out = farOut(cell.span, cell.span_lat, z, z < subband_floor);
     if (cell.cancelled and opts.only_fi == null and !(opts.limited orelse false)) try emitCancelledStripes(a, surf);
     // The box of a feature must touch this one, or that of the lights.
@@ -5153,6 +5177,10 @@ fn appendCellFeatures(
         fopts.detail = detail;
         fopts.far_below = far_below;
         fopts.leaves_far = !cell.native;
+        if (f.objl == 75 and f.prim == 1) if (cell.pointGeometry(f)) |pg| if (rowOfLight(pg.lon(), pg.lat(), z, tb)) |row| {
+            if (far_below > 0) fopts.far_below = farBelow(row, z);
+            fopts.gate_lat = (row[1] + row[3]) * 0.5;
+        };
         // Far below its scale a chart of S-57 has only what must show at each scale.
         if (!cell.native) switch (far_out) {
             .all => {},

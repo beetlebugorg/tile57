@@ -126,3 +126,83 @@ test "a buoy exactly on the line between two charts is in the composed tiles and
         try testing.expectEqual(0, lost);
     }
 }
+
+/// How many figure lines of lights a tile has in each layer, and the zoom of their SCAMIN.
+const Rings = struct {
+    near: usize = 0,
+    far: usize = 0,
+    vz: ?f64 = null,
+
+    fn of(a: std.mem.Allocator, src: *tile57.compose.ComposeSource, z: u8, x: u32, y: u32) !Rings {
+        var out = Rings{};
+        const raw = (try src.tile(a, z, x, y)).tile orelse return out;
+        for (try tile57.mlt.decode(a, raw)) |layer| for (layer.features) |f| {
+            var mark = false;
+            var vz: ?f64 = null;
+            for (f.properties) |p| {
+                if (std.mem.eql(u8, p.key, "figure")) mark = true;
+                if (std.mem.eql(u8, p.key, "vz")) vz = p.value.float;
+            }
+            if (!mark) continue;
+            if (std.mem.eql(u8, layer.name, "far-lines")) out.far += 1 else out.near += 1;
+            out.vz = vz;
+        };
+        return out;
+    }
+};
+
+// The limits of an object go by the latitude of its tile, and in the north two rows of
+// tiles differ much. The upper one had a part of the ring when the lower one, which has
+// the light, hid the light: the ring ended at a straight line.
+test "a ring of a light in the north shows on both sides of the edge of a tile, or on none" {
+    tile57.portray.setQuiet(true);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const lon = -146.5;
+    const edge = tile.tileBoundsLonLat(5, 2, 9)[3];
+    const lat = edge - 0.004;
+    var wrong: usize = 0;
+    var shown: usize = 0;
+    var hidden: usize = 0;
+    for ([_][]const u8{ "200000", "350000", "499999", "700000", "999999", "1400000", "3000000" }, 0..) |scamin, i| {
+        const name = try std.fmt.allocPrint(a, "TS3RNG0{d}.000", .{i});
+        var b = try enc.Builder.init(a, .{ .dsnm = name, .isdt = "20261231", .params = .{ .cscl = 180_000 } });
+        const ring = [_]enc.Point{ .{ .lon = lon - 1, .lat = edge - 1 }, .{ .lon = lon + 1, .lat = edge - 1 }, .{ .lon = lon + 1, .lat = edge + 1 }, .{ .lon = lon - 1, .lat = edge + 1 }, .{ .lon = lon - 1, .lat = edge - 1 } };
+        _ = try b.area(try b.objectCode("M_COVR"), &.{&ring}, &.{.{ .code = try b.attributeCode("CATCOV"), .value = "1" }});
+        _ = try b.area(try b.objectCode("DEPARE"), &.{&ring}, &.{ .{ .code = try b.attributeCode("DRVAL1"), .value = "5" }, .{ .code = try b.attributeCode("DRVAL2"), .value = "10" } });
+        _ = try b.point(try b.objectCode("LIGHTS"), .{ .lon = lon, .lat = lat }, &.{
+            .{ .code = try b.attributeCode("COLOUR"), .value = "3" },
+            .{ .code = try b.attributeCode("LITCHR"), .value = "2" },
+            .{ .code = try b.attributeCode("SECTR1"), .value = "100" },
+            .{ .code = try b.attributeCode("SECTR2"), .value = "260" },
+            .{ .code = try b.attributeCode("SCAMIN"), .value = scamin },
+        });
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const path = try std.fs.path.join(a, &.{ ".zig-cache", "tmp", &tmp.sub_path, name });
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = try b.write(a, null) });
+        const pm = (try tile57.bake.chartBytes(path, null)) orelse return error.ChartLost;
+        defer tile57.freeBytes(pm);
+        const chart: *tile57.Chart = try .openBytes(try a.dupe(u8, pm), .pmtiles, null);
+        defer chart.deinit();
+        const archives = [_]tile57.compose.ChartArchive{.{ .reader = chart.pmtilesReader().?, .cov = chart.decodedCoverage().? }};
+        const src = (try tile57.compose.ComposeSource.open(testing.allocator, &archives, null)) orelse return error.NoCoverage;
+        defer src.deinit();
+        for (5..12) |zoom| {
+            const z: u8 = @intCast(zoom);
+            const home = tile.tileAt(lon, lat, z);
+            const below = try Rings.of(a, src, z, home.x, home.y);
+            const above = try Rings.of(a, src, z, home.x, home.y - 1);
+            if (below.near + below.far > 0) shown += 1 else hidden += 1;
+            const same = (below.near > 0) == (above.near > 0) and (below.far > 0) == (above.far > 0) and
+                (below.vz == null) == (above.vz == null) and @abs((below.vz orelse 0) - (above.vz orelse 0)) < 1e-4;
+            if (same) continue;
+            std.debug.print("SCAMIN {s}, zoom {d}: with the light {any}, north of it {any}\n", .{ scamin, z, below, above });
+            wrong += 1;
+        }
+    }
+    try testing.expect(shown > 0 and hidden > 0);
+    try testing.expectEqual(0, wrong);
+}
