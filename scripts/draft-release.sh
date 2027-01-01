@@ -7,7 +7,8 @@
 # draft that the public does not see. It makes no tag and pushes nothing.
 #
 # Usage:
-#   scripts/draft-release.sh build VERSION       makes the files that this computer can make
+#   scripts/draft-release.sh build VERSION       makes the files that this computer can make,
+#                                                in a fresh checkout of the commit
 #   scripts/draft-release.sh check VERSION       looks whether all are there, and shows them
 #   scripts/draft-release.sh send VERSION POST   puts them into the draft
 #
@@ -15,6 +16,9 @@
 # zig-out/draft/VERSION. Linux makes those of Linux and Windows, and a Mac with
 # Apple silicon those of the Mac. Copy the files of the other computer there, and
 # add the lines of its made.txt. All must come from one commit.
+#
+# Who builds also posts the lines of made.txt, and who sends compares them, so nobody
+# changes a file on its way.
 #
 # WITHOUT="NAME ..." leaves files out on purpose. Each draft needs its own typed
 # yes of the owner, and POST is the number of the post where it stands.
@@ -151,8 +155,19 @@ send() {
   echo "the draft $tag is at https://github.com/$repo/releases, by the yes in >>$post"
 }
 
+# Builds in a fresh checkout of the commit, which goes away at the end. A file that is
+# in no commit, such as a note or a damaged package of zig-pkg, gets into no package so.
+build_fresh() {
+  mkdir -p "$top/zig-out/draft"
+  work=$(mktemp -d "$top/zig-out/draft/build.XXXXXX")
+  trap 'git -C "$top" worktree remove --force "$work"' EXIT
+  git -c core.hooksPath=/dev/null worktree add --quiet --detach "$work" "$commit"
+  cd "$work"
+  build
+}
+
 case $step in
-  build) build ;;
+  build) build_fresh ;;
   check) check ;;
   send) check; send ;;
 esac

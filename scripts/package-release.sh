@@ -34,8 +34,12 @@ cp "$root/LICENSE" "$root/THIRD_PARTY_LICENSES.md" "$root/README.md" "$stage/"
 
 cd "$out"
 case "$target" in
-  *windows*) rm -f "$name.zip" && zip -qr "$name.zip" "$name" ;;
-  *) tar czf "$name.tar.gz" "$name" ;;
+  *windows*) rm -f "$name.zip" && zip -qrX "$name.zip" "$name" ;;
+  # Without the name of who built it. The tar of macOS has other words for that.
+  *)
+    owner=(--owner=0 --group=0)
+    if tar --version | grep -q bsdtar; then owner=(--uid 0 --gid 0 --uname '' --gname ''); fi
+    tar -c -z -f "$name.tar.gz" "${owner[@]}" "$name" ;;
 esac
 
 # The same payload under /usr, for `apt install ./tile57_*.deb`. There is no
