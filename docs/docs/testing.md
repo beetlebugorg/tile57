@@ -7,7 +7,7 @@ You help most when you look at water that you know. Our tests compare tile57 wit
 
 ## Draw your chart
 
-1. Download 1.0.0-beta1 from the [releases](https://github.com/beetlebugorg/tile57/releases) ([Installation](installation.md#download-the-program)). Homebrew still installs 0.4.0. `tile57 version` prints which one you have.
+1. Download 1.0.0-prebeta1 from the [releases](https://github.com/beetlebugorg/tile57/releases). [Installation](installation.md#download-the-program) has the commands: write `version=1.0.0-prebeta1` in them in place of `version=0.4.0`. Homebrew still installs 0.4.0. `tile57 version` prints which one you have.
 2. Get the chart of your harbor from the [ENC charts of NOAA](https://charts.noaa.gov/ENCs/ENCs.shtml), and unzip it.
 3. Open a terminal in the folder of the chart, such as `ENC_ROOT/US5MD1MC`. Keep the updates (`.001` and after) beside the `.000` file, because tile57 applies them too.
 4. Draw it. Put your own chart and place in this command. After `--view` come the longitude, the latitude, and the zoom. West is negative and east is positive, so nearly all of America is negative:
@@ -16,7 +16,9 @@ You help most when you look at water that you know. Our tests compare tile57 wit
 tile57 png US5MD1MC.000 --view -76.47,38.965,15 --soundings --feet --size 1400x1000 -o my-harbor.png
 ```
 
-Leave out `--feet` for depths in meters. Did you bake charts with an older version? Bake them again, because an old one keeps its old faults.
+Leave out `--feet` for depths in meters. The safety contour starts at 30 m, so a whole harbor can have the colors of shallow water. For a contour of 10 m, add `--safety 10 --safety-depth 10`.
+
+Did you bake charts with an older version? Bake them again, because an old one keeps its old faults.
 
 ## Compare it with another chart
 
@@ -31,4 +33,4 @@ Lay the picture beside a paper chart, or beside the chart in another program. Th
 
 ## Report what you find
 
-Open a [bug report](https://github.com/beetlebugorg/tile57/issues/new?template=bug.yml), one for each fault. Its form asks for the version, the name of the chart, and the command. Add the place, and what the other chart shows there. A danger that is missing, or a depth that is too deep, comes first with us.
+Did somebody send you the file? Then tell that person. If you downloaded it yourself, open a [bug report](https://github.com/beetlebugorg/tile57/issues/new?template=bug.yml), one for each fault. Its form asks for the version, the name of the chart, and the command. Add the place, and what the other chart shows there. A danger that is missing, or a depth that is too deep, comes first with us.
