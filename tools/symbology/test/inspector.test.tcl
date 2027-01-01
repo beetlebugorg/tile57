@@ -156,7 +156,7 @@ test inspector-2.3 {another row changes the attributes, the mark, and the panel}
 
 test inspector-2.4 {a mariner setting changes the drawing of the picked feature and the picture} -body {
     set before [insptest::draws]
-    symbology::state::set mariner {safety_contour 2 deep_contour 2 shallow_contour 1}
+    symbology::state::set mariner {safety_contour 2 deep_contour 2 shallow_contour 1 four_shade_water 1}
     insptest::settle
     list [expr {[insptest::draws] ne $before}] [insptest::shown error] \
         [string match {chart *} [lindex $symbology::shell::lastcall 0]]

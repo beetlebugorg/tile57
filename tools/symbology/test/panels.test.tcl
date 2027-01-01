@@ -361,7 +361,7 @@ test dbg-4.1 {the safety contour changes the fill of a depth area, and its patte
     lappend out [dbgtest::column #0] [lindex [dbgtest::column notes] 0] \
         [lindex [dbgtest::column notes] 1] \
         [$dbgtest::F.bar.tabs tab $dbgtest::F.bar.tabs.instructions -text]
-} -cleanup dbgtest::end -result {{DEPMS DIAMOND1} {DEPMD DIAMOND1} {● DEPMS → DEPMD} {● removed; Hidden: the shallow water pattern is off} {Instructions (2 changed)}}
+} -cleanup dbgtest::end -result {{DEPVS DIAMOND1} {DEPDW DIAMOND1} {● DEPVS → DEPDW} {● removed; Hidden: the shallow water pattern is off} {Instructions (2 changed)}}
 
 test dbg-4.7 {the status bar says what changed} -body {
     dbgtest::start d1
@@ -370,7 +370,7 @@ test dbg-4.7 {the status bar says what changed} -body {
     dbg::feature l1
     dbg::Change show_light_descriptions 0
     lappend out [string match {The drawing changed: text Fl(2)* hides.} [symbology::state::get status]]
-} -cleanup dbgtest::end -result {{The drawing changed: area fill DEPMS → DEPMD; pattern DIAMOND1 removed.} 1}
+} -cleanup dbgtest::end -result {{The drawing changed: area fill DEPVS → DEPDW; pattern DIAMOND1 removed.} 1}
 
 test dbg-4.2 {the same result from the page keeps the marks} -body {
     dbgtest::start d1
@@ -379,7 +379,7 @@ test dbg-4.2 {the same result from the page keeps the marks} -body {
         -rerun [list engine::dbgPortray $dbgtest::chart]
     update
     lindex [dbgtest::column notes] 0
-} -cleanup dbgtest::end -result {● DEPMS → DEPMD}
+} -cleanup dbgtest::end -result {● DEPVS → DEPDW}
 
 test dbg-4.8 {an edit that keeps the drawing takes the marks away} -body {
     dbgtest::start d1
@@ -421,7 +421,7 @@ test dbg-4.4 {Right and Left change the selected setting, and Return goes to its
     lappend out [symbology::state::get mariner]
     dbgtest::key Return
     lappend out [expr {[focus] eq "$dbgtest::F.mariner.bar.box.w"}]
-} -cleanup dbgtest::end -result {{safety_contour 11} {11 m  ●} {} 1}
+} -cleanup dbgtest::end -result {{safety_contour 31} {31 m  ●} {} 1}
 
 test dbg-4.5 {a bad number in the field keeps the setting} -body {
     dbgtest::start d1
@@ -431,7 +431,7 @@ test dbg-4.5 {a bad number in the field keeps the setting} -body {
     dbg::Apply
     list [symbology::state::get mariner] $dbg::value \
         [symbology::state::get status]
-} -cleanup dbgtest::end -result {{} 10 {Safety contour must be a number of metres, 0 or more.}}
+} -cleanup dbgtest::end -result {{} 30 {Safety contour must be a number of metres, 0 or more.}}
 
 test dbg-4.6 {"All defaults" empties the settings} -body {
     dbgtest::start d1
@@ -452,10 +452,10 @@ test dbg-4.6 {"All defaults" empties the settings} -body {
 test dbg-4.9 {an isolated danger is hidden in the panel when the engine draws none} -body {
     set out {}
     foreach mariner {
-        {show_isolated_dangers_shallow 1 display_standard 0 display_other 0}
-        {show_isolated_dangers_shallow 1 display_base 0 display_other 0}
-        {show_isolated_dangers_shallow 0 display_standard 0 display_other 0}
-        {show_isolated_dangers_shallow 0 display_base 0 display_other 0}
+        {safety_contour 10 safety_depth 10 show_isolated_dangers_shallow 1 display_standard 0 display_other 0}
+        {safety_contour 10 safety_depth 10 show_isolated_dangers_shallow 1 display_base 0 display_other 0}
+        {safety_contour 10 safety_depth 10 show_isolated_dangers_shallow 0 display_standard 0 display_other 0}
+        {safety_contour 10 safety_depth 10 show_isolated_dangers_shallow 0 display_base 0 display_other 0}
     } {
         set spec $dbgtest::danger
         set at [list -spec $spec -at {-76.49 38.91} -mariner $mariner]
