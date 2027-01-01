@@ -4,7 +4,7 @@ What is new in tile57, for the people who use it. The entries of the next releas
 
 ## Unreleased
 
-This is the first beta of tile57 1.0.0. tile57 reads nautical charts in the formats S-57 and S-101, and draws them on a web page, in your own program, or on paper. This beta is about one question: does it draw the chart right?
+This is a test version before the first beta of tile57 1.0.0. tile57 reads nautical charts in the formats S-57 and S-101, and draws them on a web page, in your own program, or on paper. It is about one question: does it draw the chart right?
 
 > [!IMPORTANT]
 > **Bake your charts again after the update, and make your map styles again.** Many of the repairs are in the baked files. Charts from 0.4.0 keep its faults, and two of them can hide a danger: shallow water could have the color of deep water, and the sign of a rock or a wreck could be missing.
@@ -12,6 +12,7 @@ This is the first beta of tile57 1.0.0. tile57 reads nautical charts in the form
 **What is new since 0.4.0**
 
 - **Fewer dangers get lost.** We repaired cases where a wreck, a rock, or a shoal lost its sign far out, at the edge of a chart, or when its depth is unknown.
+- **No piece of an area is missing where two charts meet.** Where their borders lie very close together, a piece could be gone.
 - **The released rules.** tile57 draws by the S-101 Portrayal Catalogue 2.1.0 of the IHO, and no longer by a draft.
 - **It tells you what is wrong with a chart.** A missing update is reported, a withdrawn chart is marked as cancelled, and damaged chart files are refused or reported.
 - **On NOAA charts made in feet, soundings and contours show the feet of the paper chart.** Before, they could read one foot too shallow. A rock, a wreck, or a dredged area still can.
@@ -24,7 +25,8 @@ This is the first beta of tile57 1.0.0. tile57 reads nautical charts in the form
 
 **What does not work yet**
 
-- **Do not navigate with it.** tile57 is not certified, and this is a beta.
+- **Do not navigate with it.** tile57 is not certified, and this is a test version.
+- The Windows programs are not signed, so Windows can show a warning.
 - Encrypted charts (S-63) do not open.
 - S-101 charts of an older edition can show some objects as question marks.
 - The lines of a light sector have a fixed length. They cannot reach as far as the light does.
@@ -47,7 +49,9 @@ This is the first beta of tile57 1.0.0. tile57 reads nautical charts in the form
 
 **Get it, and tell us what you see**
 
-Download it from the [releases](https://github.com/beetlebugorg/tile57/releases). Homebrew still installs 0.4.0. Then [test tile57 on your own water](https://beetlebug.org/tile57/testing/): draw the chart of your harbor, compare it with another chart, and report what differs.
+The files are in the draft release on GitHub, for the testers only. Homebrew still installs 0.4.0. Then [test tile57 on your own water](https://beetlebug.org/tile57/testing/): draw the chart of your harbor, compare it with another chart, and report what differs.
+
+The code of tile57 has the [MIT license](https://github.com/beetlebugorg/tile57/blob/main/LICENSE). That license does not cover the S-101 Portrayal Catalogue in it, which is © IHO.
 
 **Everything that changed** follows, and it is also [on the website](https://beetlebug.org/tile57/changelog/).
 
