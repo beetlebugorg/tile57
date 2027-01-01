@@ -1,8 +1,6 @@
 # Raster charts
 
-![An ENC drawn over a satellite raster chart at the Golden Gate](img/raster-over-chart.webp)
-
-The picture shows an ENC over a satellite raster chart. Where the raster chart has coverage, the ENC does not draw its depth and land fills. It keeps the data that a picture cannot show: the depth contours, the traffic separation, the buoys, the lights, the soundings, and the labels ([Chart over picture](#chart-over-picture)).
+An ENC can lie over a raster chart, such as a satellite picture. Where the raster chart has coverage, the ENC does not draw its depth and land fills. It keeps the data that a picture cannot show: the depth contours, the traffic separation, the buoys, the lights, the soundings, and the labels ([Chart over picture](#chart-over-picture)).
 
 A raster chart is a chart of pictures. Examples are satellite images that a mariner supplies as MBTiles, the chart of another vendor as tiles, and an RNC from a BSB/KAP sheet.
 
