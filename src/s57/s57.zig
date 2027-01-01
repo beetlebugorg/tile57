@@ -755,6 +755,10 @@ test "lnamHex matches the GDAL form" {
 
 /// One VRPT pointer. The full list is retained so a VRPC-controlled partial modify
 /// (.001+ update) is an indexed insert/delete/modify, not a wholesale replace.
+fn isNode(rcnm: u8) bool {
+    return rcnm == RCNM_VI or rcnm == RCNM_VC;
+}
+
 pub const VPtr = struct { rcid: u32, topi: u8 }; // TOPI 1=begin, 2=end, 3=left, 4=right
 
 pub const VectorRecord = struct {
@@ -1393,7 +1397,10 @@ pub const Cell = struct {
         for (f.refs) |ref| {
             const key = (@as(u64, ref.name.rcnm) << 32) | ref.name.rcid;
             if (self.nodes.get(key)) |p| return p; // exact (RCNM,RCID) match
-            // RCID fallback (pointer RCNM absent/unknown): isolated node (VI) FIRST,
+            // A pointer that names a kind of node means that node only. The number of a
+            // node is its own for each kind, so the other kind is another place.
+            if (isNode(ref.name.rcnm)) continue;
+            // RCID fallback (the pointer names no kind of node): isolated node (VI) FIRST,
             // then connected (VC) — matching the oracle's getNode order, since an
             // isolated node holds the SG3D for a multipoint SOUNDG. nodeCoord() is
             // VC-first (edge endpoints are connected nodes), so the point path can't
@@ -1411,7 +1418,8 @@ pub const Cell = struct {
     pub fn pointQuapos(self: Cell, f: Feature) i32 {
         if (self.node_quapos.count() == 0) return 0;
         for (f.refs) |ref| {
-            for ([_]u8{ ref.name.rcnm, RCNM_VI, RCNM_VC }) |rcnm| {
+            const kinds = [_]u8{ ref.name.rcnm, RCNM_VI, RCNM_VC };
+            for (kinds[0..if (isNode(ref.name.rcnm)) 1 else 3]) |rcnm| {
                 const key = vkey.of(rcnm, ref.name.rcid);
                 if (self.nodes.contains(key)) return self.node_quapos.get(key) orelse 0;
             }
@@ -2477,6 +2485,8 @@ fn mergeFile(
     comf: f64,
     somf: f64,
     is_update: bool,
+    /// Spatial records that an update deleted below an object that stays (`keepInUse`).
+    kept: *std.AutoHashMap(u64, void),
 ) !void {
     var fu = Undo(Feature).init(feats, fidx);
     var vu = Undo(VectorRecord).init(vecs, vidx);
@@ -2493,6 +2503,13 @@ fn mergeFile(
     var it = iso.iterateStrict(bytes);
     const ddr = (try it.next()) orelse return error.NotADDR;
     if (ddr.leader.leader_id != 'L') return error.NotADDR;
+
+    // The spatial records that this file deletes, with their slots.
+    var gone = std.AutoHashMap(u64, usize).init(vidx.allocator);
+    defer gone.deinit();
+    // The records to which this file gives a place, when a kept one is there.
+    var placed = std.AutoHashMap(u64, void).init(vidx.allocator);
+    defer placed.deinit();
 
     var fbuf: iso.FieldBuf = .{};
     while (try it.nextFields(&fbuf)) |rec| {
@@ -2512,13 +2529,17 @@ fn mergeFile(
             const ruin: u8 = if (is_update) vrid[7] else 1;
             const key = vkey.of(rcnm, rcid);
             if (is_update) try vu.save(key);
+            if (kept.count() > 0 and (ruin == 1 or flds.vrpt != null)) try placed.put(key, {});
 
             if (ruin == 2) { // delete
                 // Drop the index entry too (not just tombstone the slot): the oracle
                 // removes the record from its map, so a later re-INSERT of the same key
                 // appends a fresh record at the end (rather than reviving this slot in
                 // place) and a MODIFY-after-delete finds nothing.
-                if (vidx.fetchRemove(key)) |kv| try vecs.deleted.append(a, kv.value);
+                if (vidx.fetchRemove(key)) |kv| {
+                    try vecs.deleted.append(a, kv.value);
+                    if (is_update) try gone.put(key, kv.value);
+                }
                 continue;
             }
             var v = VectorRecord{ .rcnm = rcnm, .rcid = rcid, .points = &.{}, .soundings = &.{} };
@@ -2604,6 +2625,7 @@ fn mergeFile(
             // but never keys the update index.
             const key = vkey.of(f.rcnm, f.rcid);
             if (is_update) try fu.save(key);
+            if (kept.count() > 0 and (ruin == 1 or flds.fspt != null)) try placed.put(key, {});
             if (flds.foid) |fo| f.foid = foidKey(fo);
 
             if (ruin == 2) {
@@ -2668,6 +2690,97 @@ fn mergeFile(
             }
         }
     }
+    if (placed.count() > 0) try checkKept(kept, &placed, feats, vecs, vidx);
+    if (gone.count() > 0) try keepInUse(&gone, kept, feats, vecs, vidx);
+}
+
+/// An update can delete the geometry of an object and keep the object. The object then
+/// stays at its last place: without this a danger went off the chart with no word.
+/// S-64 2.2.3 has such an update, and wants its other changes in the chart.
+/// `gone` has the spatial records that the update deletes. Its other changes are done.
+fn keepInUse(gone: *const std.AutoHashMap(u64, usize), kept: *std.AutoHashMap(u64, void), feats: *const Records(Feature), vecs: *Records(VectorRecord), vidx: *std.AutoHashMap(u64, usize)) !void {
+    const gpa = gone.allocator;
+    var back = std.ArrayList(u64).empty;
+    defer back.deinit(gpa);
+
+    var dead = std.AutoHashMap(usize, void).init(gpa);
+    defer dead.deinit();
+    for (feats.deleted.items) |i| try dead.put(i, {});
+    for (feats.rows.items, 0..) |f, i| {
+        if (dead.contains(i)) continue;
+        for (f.refs) |ref| {
+            const key = vkey.of(ref.name.rcnm, ref.name.rcid);
+            // A record that the update put in again is not gone.
+            if (gone.contains(key) and !vidx.contains(key)) try back.append(gpa, key);
+        }
+    }
+    try restore(back.items, gone, kept, vecs, vidx);
+
+    // An edge keeps its ends. The pointer of an edge has no kind here: nodeCoord takes a
+    // connected node first.
+    back.clearRetainingCapacity();
+    var live = vidx.valueIterator();
+    while (live.next()) |slot| {
+        const v = vecs.rows.items[slot.*];
+        if (v.rcnm != RCNM_VE) continue;
+        for ([_]u32{ v.begin_node, v.end_node }) |n| {
+            if (n == 0 or vidx.contains(vkey.of(RCNM_VC, n))) continue;
+            if (gone.contains(vkey.of(RCNM_VC, n))) {
+                try back.append(gpa, vkey.of(RCNM_VC, n));
+            } else if (gone.contains(vkey.of(RCNM_VI, n)) and !vidx.contains(vkey.of(RCNM_VI, n))) {
+                try back.append(gpa, vkey.of(RCNM_VI, n));
+            }
+        }
+    }
+    try restore(back.items, gone, kept, vecs, vidx);
+}
+
+/// Take back the deletion of these records. A key can be there twice.
+fn restore(keys: []const u64, gone: *const std.AutoHashMap(u64, usize), kept: *std.AutoHashMap(u64, void), vecs: *Records(VectorRecord), vidx: *std.AutoHashMap(u64, usize)) !void {
+    for (keys) |key| {
+        if (vidx.contains(key)) continue;
+        const slot = gone.get(key).?;
+        try vidx.put(key, slot);
+        try kept.put(key, {});
+        // This file deleted the record, so its slot is near the end.
+        var i = vecs.deleted.items.len;
+        while (i > 0) {
+            i -= 1;
+            if (vecs.deleted.items[i] == slot) break;
+        }
+        _ = vecs.deleted.orderedRemove(i);
+    }
+}
+
+/// A new record can take the number of a kept one. An object that had the kept one, and
+/// gets no place from the update, would then move to the place of another object.
+/// `placed` has the records that the update puts in, or to which it gives pointers.
+fn checkKept(kept: *std.AutoHashMap(u64, void), placed: *const std.AutoHashMap(u64, void), feats: *const Records(Feature), vecs: *const Records(VectorRecord), vidx: *const std.AutoHashMap(u64, usize)) !void {
+    const gpa = placed.allocator;
+    var again = std.AutoHashMap(u64, void).init(gpa);
+    defer again.deinit();
+    var keys = kept.keyIterator();
+    while (keys.next()) |k| if (placed.contains(k.*)) try again.put(k.*, {});
+    if (again.count() == 0) return;
+
+    var live = vidx.iterator();
+    while (live.next()) |e| {
+        const v = vecs.rows.items[e.value_ptr.*];
+        if (v.rcnm != RCNM_VE or placed.contains(e.key_ptr.*)) continue;
+        for ([_]u32{ v.begin_node, v.end_node }) |n| {
+            const node = vkey.of(RCNM_VC, n);
+            if (n != 0 and again.contains(if (vidx.contains(node)) node else vkey.of(RCNM_VI, n))) return error.PlaceOfAnotherObject;
+        }
+    }
+    var dead = std.AutoHashMap(usize, void).init(gpa);
+    defer dead.deinit();
+    for (feats.deleted.items) |i| try dead.put(i, {});
+    for (feats.rows.items, 0..) |f, i| {
+        if (dead.contains(i) or placed.contains(vkey.of(f.rcnm, f.rcid))) continue;
+        for (f.refs) |ref| if (again.contains(vkey.of(ref.name.rcnm, ref.name.rcid))) return error.PlaceOfAnotherObject;
+    }
+    keys = again.keyIterator();
+    while (keys.next()) |k| _ = kept.remove(k.*);
 }
 
 /// The identity and coordinate factors an update file declares, read before it
@@ -2851,6 +2964,8 @@ pub fn parseCellResults(gpa: Allocator, base_bytes: []const u8, updates: []const
     defer fidx.deinit();
     var vidx = std.AutoHashMap(u64, usize).init(gpa);
     defer vidx.deinit();
+    var kept = std.AutoHashMap(u64, void).init(gpa);
+    defer kept.deinit();
     if (nfeat_hint > 0) {
         try fidx.ensureTotalCapacity(@intCast(nfeat_hint));
         try feats.rows.ensureTotalCapacity(a, nfeat_hint);
@@ -2861,7 +2976,7 @@ pub fn parseCellResults(gpa: Allocator, base_bytes: []const u8, updates: []const
     }
 
     if (dsid.prof == 2) return error.UpdateAsBase;
-    try mergeFile(a, &feats, &fidx, &vecs, &vidx, base_bytes, comf, somf, false);
+    try mergeFile(a, &feats, &fidx, &vecs, &vidx, base_bytes, comf, somf, false, &kept);
     var cancelled = editionZero(dsid.edtn) and feats.rows.items.len == 0 and vecs.rows.items.len == 0;
     if (feats.rows.items.len == 0 and !cancelled) return error.NoFeatures;
     const missing_records = std.math.lossyCast(u32, stated -| (feats.rows.items.len + vecs.rows.items.len));
@@ -2954,7 +3069,7 @@ pub fn parseCellResults(gpa: Allocator, base_bytes: []const u8, updates: []const
             continue;
         }
 
-        mergeFile(a, &feats, &fidx, &vecs, &vidx, u, comf, somf, true) catch {
+        mergeFile(a, &feats, &fidx, &vecs, &vidx, u, comf, somf, true, &kept) catch {
             stopped = true;
             continue;
         };
@@ -3418,12 +3533,14 @@ test "update DELETE by bare FRID (no FOID) removes the base feature" {
     var vecs: Records(VectorRecord) = .{};
     var vidx = std.AutoHashMap(u64, usize).init(gpa);
     defer vidx.deinit();
+    var kept = std.AutoHashMap(u64, void).init(gpa);
+    defer kept.deinit();
 
-    try mergeFile(a, &feats, &fidx, &vecs, &vidx, base.items, 1, 1, false);
+    try mergeFile(a, &feats, &fidx, &vecs, &vidx, base.items, 1, 1, false, &kept);
     try std.testing.expectEqual(@as(usize, 1), feats.rows.items.len);
     try std.testing.expectEqual(0, feats.deleted.items.len);
 
-    try mergeFile(a, &feats, &fidx, &vecs, &vidx, upd.items, 1, 1, true);
+    try mergeFile(a, &feats, &fidx, &vecs, &vidx, upd.items, 1, 1, true, &kept);
     try std.testing.expectEqual(0, feats.finish().len); // deleted — must not survive
 }
 
@@ -3467,9 +3584,11 @@ test "update MODIFY merges the attribute delta onto the base set" {
     var vecs: Records(VectorRecord) = .{};
     var vidx = std.AutoHashMap(u64, usize).init(gpa);
     defer vidx.deinit();
+    var kept = std.AutoHashMap(u64, void).init(gpa);
+    defer kept.deinit();
 
-    try mergeFile(a, &feats, &fidx, &vecs, &vidx, base.items, 1, 1, false);
-    try mergeFile(a, &feats, &fidx, &vecs, &vidx, upd.items, 1, 1, true);
+    try mergeFile(a, &feats, &fidx, &vecs, &vidx, base.items, 1, 1, false, &kept);
+    try mergeFile(a, &feats, &fidx, &vecs, &vidx, upd.items, 1, 1, true, &kept);
 
     const f = feats.rows.items[0];
     try std.testing.expectEqualStrings("1", f.attr(4).?); // BOYSHP survives the update
@@ -3937,11 +4056,13 @@ test "a spatial MODIFY carrying ATTV updates QUAPOS" {
     var vecs: Records(VectorRecord) = .{};
     var vidx = std.AutoHashMap(u64, usize).init(gpa);
     defer vidx.deinit();
+    var kept = std.AutoHashMap(u64, void).init(gpa);
+    defer kept.deinit();
 
-    try mergeFile(a, &feats, &fidx, &vecs, &vidx, base.items, 1, 1, false);
+    try mergeFile(a, &feats, &fidx, &vecs, &vidx, base.items, 1, 1, false, &kept);
     try std.testing.expectEqual(@as(i32, 1), vecs.rows.items[0].quapos);
 
-    try mergeFile(a, &feats, &fidx, &vecs, &vidx, upd.items, 1, 1, true);
+    try mergeFile(a, &feats, &fidx, &vecs, &vidx, upd.items, 1, 1, true, &kept);
     try std.testing.expectEqual(@as(i32, 4), vecs.rows.items[0].quapos);
 
     // An update with no ATTV leaves the value alone.
@@ -3950,7 +4071,7 @@ test "a spatial MODIFY carrying ATTV updates QUAPOS" {
     const vrid_mod2 = [_]u8{ 130, 0x77, 0x11, 0, 0, 3, 0, 3 };
     try iso.writeRecord(gpa, &upd2, 'L', &.{.{ .tag = "0000", .data = "0000;&   " }});
     try iso.writeRecord(gpa, &upd2, 'D', &.{.{ .tag = "VRID", .data = &vrid_mod2 }});
-    try mergeFile(a, &feats, &fidx, &vecs, &vidx, upd2.items, 1, 1, true);
+    try mergeFile(a, &feats, &fidx, &vecs, &vidx, upd2.items, 1, 1, true, &kept);
     try std.testing.expectEqual(@as(i32, 4), vecs.rows.items[0].quapos);
 
     // An ATTV holding only POSACC(401) revises positional accuracy and omits
@@ -3961,7 +4082,7 @@ test "a spatial MODIFY carrying ATTV updates QUAPOS" {
     const attv_posacc = [_]u8{ 145, 1 } ++ "10".* ++ [_]u8{iso.UT};
     try iso.writeRecord(gpa, &upd3, 'L', &.{.{ .tag = "0000", .data = "0000;&   " }});
     try iso.writeRecord(gpa, &upd3, 'D', &.{ .{ .tag = "VRID", .data = &vrid_mod3 }, .{ .tag = "ATTV", .data = &attv_posacc } });
-    try mergeFile(a, &feats, &fidx, &vecs, &vidx, upd3.items, 1, 1, true);
+    try mergeFile(a, &feats, &fidx, &vecs, &vidx, upd3.items, 1, 1, true, &kept);
     try std.testing.expectEqual(@as(i32, 4), vecs.rows.items[0].quapos);
 
     // QUAPOS with the DEL tombstone removes the attribute. An absent QUAPOS
@@ -3972,7 +4093,7 @@ test "a spatial MODIFY carrying ATTV updates QUAPOS" {
     const attv_del = [_]u8{ 146, 1, 0x7f, iso.UT };
     try iso.writeRecord(gpa, &upd4, 'L', &.{.{ .tag = "0000", .data = "0000;&   " }});
     try iso.writeRecord(gpa, &upd4, 'D', &.{ .{ .tag = "VRID", .data = &vrid_mod4 }, .{ .tag = "ATTV", .data = &attv_del } });
-    try mergeFile(a, &feats, &fidx, &vecs, &vidx, upd4.items, 1, 1, true);
+    try mergeFile(a, &feats, &fidx, &vecs, &vidx, upd4.items, 1, 1, true, &kept);
     try std.testing.expectEqual(@as(i32, 0), vecs.rows.items[0].quapos);
 }
 
@@ -4019,6 +4140,133 @@ test "a broken update stops the chain and keeps the cell" {
     var ok = try parseCellWithUpdates(gpa, base.items, &.{up1.items});
     defer ok.deinit();
     try std.testing.expectEqual(@as(usize, 1), ok.updates_applied);
+}
+
+test "an object that stays keeps its place when an update deletes it" {
+    const gpa = std.testing.allocator;
+    const File = struct {
+        bytes: std.ArrayList(u8) = .empty,
+
+        const Rec = struct { vector: ?[2]u8 = null, feature: ?u8 = null, ruin: u8 = 1, at: ?i32 = null, ends: ?[2]u8 = null, to: ?[2]u8 = null };
+
+        fn of(recs: []const Rec) !@This() {
+            var f: @This() = .{};
+            const g = std.testing.allocator;
+            errdefer f.bytes.deinit(g);
+            try iso.writeRecord(g, &f.bytes, 'L', &.{.{ .tag = "0000", .data = "0000;&   " }});
+            for (recs) |r| {
+                var fields = std.ArrayList(iso.Field).empty;
+                defer fields.deinit(g);
+                const id = r.vector orelse [2]u8{ 100, r.feature.? };
+                const vrid = [_]u8{ id[0], id[1], 0, 0, 0, 1, 0, r.ruin };
+                const frid = [_]u8{ 100, id[1], 0, 0, 0, 1, 2, 86, 0, 1, 0, r.ruin }; // OBSTRN
+                try fields.append(g, if (r.vector != null) .{ .tag = "VRID", .data = &vrid } else .{ .tag = "FRID", .data = &frid });
+                var sg: [8]u8 = undefined;
+                if (r.at) |v| {
+                    std.mem.writeInt(i32, sg[0..4], v, .little);
+                    std.mem.writeInt(i32, sg[4..8], v, .little);
+                    try fields.append(g, .{ .tag = "SG2D", .data = &sg });
+                }
+                var vrpt: [18]u8 = undefined;
+                if (r.ends) |e| {
+                    vrpt = .{ RCNM_VC, e[0], 0, 0, 0, 255, 255, 1, 255, RCNM_VC, e[1], 0, 0, 0, 255, 255, 2, 255 };
+                    try fields.append(g, .{ .tag = "VRPT", .data = &vrpt });
+                }
+                var fspt: [8]u8 = undefined;
+                if (r.to) |n| {
+                    fspt = .{ n[0], n[1], 0, 0, 0, 255, 255, 255 };
+                    try fields.append(g, .{ .tag = "FSPT", .data = &fspt });
+                }
+                try iso.writeRecord(g, &f.bytes, 'D', fields.items);
+            }
+            return f;
+        }
+    };
+    const VI = RCNM_VI;
+    const VC = RCNM_VC;
+    const VE = RCNM_VE;
+    // Isolated node 1 and connected node 1 are two places. A danger is on the first.
+    // Feature 2 has edge 5, from connected node 1 to 2. Edge 6 belongs to nothing.
+    var base = try File.of(&.{
+        .{ .vector = .{ VI, 1 }, .at = 100 },
+        .{ .vector = .{ VC, 1 }, .at = 900 },
+        .{ .vector = .{ VC, 2 }, .at = 950 },
+        .{ .vector = .{ VC, 3 }, .at = 970 },
+        .{ .vector = .{ VE, 5 }, .ends = .{ 1, 2 } },
+        .{ .vector = .{ VE, 6 }, .ends = .{ 2, 3 } },
+        .{ .feature = 1, .to = .{ VI, 1 } },
+        .{ .feature = 2, .to = .{ VE, 5 } },
+    });
+    defer base.bytes.deinit(gpa);
+
+    const Case = struct { ups: []const []const File.Rec, results: []const UpdateResult, vectors: usize, features: usize = 2, at: ?f64 = null };
+    const cases = [_]Case{
+        // The object stays, and so does the record that it has. An edge keeps its end.
+        .{ .ups = &.{&.{.{ .vector = .{ VI, 1 }, .ruin = 2 }}}, .results = &.{.applied}, .vectors = 6, .at = 100 },
+        .{ .ups = &.{&.{ .{ .vector = .{ VE, 5 }, .ruin = 2 }, .{ .vector = .{ VC, 1 }, .ruin = 2 } }}, .results = &.{.applied}, .vectors = 6, .at = 100 },
+        .{ .ups = &.{&.{.{ .vector = .{ VC, 2 }, .ruin = 2 }}}, .results = &.{.applied}, .vectors = 6, .at = 100 },
+        // The object goes too, in this order or in the other one.
+        .{ .ups = &.{&.{ .{ .vector = .{ VI, 1 }, .ruin = 2 }, .{ .feature = 1, .ruin = 2 } }}, .results = &.{.applied}, .vectors = 5, .features = 1 },
+        .{ .ups = &.{&.{ .{ .feature = 1, .ruin = 2 }, .{ .vector = .{ VI, 1 }, .ruin = 2 } }}, .results = &.{.applied}, .vectors = 5, .features = 1 },
+        // The object gets another place, or the place comes back.
+        .{ .ups = &.{&.{ .{ .vector = .{ VI, 1 }, .ruin = 2 }, .{ .feature = 1, .ruin = 3, .to = .{ VC, 2 } } }}, .results = &.{.applied}, .vectors = 5, .at = 950 },
+        .{ .ups = &.{&.{ .{ .vector = .{ VI, 1 }, .ruin = 2 }, .{ .vector = .{ VI, 1 }, .at = 120 } }}, .results = &.{.applied}, .vectors = 6, .at = 120 },
+        // A later update uses the number for another place. The object does not go there.
+        .{ .ups = &.{ &.{.{ .vector = .{ VI, 1 }, .ruin = 2 }}, &.{.{ .vector = .{ VI, 1 }, .at = 500 }} }, .results = &.{ .applied, .damaged }, .vectors = 6, .at = 100 },
+        .{ .ups = &.{ &.{.{ .vector = .{ VC, 2 }, .ruin = 2 }}, &.{.{ .vector = .{ VC, 2 }, .at = 500 }} }, .results = &.{ .applied, .damaged }, .vectors = 6, .at = 100 },
+        // It may use it when the object goes, or when the update gives the object its place.
+        .{ .ups = &.{ &.{.{ .vector = .{ VI, 1 }, .ruin = 2 }}, &.{ .{ .vector = .{ VI, 1 }, .at = 500 }, .{ .feature = 1, .ruin = 2 } } }, .results = &.{ .applied, .applied }, .vectors = 6, .features = 1 },
+        .{ .ups = &.{ &.{.{ .vector = .{ VI, 1 }, .ruin = 2 }}, &.{ .{ .vector = .{ VI, 1 }, .at = 500 }, .{ .feature = 1, .ruin = 3, .to = .{ VI, 1 } } } }, .results = &.{ .applied, .applied }, .vectors = 6, .at = 500 },
+        // An update that fails takes its deletions back.
+        .{ .ups = &.{&.{ .{ .vector = .{ VI, 1 }, .ruin = 2 }, .{ .feature = 9, .ruin = 3 } }}, .results = &.{.damaged}, .vectors = 6, .at = 100 },
+    };
+    for (cases) |c| {
+        var files: [2]File = undefined;
+        var ups: [2][]const u8 = undefined;
+        var n: usize = 0;
+        defer for (files[0..n]) |*f| f.bytes.deinit(gpa);
+        for (c.ups) |recs| {
+            files[n] = try File.of(recs);
+            ups[n] = files[n].bytes.items;
+            n += 1;
+        }
+        var results: [2]UpdateResult = undefined;
+        var cell = try parseCellResults(gpa, base.bytes.items, ups[0..n], results[0..n]);
+        defer cell.deinit();
+        try std.testing.expectEqualSlices(UpdateResult, c.results, results[0..n]);
+        try std.testing.expectEqual(c.vectors, cell.vectors.len);
+        try std.testing.expectEqual(c.features, cell.features.len);
+        // The coordinates of the files are in their own units.
+        if (c.at) |at| try std.testing.expectApproxEqAbs(at, cell.pointGeometry(cell.features[0]).?.lat() * @as(f64, @floatFromInt(cell.params.comf)), 1e-3);
+    }
+}
+
+test "a point whose node is absent does not go to the other node with its number" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var nodes = std.AutoHashMap(u64, LonLat).init(a);
+    try nodes.put(vkey.of(RCNM_VC, 7), LonLat.init(1, 10));
+    var quapos: @FieldType(Cell, "node_quapos") = .{};
+    try quapos.put(a, vkey.of(RCNM_VC, 7), 4);
+    const cell = Cell{
+        .params = .{},
+        .vectors = &.{},
+        .features = &.{},
+        .nodes = nodes,
+        .edges = std.AutoHashMap(u32, usize).init(a),
+        .node_quapos = quapos,
+        .sounding_vecs = std.AutoHashMap(u64, usize).init(a),
+        .arena = std.heap.ArenaAllocator.init(a),
+    };
+    const refs = [_]SpatialRef{.{ .name = .{ .rcnm = RCNM_VI, .rcid = 7 }, .ornt = 1 }};
+    const f = Feature{ .rcnm = 100, .rcid = 1, .prim = 1, .objl = 86, .refs = &refs };
+    try std.testing.expectEqual(null, cell.pointGeometry(f));
+    try std.testing.expectEqual(0, cell.pointQuapos(f));
+    const other = [_]SpatialRef{.{ .name = .{ .rcnm = 0, .rcid = 7 }, .ornt = 1 }};
+    const g = Feature{ .rcnm = 100, .rcid = 1, .prim = 1, .objl = 86, .refs = &other };
+    try std.testing.expectEqual(10, cell.pointGeometry(g).?.lat());
+    try std.testing.expectEqual(4, cell.pointQuapos(g));
 }
 
 test "an update out of sequence or against another edition stops the chain" {
@@ -4364,8 +4612,10 @@ test "Undo restores both indices and original order on a late failure" {
     defer fidx.deinit();
     var vidx = std.AutoHashMap(u64, usize).init(gpa);
     defer vidx.deinit();
-    try mergeFile(a, &feats, &fidx, &vecs, &vidx, base.items, 1, 1, false);
-    try std.testing.expectError(error.ModifyMissingFeature, mergeFile(a, &feats, &fidx, &vecs, &vidx, edits.items, 1, 1, true));
+    var kept = std.AutoHashMap(u64, void).init(gpa);
+    defer kept.deinit();
+    try mergeFile(a, &feats, &fidx, &vecs, &vidx, base.items, 1, 1, false, &kept);
+    try std.testing.expectError(error.ModifyMissingFeature, mergeFile(a, &feats, &fidx, &vecs, &vidx, edits.items, 1, 1, true, &kept));
     try std.testing.expectEqual(2, feats.rows.items.len);
     try std.testing.expectEqual(1, vecs.rows.items.len);
     try std.testing.expectEqual(0, feats.deleted.items.len);
@@ -4379,7 +4629,7 @@ test "Undo restores both indices and original order on a late failure" {
     try std.testing.expectEqualStrings("A", feats.rows.items[1].attr(116).?);
     try std.testing.expectEqual(1, vecs.rows.items[0].quapos);
     // A later valid file still finds the last of the two base records.
-    try mergeFile(a, &feats, &fidx, &vecs, &vidx, edits.items[0..good], 1, 1, true);
+    try mergeFile(a, &feats, &fidx, &vecs, &vidx, edits.items[0..good], 1, 1, true, &kept);
     try std.testing.expectEqual(null, feats.rows.items[0].attr(116));
     try std.testing.expectEqualStrings("B", feats.rows.items[1].attr(116).?);
     try std.testing.expectEqual(4, vecs.rows.items[0].quapos);

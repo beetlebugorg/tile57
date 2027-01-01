@@ -35,7 +35,17 @@ pub fn isMark(f: s57.Feature) bool {
     return std.ascii.eqlIgnoreCase(std.mem.trim(u8, note, " \t\r\n"), "In dispute");
 }
 
+/// The most looks for a piece of a limit that the chart does not draw, in one chart.
+const MAX_LOOKS = 100_000_000;
+
 pub fn cut(cell: *s57.Cell) !void {
+    // The cell changes only at the end, so its zones are all whole here.
+    cutZones(cell) catch |e| return if (e != error.CannotCut) e;
+}
+
+/// error.CannotCut: the chart has no free number for a new record, or its zones have so
+/// many pieces that the cut takes too long.
+fn cutZones(cell: *s57.Cell) !void {
     var any_zone = false;
     var any_mark = false;
     for (cell.features) |f| {
@@ -90,7 +100,7 @@ fn tooComplex(e: anyerror) error{OutOfMemory}!void {
 }
 
 fn next(id: *u32) !u32 {
-    id.* = std.math.add(u32, id.*, 1) catch return error.OutOfMemory;
+    id.* = std.math.add(u32, id.*, 1) catch return error.CannotCut;
     return id.*;
 }
 
@@ -144,6 +154,7 @@ const Records = struct {
     cell: *s57.Cell,
     feature_id: u32 = 0,
     vector_id: u32 = 0,
+    looks: u64 = 0,
     features: std.ArrayList(s57.Feature) = .empty,
     vectors: std.ArrayList(s57.VectorRecord) = .empty,
 
@@ -151,6 +162,8 @@ const Records = struct {
         var refs = std.ArrayList(s57.SpatialRef).empty;
         for (rings) |ring| {
             const n = ring.len;
+            self.looks += @as(u64, n) * hidden.lines.len;
+            if (self.looks > MAX_LOOKS) return error.CannotCut;
             const hides = try a.alloc(bool, n);
             for (hides, 0..) |*h, i| h.* = hidden.has(ring[i], ring[(i + 1) % n]);
             // An edge goes on while its pieces are all hidden or all drawn.
@@ -276,6 +289,21 @@ test "S-65 11.2.8: a zone is cut at the part that is in dispute" {
     // A second cut finds nothing to do.
     try cut(&cell);
     try t.expectEqual(3, cell.features.len);
+}
+
+test "a chart with no free number for a record opens with its zone whole" {
+    for (0..2) |kind| {
+        var cell = try testCell("In dispute");
+        defer cell.deinit();
+        const top = std.math.maxInt(u32);
+        const features = try cell.arena.allocator().dupe(s57.Feature, cell.features);
+        if (kind == 0) features[1].rcid = top else cell.vectors[0].rcid = top;
+        cell.features = features;
+        const refs = features[0].refs;
+        try cut(&cell);
+        try t.expectEqual(2, cell.features.len);
+        try t.expectEqual(refs.ptr, cell.features[0].refs.ptr);
+    }
 }
 
 test "S-65 11.2.8: another note cuts nothing" {

@@ -1624,7 +1624,10 @@ pub const ARCHIVE_NAME = "chartplotter";
 ///   Before it, a host that converted 3.6 m for a tap showed 11 ft beside a label of 12.
 /// - 16: the whole shape of an area where two borders lie very close together. Before it,
 ///   a piece of a danger or of a chart could be missing, with no word about it.
-pub const BAKE_REVISION: u32 = 16;
+/// - 17: a danger whose point an update deleted. Before it, the danger went to another
+///   point with the same number, about 1 km away in one test chart, with no word about
+///   it. Such an update does not apply now, and the report names it.
+pub const BAKE_REVISION: u32 = 17;
 
 /// What the text of the metadata says of the bake: null for an archive of
 /// another program, and 0 for a bake from before the first number. The two

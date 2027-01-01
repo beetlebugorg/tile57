@@ -434,7 +434,7 @@ fn sector(out: *Stream, place: Placement, row: anytype, s: c.Settings) Error!voi
         var ranges = Ranges{};
         for (sectors) |*ls| {
             const one = try oneSector(out, row, s, ls, desc);
-            try ranges.add(one);
+            ranges.add(one);
             for (ls.children) |child| noted = noted or (c.eq(child.code, "sectorInformation") and child.nodes.len != 0);
         }
         try out.add("ClearGeometry");
@@ -457,8 +457,13 @@ const Ranges = struct {
     entries: [64]Entry = undefined,
     len: usize = 0,
 
-    fn add(self: *Ranges, entry: Entry) Error!void {
-        if (self.len == self.entries.len) return error.Unsupported;
+    /// The label names each range and colour once, so a second equal one says nothing.
+    /// A light with more than 64 that differ keeps its sectors, and its label has the first 64.
+    fn add(self: *Ranges, entry: Entry) void {
+        for (self.entries[0..self.len]) |had| {
+            if (had.miles == entry.miles and std.meta.eql(had.given, entry.given) and c.eq(had.colour orelse "", entry.colour orelse "")) return;
+        }
+        if (self.len == self.entries.len) return;
         var at = self.len;
         while (at > 0 and self.entries[at - 1].miles < entry.miles) : (at -= 1) self.entries[at] = self.entries[at - 1];
         self.entries[at] = entry;
@@ -518,6 +523,16 @@ fn oneSector(out: *Stream, row: anytype, s: c.Settings, ls: anytype, light: Desc
         try out.add("PointInstruction:QUESMRK1");
     }
     return .{ .miles = miles, .given = desc.range, .colour = c.value(ls.simple, "colour") };
+}
+
+test "a light with very many sectors keeps its label" {
+    var ranges = Ranges{};
+    for (0..200) |_| ranges.add(.{ .miles = 9, .given = 9, .colour = "3" });
+    ranges.add(.{ .miles = 12, .given = 12, .colour = "1" });
+    try std.testing.expectEqual(2, ranges.len);
+    try std.testing.expectEqual(12, ranges.entries[0].miles);
+    for (0..200) |i| ranges.add(.{ .miles = 1, .given = @floatFromInt(i), .colour = "4" });
+    try std.testing.expectEqual(64, ranges.len);
 }
 
 test "a sector crosses north and a narrow arc survives a decimal reciprocal" {

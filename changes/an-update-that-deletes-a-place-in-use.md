@@ -1,0 +1,2 @@
+<!-- area: Safety -->
+- **A danger never moves to the place of another object.** An update could delete the point of a danger and keep the danger. tile57 then took another point with the same number, so in one test chart an obstruction stood about 1 km from its place, with no word about it. Now the danger stays at its last place, and so does a line or an area that loses an edge. A later update that uses the number for another place does not apply, and the report names it. The number of the bake is 17 now, so an app knows that its older archives are outdated.
