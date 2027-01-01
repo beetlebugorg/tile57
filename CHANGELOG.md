@@ -69,6 +69,8 @@ The code of tile57 has the [MIT license](https://github.com/beetlebugorg/tile57/
 
 ### Symbols and rules
 
+- **A detailed chart begins at its own scale.** From far out, the symbols of each harbor lay on top of each other. Now the wider chart stays until you are near enough, and it can be enlarged for a moment before the detailed one comes.
+- **Symbols, soundings, and patterns are larger:** they have the size that the standard gives. Before, they had 75 % of it.
 - **Bridges, gates, and overhead cables show their clearance.** The lines of one label stay together in a crowded view.
 - **Lights are complete.** A red sector shows outside a white one that covers it, a light with two rhythms has the text of both, and a directional light with no direction shows a question mark.
 - **Objects with dates have a mark,** so a seasonal buoy does not look as if it is there all year.
@@ -85,6 +87,7 @@ The code of tile57 has the [MIT license](https://github.com/beetlebugorg/tile57/
 
 ### Maps, pictures, and PDF
 
+- **The safety contour is a thick line in a PNG too.** Before, `tile57 png` drew it like each other contour. On the graphics card it was thick already.
 - **The colors of missing data are right:** the no-data color shows below the chart in the MapLibre style, and a depth area with a missing depth gets the value of the rules.
 - **`tile57 sheet` makes a PDF of all symbols,** line styles, and patterns, in their true size.
 - **`--shallow-dangers`** is an option of `png`, `pdf`, and `style`, and `style` takes the same settings of the mariner as the others.
