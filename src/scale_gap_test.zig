@@ -201,7 +201,7 @@ test "a finer chart comes on the screen at its smallest scale to the percent" {
                 try testing.expectApproxEqRel(c.at, band.displayDenom(h.zoom, h.lat), 1e-6);
                 try testing.expect(src.viewStep(h.lat, h.zoom) == h.step and h.step > step);
             } else try testing.expect(fine);
-            const settings: tile57.render.resolve.Settings = .{ .show_overscale = false };
+            const settings: tile57.render.resolve.Settings = .{ .safety_contour = 10, .show_overscale = false };
             picture.* = (try tile57.compose.renderView(src, LON, LAT, zoom, 40, 40, .day, &settings, .ppm, null));
             errdefer std.debug.print("picture {d}\n", .{i});
         }
@@ -397,7 +397,7 @@ fn edgeIsKept(above: f64) !void {
     const w = 20;
     const h = 100;
     for ([_]f64{ level, level + 0.4, level + 1, level + 1.4 }) |zoom| {
-        const ppm = try tile57.compose.renderView(src, LON, south, zoom, w, h, .day, &.{ .show_overscale = false }, .ppm, null);
+        const ppm = try tile57.compose.renderView(src, LON, south, zoom, w, h, .day, &.{ .safety_contour = 10, .show_overscale = false }, .ppm, null);
         defer tile57.freeBytes(ppm);
         const px = ppm[ppm.len - w * h * 3 ..];
         const at = struct {

@@ -713,7 +713,10 @@ pub const GpuSurface = struct {
 
     fn strokeLine(ctx: *anyopaque, token: rs.ColorToken, width_px: f64, dash: rs.Dash, lines: []const []const rs.TilePoint, valdco: ?f64) rs.Error!void {
         const self = sp(ctx);
-        if (!resolve.visible(&self.cur, "", self.finest, self.settings)) return;
+        if (!resolve.visible(&self.cur, "", self.finest, self.settings)) {
+            if (valdco) |v| if (resolve.onlyLabel(&self.cur, self.finest, self.settings)) try self.emitContourLabel(v, lines);
+            return;
+        }
         // THE safety contour (S-52 §10.5.5): the depth contour matching the
         // effective safety value draws bold and solid — the boundary between
         // safe and unsafe water must be unmistakable, and it must be the SAME
@@ -2257,7 +2260,7 @@ test "gpu: a sounding emits one mark per composed SNDFRM glyph" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const settings = resolve.Settings{}; // safety_depth 10 m, metres
+    const settings = resolve.Settings{ .safety_depth = 10 };
 
     // 4.0 m composes to a single glyph (SOUNDS14); 12.5 m to three (SOUNDG22,
     // SOUNDG11, SOUNDG55 — two integer digits plus the subscript tenth). The
@@ -2371,7 +2374,7 @@ test "gpu: a sounding's glyphs coalesce into one sprite-quad draw" {
     defer arena.deinit();
     const a = arena.allocator();
     var colors = try resolve.Colors.init(a, "");
-    const settings = resolve.Settings{};
+    const settings = resolve.Settings{ .safety_depth = 10 };
     var gs = try testSurface(a, &colors, &settings);
     var fake = FakeStore.make();
     gs.store = .{ .ptr = &fake, .vtable = &FakeStore.vt };

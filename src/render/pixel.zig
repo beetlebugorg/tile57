@@ -476,12 +476,13 @@ pub const PixelSurface = struct {
 
     fn strokeLine(ctx: *anyopaque, token: rs.ColorToken, width_px: f64, dash: rs.Dash, lines: []const []const rs.TilePoint, valdco: ?f64) rs.Error!void {
         const self = sp(ctx);
-        if (!self.cur_visible) return;
+        const label_only = !self.cur_visible and valdco != null and resolve.onlyLabel(&self.cur, self.view_scale, self.settings);
+        if (!self.cur_visible and !label_only) return;
         const w: f32 = @floatCast(width_px * self.devScale());
         const mm = sndfrm.PX_PER_MM * self.devScale();
         const d: ?[2]f32 = if (dash.pattern()) |p| .{ @floatCast(p[0] * mm), @floatCast(p[1] * mm) } else null;
         const canvas_lines = try self.toCanvas(lines);
-        try self.push(.line, .{ .stroke = .{ .lines = canvas_lines, .width = w, .dash = d, .color = self.resolveColor(token) } });
+        if (!label_only) try self.push(.line, .{ .stroke = .{ .lines = canvas_lines, .width = w, .dash = d, .color = self.resolveColor(token) } });
         // Depth-contour label: the value in the mariner's unit, placed at the
         // midpoint of the longest segment (v1 horizontal placement; collision
         // culls the rest). Value formatting mirrors mariner.contourLabelField
@@ -1056,14 +1057,14 @@ test "PixelSurface: a depth area shades from the MARINER's contours, not the bak
 
     const dr = rs.DepthRange{ .d1 = 12, .d2 = 20 };
 
-    // Default contours (shallow 2 / safety 10 / deep 30): 12 m is past the safety
+    // Four shades (shallow 2 / safety 10 / deep 30): 12 m is past the safety
     // contour but not the deep one -> medium-deep, NOT the baked DEPMS.
-    const std_m = resolve.Settings{ .shallow_contour = 2, .safety_contour = 10, .deep_contour = 30 };
+    const std_m = resolve.Settings{ .shallow_contour = 2, .safety_contour = 10, .deep_contour = 30, .four_shade_water = true };
     try std.testing.expectEqual(@as(u8, 4), (try fillOnce(a, &colors, &std_m, &rings, dr)).r); // DEPMD
 
     // The mariner pulls the deep contour in to 10 m: the SAME area is now deep
     // water. This is the shade that could never appear before.
-    const deep_m = resolve.Settings{ .shallow_contour = 2, .safety_contour = 5, .deep_contour = 10 };
+    const deep_m = resolve.Settings{ .shallow_contour = 2, .safety_contour = 5, .deep_contour = 10, .four_shade_water = true };
     try std.testing.expectEqual(@as(u8, 5), (try fillOnce(a, &colors, &deep_m, &rings, dr)).r); // DEPDW
 
     // Two-shade water: the safety contour is the only split, so 12 m reads deep.
@@ -1301,7 +1302,7 @@ test "drawSymbol: pivot/scale/rotate transform, even-odd fill, danger swap, soun
     };
 
     var colors = try resolve.Colors.init(a, test_profile);
-    const settings = resolve.Settings{ .display_other = true };
+    const settings = resolve.Settings{ .display_other = true, .safety_depth = 10 };
     var ps = PixelSurface.init(a, &colors, .day, &settings, 14.0, 0, 256, 256);
     ps.store = .{ .ptr = &fake, .vtable = &Fake.vt };
     const surf = ps.asSurface();
@@ -1319,7 +1320,7 @@ test "drawSymbol: pivot/scale/rotate transform, even-odd fill, danger swap, soun
     try std.testing.expectApproxEqAbs(128 + mm, fill.rings[0][0].x, 1e-2);
     try std.testing.expectApproxEqAbs(128 - mm, fill.rings[0][0].y, 1e-2);
 
-    // Danger swap: deeper than the (default 10 m) safety depth -> DANGER02.
+    // Danger swap: deeper than the safety depth of 10 m -> DANGER02.
     try surf.beginFeature(&meta);
     try surf.drawSymbol("DANGER01", .{ .x = 10, .y = 10 }, 0, sndfrm.SYMBOL_SCALE, false, .point, 15.0);
     try surf.drawSymbol("DANGER01", .{ .x = 10, .y = 10 }, 0, sndfrm.SYMBOL_SCALE, false, .point, 5.0);

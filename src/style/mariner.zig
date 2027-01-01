@@ -30,21 +30,22 @@ pub const Scheme = enum(c_int) { day = 0, dusk = 1, night = 2 };
 pub const DepthUnit = enum(c_int) { meters = 0, feet = 1 };
 pub const BoundaryStyle = enum(c_int) { symbolized = 0, plain = 1 }; // S-52 §8.6.1
 
-/// The S-52 mariner display options. The defaults are for smaller boats, and
-/// not the ones of S-52: the safety contour and the safety depth are 10 m
-/// (S-52 has 30 m), and the dangers in shallow water are on. So a danger
-/// between 10 and 30 m has only its own symbol, and no danger mark, until the
-/// mariner sets a deeper contour.
+/// The display options of the mariner. The defaults of the depths, the water
+/// shades, the dangers, and the symbols are the ones of the S-101 Portrayal
+/// Catalogue: the safety contour and the safety depth are 30 m, the water has
+/// two shades, and the boundaries are plain. A host for smaller boats sets its
+/// own values. With a safety contour of 30 m, a danger between 10 and 30 m has
+/// the danger mark.
 pub const Settings = struct {
     // -- colour scheme (S-52 day/dusk/night palette) --
     scheme: Scheme = .day,
 
     // -- depth (SEABED01, client-side shading; metres) --
     shallow_contour: f64 = 2.0,
-    safety_contour: f64 = 10.0, // the mariner's own-ship safety contour
+    safety_contour: f64 = 30.0, // the mariner's own-ship safety contour
     deep_contour: f64 = 30.0,
-    safety_depth: f64 = 10.0, // SNDFRM04 bold/faint sounding split
-    four_shade_water: bool = true,
+    safety_depth: f64 = 30.0, // SNDFRM04 bold/faint sounding split
+    four_shade_water: bool = false,
     depth_unit: DepthUnit = .meters,
 
     // -- display category (S-52 §10.3.4, multi-select) --
@@ -99,7 +100,7 @@ pub const Settings = struct {
     show_overscale: bool = true,
 
     // -- symbolization style --
-    boundary_style: BoundaryStyle = .symbolized,
+    boundary_style: BoundaryStyle = .plain,
     simplified_points: bool = false,
     show_full_sector_lines: bool = false,
 
@@ -455,16 +456,36 @@ pub fn shallowPatternOn(m: *const Settings) bool {
 // A line with no safety_lo has land on its unsafe side. The engine twin is
 // SafetyEdge.shows in render/surface.zig; keep the two in step.
 pub fn safetyEdgeFilter(b: B, m: *const Settings) !Value {
+    return safetyRange(b, m, "valdco", "safety_lo", "safety_hi");
+}
+
+fn safetyRange(b: B, m: *const Settings, valdco: []const u8, lo: []const u8, hi: []const u8) !Value {
     // To 0.001 mm: a host that calculates 12 ft gets 3.6576000000000004 m.
     const safety = try b.flt(dangerMetres(m.safety_contour));
     return b.arr(&.{
         b.s("any"),
-        try b.arr(&.{ b.s("=="), try b.get("valdco"), safety }),
+        try b.arr(&.{ b.s("=="), try b.get(valdco), safety }),
         try b.arr(&.{
             b.s("all"),
-            try b.arr(&.{ b.s("<"), try b.coalesce(try b.get("safety_lo"), b.int(-1_000_000)), safety }),
-            try b.arr(&.{ b.s(">="), try b.coalesce(try b.get("safety_hi"), b.int(-1_000_000)), safety }),
+            try b.arr(&.{ b.s("<"), try b.coalesce(try b.get(lo), b.int(-1_000_000)), safety }),
+            try b.arr(&.{ b.s(">="), try b.coalesce(try b.get(hi), b.int(-1_000_000)), safety }),
         }),
+    });
+}
+
+/// The viewing group of the safety contour (S-101 DEPARE03).
+pub const VG_SAFETY_CONTOUR: i32 = 13010;
+
+// A part of a line on the edge of the safety contour shows only while that contour does
+// not. Null when the contour never shows. The label of a depth contour does not take this
+// filter. The engine twin is belowSafetyContour in render/resolve.zig.
+pub fn safetyOverFilter(b: B, m: *const Settings) !?Value {
+    if (!m.display_base) return null;
+    if (m.viewing_groups_off) |off| if (std.mem.indexOfScalar(i32, off, VG_SAFETY_CONTOUR) != null) return null;
+    return try b.arr(&.{
+        b.s("any"),
+        try b.arr(&.{ b.s("!"), try b.arr(&.{ b.s("has"), b.s("over_hi") }) }),
+        try b.arr(&.{ b.s("!"), try safetyRange(b, m, "over_valdco", "over_lo", "over_hi") }),
     });
 }
 

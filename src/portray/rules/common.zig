@@ -371,11 +371,17 @@ test "names escape separators once" {
 /// field or a complex attribute that the reference rule of the class does not read
 /// changes nothing, and one that it reads here has to be known.
 pub fn checkNode(class: []const u8, node: anytype, fields: []const []const u8, children: []const []const u8) Error!void {
+    return checkNodeWith(class, node, fields, children, &.{});
+}
+
+/// The same check of a node that can also have more than one of each part in `many`.
+pub fn checkNodeWith(class: []const u8, node: anytype, fields: []const []const u8, children: []const []const u8, many: []const []const u8) Error!void {
     for (node.simple, 0..) |field, i| {
         if ((!oneOf(field.name, fields) and reads(class, field.name)) or value(node.simple[0..i], field.name) != null) return error.Unsupported;
     }
     if (comptime @hasField(@TypeOf(node.*), "children")) {
         for (node.children, 0..) |child, i| {
+            if (oneOf(child.code, many)) continue;
             if (!oneOf(child.code, children)) {
                 if (reads(class, child.code)) return error.Unsupported;
                 continue;
@@ -396,6 +402,17 @@ pub fn single(children: anytype, name: []const u8) Error!?*const @TypeOf(childre
         result = &child.nodes[0];
     }
     return result;
+}
+
+/// Each part of the name `name`, in the order of the object.
+pub fn each(children: anytype, name: []const u8) Error!@TypeOf(children[0].nodes) {
+    var result: ?@TypeOf(children[0].nodes) = null;
+    for (children) |child| {
+        if (!eq(child.code, name)) continue;
+        if (result != null) return error.Unsupported;
+        result = child.nodes;
+    }
+    return result orelse &.{};
 }
 
 test "nested checks reject extra fields, extra children and repeats" {

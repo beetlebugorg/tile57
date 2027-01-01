@@ -77,7 +77,7 @@ test "the fill of a depth area follows the safety contour" {
 
     // Four shades, ShallowContour 2. A safety contour above DRVAL2 makes the
     // area shallow: DEPMS, and the pattern DIAMOND1 in viewing group 90000.
-    const above = try portray.feature(a, b.cell(), .{ .safety_contour = 10, .shallow_contour = 2, .deep_contour = 30 }, .{});
+    const above = try portray.feature(a, b.cell(), .{ .four_shades = true, .safety_contour = 10, .shallow_contour = 2, .deep_contour = 30 }, .{});
     const f1 = try only(above.features[0].items, .fill);
     try std.testing.expectEqualStrings("DEPMS", f1.color);
     try std.testing.expectEqualStrings("13030", f1.viewing_group);
@@ -88,7 +88,7 @@ test "the fill of a depth area follows the safety contour" {
     try std.testing.expectEqual(@as(i32, 9), pat.priority);
 
     // A safety contour below DRVAL1 makes the area safe: DEPMD, no pattern.
-    const below = try portray.feature(a, b.cell(), .{ .safety_contour = 2.5, .shallow_contour = 2, .deep_contour = 30 }, .{});
+    const below = try portray.feature(a, b.cell(), .{ .four_shades = true, .safety_contour = 2.5, .shallow_contour = 2, .deep_contour = 30 }, .{});
     const f2 = try only(below.features[0].items, .fill);
     try std.testing.expectEqualStrings("DEPMD", f2.color);
     try std.testing.expectError(error.NoItem, only(below.features[0].items, .pattern));
@@ -851,29 +851,34 @@ test "the report of a bridge has its construction and its use, also with a clear
     // The attributes, the class, and the value of each of the names.
     const Kind = struct { []const u8, []const u8, [names.len]?[]const u8 };
     for ([_]Kind{
-        .{ "CATBRG=12", "Bridge", .{ "4", null, null, null } },
-        .{ "CATBRG=12 VERCLR=26", "SpanFixed", .{ "4", null, null, null } },
-        .{ "CATBRG=12 VERCLR=26 OBJNAM=Bay", "SpanFixed", .{ "4", null, null, null } },
-        .{ "CATBRG=10 HORCLR=60", "SpanFixed", .{ "2", null, null, null } },
-        .{ "CATBRG=11 VERCLR=26", "SpanFixed", .{ null, "4", null, null } },
+        .{ "CATBRG=12", "Bridge", .{ "4", null, null, "false" } },
+        .{ "CATBRG=12 VERCLR=26", "SpanFixed", .{ "4", null, null, "false" } },
+        .{ "CATBRG=12 VERCLR=26 OBJNAM=Bay", "SpanFixed", .{ "4", null, null, "false" } },
+        .{ "CATBRG=10 HORCLR=60", "SpanFixed", .{ "2", null, null, "false" } },
+        .{ "CATBRG=11 VERCLR=26", "SpanFixed", .{ null, "4", null, "false" } },
         .{ "CATBRG=2,9 VERCLR=20 HORCLR=50", "SpanFixed", .{ null, "3", "3", "true" } },
         .{ "CATBRG=9,4 VERCCL=5 VERCOP=38", "SpanOpening", .{ null, "3", "4", "true" } },
-        .{ "CATBRG=1 VERCLR=26", "SpanFixed", .{ null, null, null, null } },
+        .{ "CATBRG=1 VERCLR=26", "SpanFixed", .{ null, null, null, "false" } },
         // The order of a list makes no difference, and only a kind that opens is a category.
-        .{ "CATBRG=6,9 VERCLR=7.6 NOBJNM=Bay", "SpanFixed", .{ "3", "3", null, null } },
-        .{ "CATBRG=9,6 VERCLR=7.6 NOBJNM=Bay", "SpanFixed", .{ "3", "3", null, null } },
-        .{ "CATBRG=9,6 VERCLR=7.6", "SpanFixed", .{ "3", "3", null, null } },
+        .{ "CATBRG=6,9 VERCLR=7.6 NOBJNM=Bay", "SpanFixed", .{ "3", "3", null, "false" } },
+        .{ "CATBRG=9,6 VERCLR=7.6 NOBJNM=Bay", "SpanFixed", .{ "3", "3", null, "false" } },
+        .{ "CATBRG=9,6 VERCLR=7.6", "SpanFixed", .{ "3", "3", null, "false" } },
         .{ "CATBRG=3,12 VERCLR=7.6", "SpanFixed", .{ "4", null, "3", "true" } },
     }) |r| for ([_]u8{ 2, 3 }) |prim| {
         errdefer std.debug.print("{s}\n", .{r[0]});
         const got = try resultOf(a, "BRIDGE", prim, r[0], .{});
         try std.testing.expectEqualStrings(r[1], got.s101_class);
+        // A span has no construction and no use. Its bridge is a feature of its own.
+        const alone = std.mem.eql(u8, r[1], "Bridge");
+        try std.testing.expectEqual(@as(usize, if (alone) 0 else 1), got.s101_others.len);
+        if (!alone) try std.testing.expectEqualStrings("Bridge", got.s101_others[0].class);
+        const attrs = if (alone) got.s101_attrs else got.s101_others[0].attrs;
         for (names, r[2]) |name, want| {
-            const at: ?portray.Attribute = attribute(got.s101_attrs, name) catch null;
+            const at: ?portray.Attribute = attribute(attrs, name) catch null;
             if (want) |w| try std.testing.expectEqualStrings(w, (at orelse return error.NoAttribute).values[0]) else try std.testing.expect(at == null);
         }
         // Each attribute is there one time.
-        for (got.s101_attrs, 0..) |x, i| for (got.s101_attrs[i + 1 ..]) |y| try std.testing.expect(!std.mem.eql(u8, x.code, y.code));
+        for (attrs, 0..) |x, i| for (attrs[i + 1 ..]) |y| try std.testing.expect(!std.mem.eql(u8, x.code, y.code));
     };
 }
 
@@ -1498,7 +1503,6 @@ test "a tie-up wall is a shore work, and a mooring chain is a junction cable" {
     // The other kinds stay.
     try expectClasses(&.{
         .{ "MORFAC", 1, "CATMOR=5", "Pile", "PILPNT02" },
-        .{ "MORFAC", 1, "", "Pile", "PILPNT02" },
     });
 }
 
@@ -1543,9 +1547,9 @@ fn expectStreams(objl: u16, prim: u8, base: []const u8, plain: ?[]const u8) !voi
     object.objl = objl;
     parsed.features = &.{object};
     // The tiles have the planes with the radar on. With it off, all is under.
-    const one = try portray.cellFeatures(a, &parsed, &.{0}, .{ .radar_overlay = true }, .{});
+    const one = try portray.cellFeatures(a, &parsed, &.{0}, .{ .plain_boundaries = false, .radar_overlay = true }, .{});
     try std.testing.expectEqualStrings(base, one.features[0].instructions.?);
-    const off = try portray.cellFeatures(a, &parsed, &.{0}, .{}, .{});
+    const off = try portray.cellFeatures(a, &parsed, &.{0}, .{ .plain_boundaries = false }, .{});
     const under = try std.mem.replaceOwned(u8, a, base, "DisplayPlane:OverRadar", "DisplayPlane:UnderRadar");
     try std.testing.expectEqualStrings(under, off.features[0].instructions.?);
     const all = try portray.portrayCellVariants(a, &parsed, "");

@@ -303,6 +303,9 @@ pub const FeatureMeta = struct {
     /// True when that line is under the radar and this one is over it: then this part
     /// also shows while an image is beneath the chart (Settings.imageBeneath).
     radar_over: bool = false,
+    /// The safety contour on the same edge. While it shows, this part of the line does
+    /// not, and the label of a depth contour stays (S-52 PresLib 10.3.4.1).
+    safety_over: ?SafetyEdge = null,
     /// The depth range of a data-quality zone. Null for each other feature and
     /// for a zone with no range.
     zone: ?ZoneRange = null,
@@ -363,6 +366,9 @@ pub const FeatureMeta = struct {
     /// Set on a line that is a light figure at the scale of its tile. A surface
     /// that draws the figures itself (`Surface.draw_figure`) leaves the line out.
     figure: bool = false,
+    /// The latitude for the zoom at which SCAMIN admits the feature, when it is not the
+    /// middle of the tile: a light figure has that of the tile of its light.
+    gate_lat: ?f64 = null,
 };
 
 /// A figure that a rule draws around a light, in millimetres on the screen: the

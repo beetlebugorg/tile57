@@ -544,6 +544,8 @@ pub fn build(b: *std.Build) void {
     const rank_mod = b.addModule("rank", .{ .root_source_file = b.path("src/rank.zig") });
     const geometry_mod = b.addModule("geometry", .{ .root_source_file = b.path("src/geometry/geometry.zig") });
     geometry_mod.addImport("rank", rank_mod);
+    // A zone in dispute is cut into its parts (src/s101/in_dispute.zig).
+    s101_mod.addImport("geometry", geometry_mod);
 
     // Per-cell M_COVR coverage sidecar (src/coverage/): CellCoverage plus the
     // fromCell / encodeJson / decodeFromMetadata round-trip carried in PMTiles
@@ -1476,6 +1478,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "tiles", .module = tiles_mod },
     });
     s101_test.addImport("clearance", clearance);
+    s101_test.addImport("geometry", geometry_mod);
     addCatalogueJson(b, s101_test); // catalogue.zig @embedFile's the JSON
     // pmtiles.zig's reader lock drops to raw pthread on POSIX, so this needs libc too.
     const tiles_test = addPkgTest(b, test_step, "src/tiles/tiles.zig", target, optimize, &.{

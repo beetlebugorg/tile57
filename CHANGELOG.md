@@ -45,7 +45,7 @@ This is a test version before the first beta of tile57 1.0.0. tile57 reads nauti
 5. **The pattern on shallow water is off** until you set `shallow_pattern`. Dangers in shallow water have their sign from the start.
 6. **A wrong setting is an error now,** and not a silent default.
 7. **If you sort the marks yourself,** look at the display plane `OVER_RADAR` only when a radar picture is on. With `paint_key` nothing changes.
-8. **Set the safety contour of your vessel.** It starts at 10 m, as in 0.4.0, and S-52 has 30 m.
+8. **Set the safety contour of your vessel.** It starts at 30 m now, as the standard says, and it was 10 m in 0.4.0. Two more settings start as the standard says: the water has two shades, and the borders of areas are plain. For the look of 0.4.0, set `safety_contour` and `safety_depth` to 10, `four_shade_water` to true, and `boundary_style` to `symbolized`.
 9. **To build tile57,** you need Zig 0.17.1.
 
 **Get it, and tell us what you see**

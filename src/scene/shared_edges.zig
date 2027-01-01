@@ -28,6 +28,7 @@ const scene = @import("scene.zig");
 const instructions = s101.instructions;
 const symins = @import("symins.zig");
 const mariner = @import("style").mariner;
+const rs = @import("render").surface;
 
 const Allocator = std.mem.Allocator;
 
@@ -53,10 +54,28 @@ pub const Over = struct {
     vg: i64,
     category: ?i64 = null,
     radar: bool = false,
+    /// The safety contour on the same edge. It shows for some safety contours of the
+    /// mariner, and it hides the line then. With `vg` 0, no other line hides it.
+    safety: ?Safety = null,
 
     /// Greater for a line that is off in more selections
     fn often(o: Over) i64 {
         return (o.category orelse 0) + @as(i64, if (o.radar) 4 else 0);
+    }
+};
+
+/// The two depths of a safety contour line (s57.safety.Edge) and the value of the depth
+/// contour on it, as bits: a table can have them as a key.
+pub const Safety = struct {
+    lo: u64,
+    hi: u64,
+    valdco: ?u64,
+
+    fn of(run: s57.safety.Run) Safety {
+        return .{ .lo = @bitCast(run.lo), .hi = @bitCast(run.hi), .valdco = if (run.valdco) |v| @bitCast(v) else null };
+    }
+    pub fn edge(s: Safety) rs.SafetyEdge {
+        return .{ .lo = @bitCast(s.lo), .hi = @bitCast(s.hi), .valdco = if (s.valdco) |v| @bitCast(v) else null };
     }
 };
 
@@ -232,6 +251,16 @@ pub fn buildWithScratch(out: Allocator, scratch: Allocator, cell: *const s57.Cel
     };
     sortSegments(a, segments.items);
 
+    // The safety contour is no line of the portrayal: the tile has it for each value.
+    var contours: std.AutoHashMapUnmanaged([4]i32, Safety) = .empty;
+    if (cell.safety_edges.size > 0) for (cell.features, 0..) |f, fi| {
+        if (f.prim != 3 or fi >= streams.base.len or streams.base[fi] == null) continue;
+        for (if (cell.safety_runs) |all| all[fi] else try s57.safety.runs(a, cell.*, fi)) |run| {
+            if (run.points.len < 2) continue;
+            for (run.points[0 .. run.points.len - 1], run.points[1..]) |p, q| try contours.put(a, Segment.of(p, q, 0).ends, .of(run));
+        }
+    };
+
     var hidden: Hidden = .empty;
     var losers: std.AutoArrayHashMapUnmanaged(u32, void) = .empty;
     var at: usize = 0;
@@ -239,7 +268,8 @@ pub fn buildWithScratch(out: Allocator, scratch: Allocator, cell: *const s57.Cel
         const start = at;
         while (at < segments.items.len and std.mem.eql(i32, &segments.items[at].ends, &segments.items[start].ends)) at += 1;
         const group = segments.items[start..at];
-        if (group.len < 2) continue;
+        const safety = contours.get(group[0].ends);
+        if (group.len < 2 and safety == null) continue;
         for (group) |low| {
             const l = uses.items[low.use];
             // One viewing group must hide the line in each of its passes. With two
@@ -262,7 +292,10 @@ pub fn buildWithScratch(out: Allocator, scratch: Allocator, cell: *const s57.Cel
                 }
                 if (passes & l.passes == l.passes) top = w;
             }
-            try hidden.put(a, low, (top orelse continue).off(l));
+            var by: Over = if (top) |w| w.off(l) else .{ .vg = 0 };
+            if (l.priority < scene.SAFETY_CONTOUR_PRIORITY) by.safety = safety;
+            if (by.vg == 0 and by.safety == null) continue;
+            try hidden.put(a, low, by);
             try losers.put(a, low.use, {});
         }
     }
@@ -358,6 +391,11 @@ const test_chart =
 ;
 
 fn testCuts(a: Allocator, coast_scamin: []const u8, anch: []const u8, anch_plain: ?[]const u8, coast: []const u8) !Cuts {
+    return testCutsWith(a, coast_scamin, anch, anch_plain, coast, null);
+}
+
+/// With `safety`, the north side of the area is the safety contour of that run.
+fn testCutsWith(a: Allocator, coast_scamin: []const u8, anch: []const u8, anch_plain: ?[]const u8, coast: []const u8, safety: ?s57.safety.Run) !Cuts {
     const json = try std.mem.replaceOwned(u8, a, test_chart, "SCAMIN", coast_scamin);
     const desc = try s57.describe.Description.parse(a, json, null);
     const bytes = try desc.write(a, null);
@@ -376,6 +414,15 @@ fn testCuts(a: Allocator, coast_scamin: []const u8, anch: []const u8, anch_plain
     base[line] = coast;
     @memset(plain, null);
     plain[area] = anch_plain;
+    if (safety) |run| {
+        const all = try a.alloc([]const s57.safety.Run, cell.features.len);
+        @memset(all, &.{});
+        var north = run;
+        north.points = (try cell.geometryParts(a, cell.features[line]))[0];
+        all[area] = try a.dupe(s57.safety.Run, &.{north});
+        cell.safety_runs = all;
+        try cell.safety_edges.put(a, 1, .{ .lo = run.lo, .hi = run.hi, .valdco = run.valdco, .owner = area });
+    }
     // The assertions on the result run after the work arena has gone.
     return buildWithScratch(a, std.testing.allocator, cell, .{ .base = base, .plain = plain });
 }
@@ -404,6 +451,33 @@ test "shared edge: the line of the higher priority hides the other one in each b
         }
         try std.testing.expectEqual(3, n);
     }
+}
+
+test "shared edge: the safety contour hides a line of a lower priority on its edge only" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const run = s57.safety.Run{ .lo = 5, .hi = 10, .valdco = 10, .low_accuracy = false, .points = &.{} };
+    const area = "ViewingGroup:13030;DrawingPriority:3;ColorFill:DEPDW";
+    const contour = "ViewingGroup:33020;DrawingPriority:15;LineStyle:_simple_,,0.32,DEPCN;LineInstruction:_simple_";
+    const above = "ViewingGroup:33020;DrawingPriority:24;LineStyle:_simple_,,0.32,DEPCN;LineInstruction:_simple_";
+    try std.testing.expectEqual(0, (try testCuts(a, "", area, null, contour)).count());
+    try std.testing.expectEqual(0, (try testCutsWith(a, "", area, null, above, run)).count());
+    var it = (try testCutsWith(a, "", area, null, contour, run)).valueIterator();
+    const cut = it.next().?;
+    try std.testing.expectEqual(0, cut.kept.parts.len);
+    try std.testing.expectEqual(1, cut.under.len);
+    // No line of an object hides it, and the settings of the mariner decide.
+    try std.testing.expectEqual(0, cut.under[0].over.vg);
+    const edge = cut.under[0].over.safety.?.edge();
+    try std.testing.expect(edge.shows(8) and edge.shows(10) and !edge.shows(5) and !edge.shows(12));
+    // Three sides of a limit on the same area are not on the safety contour.
+    it = (try testCutsWith(a, "", under, null, contour, run)).valueIterator();
+    var sides: usize = 0;
+    while (it.next()) |c| for (c.kept.parts) |part| {
+        sides += part.len - 1;
+    };
+    try std.testing.expectEqual(3, sides);
 }
 
 test "shared edge: a part below a line that the mariner can turn off comes back with it" {

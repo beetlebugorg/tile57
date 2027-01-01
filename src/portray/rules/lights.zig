@@ -165,9 +165,14 @@ const Description = struct {
     rhythm: Rhythm,
     height: ?f64,
     range: ?f64,
+    /// The least range of the sectors, when they have more than one.
+    least: ?Least = null,
     status: ?Str,
     /// A person works the light.
     manual: bool = false,
+
+    /// Two ranges have a slash between them, and more than two have a dash.
+    const Least = struct { range: f64, only_two: bool };
 
     fn write(d: Description, out: *Stream) Error!void {
         const abbr = [_]Str{
@@ -198,8 +203,13 @@ const Description = struct {
         for (numbers) |v| if (v != null) break try out.append(" ");
         inline for (numbers, .{ "s", "m", "M" }) |val, unit| {
             if (val) |v| {
-                var buf: [36]u8 = undefined;
-                try out.append(std.fmt.bufPrint(&buf, "{d}" ++ unit, .{v}) catch return error.Unsupported);
+                var buf: [72]u8 = undefined;
+                const least = if (d.least) |l| shown(l.range) else null;
+                const text = if (unit[0] == 'M' and least != null and least.? != v)
+                    std.fmt.bufPrint(&buf, "{d}{s}{d}M", .{ v, if (d.least.?.only_two) "/" else "-", least.? })
+                else
+                    std.fmt.bufPrint(&buf, "{d}" ++ unit, .{v});
+                try out.append(text catch return error.Unsupported);
             }
         }
         var it = std.mem.splitScalar(u8, d.status orelse "", ',');
@@ -257,8 +267,8 @@ pub fn draw(out: *Stream, kind: Kind, place: Placement, row: anytype, s: c.Setti
     const rhythm_fields = fields ++ [_][]const u8{ "lightCharacteristic", "signalGroup", "signalPeriod" };
     const sector_fields = rhythm_fields ++ [_][]const u8{ "lightVisibility", "sectorArcExtension", "sectorLimitOne", "sectorLimitTwo", "orientationValue" };
     const rhythm_node = try c.single(row.root.children, "rhythmOfLight");
-    const sector_node = try c.single(row.root.children, "sectorCharacteristics");
-    try c.checkFor(@tagName(kind), a, if (kind == .LightSectored and sector_node != null) &sector_fields else if (kind != .LightSectored and rhythm_node != null) &rhythm_fields else &fields);
+    const has_sectors = (try c.each(row.root.children, "sectorCharacteristics")).len != 0;
+    try c.checkFor(@tagName(kind), a, if (kind == .LightSectored and has_sectors) &sector_fields else if (kind != .LightSectored and rhythm_node != null) &rhythm_fields else &fields);
     const notes = try c.Annotations.read(row.code, row.root, s.preferred_language, &.{ "rhythmOfLight", "sectorCharacteristics", "orientation" });
     // A flare belongs to a point. The ring of a major light and the marks of
     // a flood light and a strip light have no such condition.
@@ -402,21 +412,92 @@ fn arc(out: *Stream, start: f64, end: f64, ranges: [2]?f64, colour: Colour, hidd
     if (hidden) try out.add("LineInstruction:_simple_;ClearGeometry") else try arcStyle(out, colour.line());
 }
 
+/// A light can have more than one rhythm, and each rhythm can have many sectors. Each
+/// rhythm has one label, which names the colours in the order of their ranges.
 fn sector(out: *Stream, place: Placement, row: anytype, s: c.Settings) Error!void {
-    const a = row.root.simple;
-    const sc = try c.single(row.root.children, "sectorCharacteristics") orelse return;
-    if (comptime !@hasField(@TypeOf(sc.*), "children")) return error.Unsupported;
-    try c.checkNode(row.code, sc, &.{ "lightCharacteristic", "signalGroup", "signalPeriod" }, &.{"lightSector"});
-    const ls = try c.single(sc.children, "lightSector") orelse return error.Unsupported;
-    try c.checkNode(row.code, ls, &.{ "colour", "valueOfNominalRange", "lightVisibility", "sectorArcExtension" }, &.{ "sectorLimit", "directionalCharacter", "sectorInformation" });
-    const desc = Description{
-        .category = try Category.parse(c.value(a, "categoryOfLight")),
-        .colours = try Colour.parseOnce(c.value(ls.simple, "colour")),
-        .height = c.numberIf(a, "height"),
-        .status = c.value(a, "status"),
-        .rhythm = try Rhythm.read(sc.simple),
-        .range = c.numberIf(ls.simple, "valueOfNominalRange"),
+    const rhythms = try c.each(row.root.children, "sectorCharacteristics");
+    var noted = false;
+    for (rhythms, 0..) |*sc, n| {
+        if (comptime !@hasField(@TypeOf(sc.*), "children")) return error.Unsupported;
+        try c.checkNodeWith(row.code, sc, &.{ "lightCharacteristic", "signalGroup", "signalPeriod" }, &.{}, &.{"lightSector"});
+        const sectors = try c.each(sc.children, "lightSector");
+        if (sectors.len == 0) return error.Unsupported;
+        const a = row.root.simple;
+        var desc = Description{
+            .category = try Category.parse(c.value(a, "categoryOfLight")),
+            .colours = .{},
+            .height = c.numberIf(a, "height"),
+            .status = c.value(a, "status"),
+            .rhythm = try Rhythm.read(sc.simple),
+            .range = null,
+        };
+        var ranges = Ranges{};
+        for (sectors) |*ls| {
+            const one = try oneSector(out, row, s, ls, desc);
+            ranges.add(one);
+            for (ls.children) |child| noted = noted or (c.eq(child.code, "sectorInformation") and child.nodes.len != 0);
+        }
+        try out.add("ClearGeometry");
+        try ranges.describe(&desc);
+        var at = place;
+        at.prior_labels += n;
+        try desc.label(out, at, 24, false);
+    }
+    if (noted) try out.add("LocalOffset:0,0;ViewingGroup:27070,90020;DrawingPriority:24;PointInstruction:INFORM01");
+}
+
+/// The ranges and the colours of the sectors of one rhythm, the longest range first.
+const Ranges = struct {
+    const Entry = struct {
+        /// The range that counts for the order: 9 miles when the chart gives none.
+        miles: f64,
+        given: ?f64,
+        colour: ?Str,
     };
+    entries: [64]Entry = undefined,
+    len: usize = 0,
+
+    /// The label names each range and colour once, so a second equal one says nothing.
+    /// A light with more than 64 that differ keeps its sectors, and its label has the first 64.
+    fn add(self: *Ranges, entry: Entry) void {
+        for (self.entries[0..self.len]) |had| {
+            if (had.miles == entry.miles and std.meta.eql(had.given, entry.given) and c.eq(had.colour orelse "", entry.colour orelse "")) return;
+        }
+        if (self.len == self.entries.len) return;
+        var at = self.len;
+        while (at > 0 and self.entries[at - 1].miles < entry.miles) : (at -= 1) self.entries[at] = self.entries[at - 1];
+        self.entries[at] = entry;
+        self.len += 1;
+    }
+
+    fn describe(self: *const Ranges, d: *Description) Error!void {
+        const entries = self.entries[0..self.len];
+        var text: [512]u8 = undefined;
+        var n: usize = 0;
+        var count: usize = 1;
+        for (entries, 0..) |entry, i| {
+            if (i > 0 and entry.miles != entries[i - 1].miles) count += 1;
+            const colour = entry.colour orelse continue;
+            if (n + colour.len + 1 > text.len) break;
+            if (n > 0) {
+                text[n] = ',';
+                n += 1;
+            }
+            @memcpy(text[n..][0..colour.len], colour);
+            n += colour.len;
+        }
+        d.colours = try Colour.parseOnce(text[0..n]);
+        d.range = entries[0].given;
+        if (entries[entries.len - 1].given) |low| d.least = .{ .range = low, .only_two = count == 2 };
+    }
+};
+
+/// Draw the lines and the arc of one sector, or the symbol of one direction.
+fn oneSector(out: *Stream, row: anytype, s: c.Settings, ls: anytype, light: Description) Error!Ranges.Entry {
+    try c.checkNodeWith(row.code, ls, &.{ "colour", "valueOfNominalRange", "lightVisibility", "sectorArcExtension" }, &.{ "sectorLimit", "directionalCharacter" }, &.{"sectorInformation"});
+    var desc = light;
+    desc.colours = try Colour.parseOnce(c.value(ls.simple, "colour"));
+    desc.range = c.numberIf(ls.simple, "valueOfNominalRange");
     const miles = Description.shown(desc.range) orelse 9;
     const range = if (miles < 0) 9 else miles;
     if (try c.single(ls.children, "sectorLimit")) |limits| {
@@ -441,11 +522,17 @@ fn sector(out: *Stream, place: Placement, row: anytype, s: c.Settings) Error!voi
     } else {
         try out.add("PointInstruction:QUESMRK1");
     }
-    try out.add("ClearGeometry");
-    try desc.label(out, place, 24, false);
-    for (ls.children) |child| if (c.eq(child.code, "sectorInformation") and child.nodes.len != 0) {
-        try out.add("LocalOffset:0,0;ViewingGroup:27070,90020;DrawingPriority:24;PointInstruction:INFORM01");
-    };
+    return .{ .miles = miles, .given = desc.range, .colour = c.value(ls.simple, "colour") };
+}
+
+test "a light with very many sectors keeps its label" {
+    var ranges = Ranges{};
+    for (0..200) |_| ranges.add(.{ .miles = 9, .given = 9, .colour = "3" });
+    ranges.add(.{ .miles = 12, .given = 12, .colour = "1" });
+    try std.testing.expectEqual(2, ranges.len);
+    try std.testing.expectEqual(12, ranges.entries[0].miles);
+    for (0..200) |i| ranges.add(.{ .miles = 1, .given = @floatFromInt(i), .colour = "4" });
+    try std.testing.expectEqual(64, ranges.len);
 }
 
 test "a sector crosses north and a narrow arc survives a decimal reciprocal" {

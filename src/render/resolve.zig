@@ -352,6 +352,21 @@ pub fn liveMeta(meta: *const rs.FeatureMeta, m: *const Settings) rs.FeatureMeta 
     return out;
 }
 
+/// True for a part of a line that the safety contour of the mariner hides. The style twin
+/// is mariner.safetyOverFilter.
+pub fn belowSafetyContour(meta: *const rs.FeatureMeta, m: *const Settings) bool {
+    const e = meta.safety_over orelse return false;
+    return m.display_base and e.shows(m.safety_contour) and viewingGroupVisible(mariner.VG_SAFETY_CONTOUR, m.viewing_groups_off);
+}
+
+/// True when only the safety contour hides the depth contour `meta`: its label shows.
+pub fn onlyLabel(meta: *const rs.FeatureMeta, scale: Scale, m: *const Settings) bool {
+    if (!belowSafetyContour(meta, m)) return false;
+    var alone = meta.*;
+    alone.safety_over = null;
+    return visible(&alone, null, scale, m);
+}
+
 /// Combined per-feature gate for pixel surfaces: display category + viewing
 /// group + SCAMIN at the scale of the view. `symbol_name` is the symbol about to be
 /// drawn (null for fills/lines/text). No gate reads it.
@@ -368,6 +383,7 @@ pub fn visible(meta: *const rs.FeatureMeta, symbol_name: ?[]const u8, scale: Sca
     if (meta.vg_over != 0 and !(meta.radar_over and m.imageBeneath()) and viewingGroupVisible(meta.vg_over, m.viewing_groups_off)) {
         if (meta.cat_over == null or categoryVisible(meta.cat_over, "", m)) return false;
     }
+    if (belowSafetyContour(meta, m)) return false;
     if (meta.safety) |e| if (!e.shows(m.safety_contour)) return false;
     if (meta.zone) |r| if (!r.shows(m.safety_contour)) return false;
     if (!dateVisible(meta, m)) return false;
@@ -447,7 +463,7 @@ test "soundings ride their own switch, not the OTHER category" {
 }
 
 test "seabedToken mirrors mariner.seabedTokenExpr" {
-    const four = Settings{ .shallow_contour = 2, .safety_contour = 10, .deep_contour = 30 };
+    const four = Settings{ .shallow_contour = 2, .safety_contour = 10, .deep_contour = 30, .four_shade_water = true };
     const dr = struct {
         fn r(d1: f32, d2: f32) rs.DepthRange {
             return .{ .d1 = d1, .d2 = d2 };
@@ -469,12 +485,12 @@ test "seabedToken mirrors mariner.seabedTokenExpr" {
     try std.testing.expectEqualStrings("DEPIT", seabedToken(dr(-2, 0), &two));
     // The mariner's contours actually move the bands: a 12 m area is medium-deep at a
     // 10 m safety contour, but DEEP once the mariner pulls the deep contour in to 10.
-    const shoal = Settings{ .shallow_contour = 2, .safety_contour = 5, .deep_contour = 10 };
+    const shoal = Settings{ .shallow_contour = 2, .safety_contour = 5, .deep_contour = 10, .four_shade_water = true };
     try std.testing.expectEqualStrings("DEPDW", seabedToken(dr(12, 20), &shoal));
     try std.testing.expectEqualStrings("DEPMD", seabedToken(dr(12, 20), &four));
     // The depths of a tile are 32-bit floats, and 3.6 and 1.8 are below their
     // values there. An area is still as deep as a contour of its own DRVAL1.
-    const fathoms = Settings{ .shallow_contour = 1.8, .safety_contour = 3.6, .deep_contour = 9.1 };
+    const fathoms = Settings{ .shallow_contour = 1.8, .safety_contour = 3.6, .deep_contour = 9.1, .four_shade_water = true };
     try std.testing.expectEqualStrings("DEPMS", seabedToken(dr(1.8, 3.6), &fathoms));
     try std.testing.expectEqualStrings("DEPMD", seabedToken(dr(3.6, 5.4), &fathoms));
     try std.testing.expectEqualStrings("DEPDW", seabedToken(dr(9.1, 18.2), &fathoms));
@@ -886,6 +902,34 @@ test "the mariner turns off topmarks, marks, and names alone" {
             const by_style = (try evalFilter(groups, &props)).bool and (c.tgrp == null or (try evalFilter(texts, &props)).bool);
             try std.testing.expectEqual(shows, by_style);
         }
+    }
+}
+
+test "a part of a line on the safety contour shows only while that contour does not" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const meta = rs.FeatureMeta{ .class = "DEPCNT", .vg = 33020, .display_category = 1, .safety_over = .{ .lo = 5.4, .hi = 9.1, .valdco = 9.1 } };
+    var props: std.json.ObjectMap = .empty;
+    try props.put(a, "over_lo", .{ .float = 5.4 });
+    try props.put(a, "over_hi", .{ .float = 9.1 });
+    try props.put(a, "over_valdco", .{ .float = 9.1 });
+    const Row = struct { contour: f64, off: ?[]const i32 = null, base: bool = true, shows: bool };
+    for ([_]Row{
+        .{ .contour = 9.1, .shows = false },
+        .{ .contour = 6, .shows = false },
+        .{ .contour = 5, .shows = true },
+        .{ .contour = 10, .shows = true },
+        .{ .contour = 9.1, .off = &.{13010}, .shows = true },
+        .{ .contour = 9.1, .base = false, .shows = true },
+    }) |row| {
+        errdefer std.debug.print("{any}\n", .{row});
+        const m = Settings{ .date_dependent = false, .safety_contour = row.contour, .viewing_groups_off = row.off, .display_base = row.base };
+        try std.testing.expectEqual(row.shows, visible(&meta, null, .at(15, 0), &m));
+        // The value of the contour stays beside the line of the safety contour.
+        try std.testing.expectEqual(!row.shows, onlyLabel(&meta, .at(15, 0), &m));
+        const filter = try mariner.safetyOverFilter(.{ .a = a }, &m);
+        try std.testing.expectEqual(row.shows, if (filter) |f| (try evalFilter(f, &props)).bool else true);
     }
 }
 

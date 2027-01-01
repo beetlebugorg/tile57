@@ -93,6 +93,16 @@ fn number(props: []const tile57.mvt.Prop, key: []const u8) ?f64 {
     };
 }
 
+/// True when `got` is the zoom of the scale `n` in the row `y`. The figure of a light has
+/// the zoom of the tile of its light, which can be in the row beside it.
+fn zoomFits(props: []const tile57.mvt.Prop, got: f64, n: f64, z: u8, y: usize) bool {
+    if (@abs(got - zoomOf(n, z, y)) <= 0.001) return true;
+    for (props) |p| {
+        if (std.mem.eql(u8, p.key, "class") and std.mem.eql(u8, p.value.string, "LIGHTS")) break;
+    } else return false;
+    return (y > 0 and @abs(got - zoomOf(n, z, y - 1)) <= 0.001) or @abs(got - zoomOf(n, z, y + 1)) <= 0.001;
+}
+
 /// The words of the page: the world is 512 pixels wide at zoom 0, a pixel is
 /// 0.2645 mm, and the latitude is the mean of those of the two edges of the tile.
 fn zoomOf(n: f64, z: u8, y: usize) f64 {
@@ -171,7 +181,7 @@ test "the page of the tile schema tells each layer and each field of a baked cha
                             continue;
                         };
                         zooms += 1;
-                        if (@abs(got - zoomOf(n, z, y)) > 0.001) try faults.say("{s}.{s} is not the zoom of its {s}", .{ name, pair[0], pair[1] });
+                        if (!zoomFits(f.properties, got, n, z, y)) try faults.say("{s}.{s} is not the zoom of its {s}", .{ name, pair[0], pair[1] });
                     }
                 }
             }

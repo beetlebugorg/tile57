@@ -215,6 +215,7 @@ const OBJL_RESARE: u16 = 112;
 const OBJL_RUNWAY: u16 = 117;
 const OBJL_UNSARE: u16 = 154;
 const OBJL_PIPSOL: u16 = 94;
+const in_dispute = @import("in_dispute.zig");
 const OBJL_CTNARE: u16 = 27;
 const ATTR_SORDAT: u16 = 147;
 
@@ -971,7 +972,7 @@ const SectorIndex = std.StringHashMap(std.ArrayList(LightSector));
 fn buildSectorIndex(a: std.mem.Allocator, cell: *const s57.Cell) !SectorIndex {
     var idx = SectorIndex.init(a);
     for (cell.features) |f| {
-        if (f.objl != s57.OBJL_LIGHTS) continue;
+        if (f.objl != s57.OBJL_LIGHTS or isLeftOut(f)) continue;
         const sector = lightSector(f) orelse continue;
         const pt = cell.pointGeometry(f) orelse continue;
         const slot = try idx.getOrPut(try pointLocKey(a, pt));
@@ -1100,6 +1101,18 @@ fn s65RemapValue(a: std.mem.Allocator, objl: u16, code: u16, v: []const u8) ![]c
         }
     }
     return out.items;
+}
+
+/// True when S-65 does not convert `f`, although S-101 has a class for others of its
+/// kind: a control point that is no triangulation mark (CATCTR 1) and no boundary mark
+/// (5), which are the ones that a mariner can see (§4.3), and the sector where
+/// something hides a light (LITVIS 7, §12.8.6). The display has nothing for them.
+fn isLeftOut(f: s57.Feature) bool {
+    return switch (f.objl) {
+        s57.OBJL_CTRPNT => !hasListVal(attrTrim(f, s57.ATTR_CATCTR), 1) and !hasListVal(attrTrim(f, s57.ATTR_CATCTR), 5),
+        s57.OBJL_LIGHTS => hasListVal(attrTrim(f, s57.ATTR_LITVIS), 7),
+        else => false,
+    };
 }
 
 /// S-65 §2.2.3 QUAPOS -> qualityOfHorizontalMeasurement value map (Gap A.1). The raw
@@ -1347,6 +1360,8 @@ fn buildSurfaceCharacteristics(a: std.mem.Allocator, children: *std.ArrayList(Ch
 fn resolveMooringClass(f: s57.Feature) ?[]const u8 {
     const code: []const u8 = switch (firstListVal(attrTrim(f, s57.ATTR_CATMOR))) {
         4 => "ShorelineConstruction", // tie-up wall
+        // No category: S-65 gives no class. S-52 draws the symbol of a dolphin.
+        0 => if (f.prim == 2) "Pile" else "Dolphin",
         1, 2 => "Dolphin", // dolphin, deviation dolphin
         3 => "Bollard",
         // A chain, wire, or cable. The class of a submarine cable has a line only.
@@ -1435,6 +1450,9 @@ fn isSmallCraftMooring(f: s57.Feature) bool {
 }
 
 const OBJL_VEGATN: u16 = 155;
+const OBJL_LNDRGN: u16 = 73;
+const OBJL_SEAARE: u16 = 119;
+const OBJL_SMCFAC: u16 = 128;
 const ATTR_CATVEG: u16 = 68;
 
 /// True when VEGATN `f` has mangroves (CATVEG 7) or mangrove trees (21), also
@@ -1450,6 +1468,11 @@ fn isOnlyVal(csv: []const u8, want: i64) bool {
 }
 
 const ATTR_CATCOA: u16 = 15;
+const ATTR_CATSCF: u16 = 65;
+const ATTR_HORACC: u16 = 97;
+const ATTR_SIGSEQ: u16 = 143;
+const ATTR_SORIND: u16 = 148;
+const ATTR_VERACC: u16 = 180;
 const ATTR_CATREA: u16 = 56;
 const ATTR_CATRUN: u16 = 58;
 const ATTR_CATPIP: u16 = 47;
@@ -1479,7 +1502,9 @@ const shore_materials = [_]struct { catcoa: []const u8, surface: []const u8 }{
 };
 
 /// The categories that S-57 has only as a note (S-65 §6.2.2 and §11.7.4).
-const note_categories = [_]struct { class: []const u8, note: []const u8, attr: []const u8, value: []const u8 }{
+/// With `wins`, the note goes before a value of the chart, which is only the nearest one
+/// that S-57 has.
+const note_categories = [_]struct { class: []const u8, note: []const u8, attr: []const u8, value: []const u8, wins: bool = false }{
     .{ .class = "Obstruction", .note = "Wave energy device", .attr = "categoryOfObstruction", .value = "12" },
     .{ .class = "Obstruction", .note = "Underwater turbine", .attr = "categoryOfObstruction", .value = "20" },
     .{ .class = "Obstruction", .note = "Decommissioned platform jacket", .attr = "categoryOfObstruction", .value = "24" },
@@ -1488,9 +1513,12 @@ const note_categories = [_]struct { class: []const u8, note: []const u8, attr: [
     .{ .class = "Building", .note = "Boathouse", .attr = "function", .value = "47" },
     .{ .class = "Building", .note = "Boatshed", .attr = "function", .value = "47" },
     .{ .class = "CoastGuardStation", .note = "Maritime Rescue and Coordination Centre", .attr = "isMRCC", .value = "true" },
-    .{ .class = "VerticalDatumOfData", .note = "Baltic Sea chart datum 2000", .attr = "verticalDatum", .value = "44" },
-    .{ .class = "SoundingDatum", .note = "Baltic Sea chart datum 2000", .attr = "verticalDatum", .value = "44" },
-    .{ .class = "SoundingDatum", .note = "National low water datum", .attr = "verticalDatum", .value = "50" },
+    .{ .class = "VerticalDatumOfData", .note = "Baltic Sea chart datum 2000", .attr = "verticalDatum", .value = "44", .wins = true },
+    .{ .class = "SoundingDatum", .note = "Baltic Sea chart datum 2000", .attr = "verticalDatum", .value = "44", .wins = true },
+    .{ .class = "SoundingDatum", .note = "National low water datum", .attr = "verticalDatum", .value = "50", .wins = true },
+    .{ .class = "Berth", .note = "Dangerous or hazardous cargo", .attr = "categoryOfCargo", .value = "7" },
+    .{ .class = "FogSignal", .note = "Radio activated", .attr = "signalGeneration", .value = "5", .wins = true },
+    .{ .class = "FogSignal", .note = "Call activated", .attr = "signalGeneration", .value = "6", .wins = true },
     // The text of such a light ends with "(man)".
     .{ .class = "LightAllAround", .note = "Radio activated light", .attr = "signalGeneration", .value = "5" },
     .{ .class = "LightAllAround", .note = "Call activated light", .attr = "signalGeneration", .value = "6" },
@@ -1505,6 +1533,13 @@ const district_notes = [_]struct { note: []const u8, class: []const u8 }{
     .{ .note = "Marine pollution regulations area", .class = "MarinePollutionRegulationsArea" },
     .{ .note = "Vessel traffic service area", .class = "VesselTrafficServiceArea" },
     .{ .note = "Pilotage district", .class = "PilotageDistrict" },
+};
+
+/// The notes of a named area that has a class of its own in S-101.
+const area_notes = [_]struct { objl: u16, note: []const u8, class: []const u8 }{
+    .{ .objl = OBJL_LNDRGN, .note = "Island group", .class = "IslandGroup" },
+    .{ .objl = OBJL_SEAARE, .note = "Traffic separation scheme", .class = "TrafficSeparationScheme" },
+    .{ .objl = OBJL_SEAARE, .note = "Archipelagic sea lane", .class = "ArchipelagicSeaLane" },
 };
 
 /// The units of a distance on a waterway, and their values in S-101 (S-65 §4.4).
@@ -1527,6 +1562,43 @@ fn hasValue(attrs: []const NameVal, name: []const u8) bool {
     for (attrs) |at| if (std.mem.eql(u8, at.name, name)) return true;
     return false;
 }
+
+/// A complex attribute with the value `value` of `name`, and its accuracy, which is "" when
+/// the chart gives none: `across` for a width and `up` for a height (S-65 §2.2.4).
+fn clearance(a: std.mem.Allocator, name: []const u8, value: []const u8, across: []const u8, up: []const u8) !CNode {
+    var node = NodeBuilder{ .a = a };
+    try node.addSimple(name, value);
+    if (amount(across)) |n| try node.addSimple("horizontalDistanceUncertainty", n);
+    if (amount(up)) |n| {
+        var part = NodeBuilder{ .a = a };
+        try part.addSimple("uncertaintyFixed", n);
+        try node.addChild("verticalUncertainty", part.build());
+    }
+    return node.build();
+}
+
+/// Gives `name` the value `value` in `attrs`, also when it has another one.
+fn setValue(a: std.mem.Allocator, attrs: *std.ArrayList(NameVal), name: []const u8, value: []const u8) !void {
+    for (attrs.items) |*at| if (std.mem.eql(u8, at.name, name)) {
+        at.value = value;
+        return;
+    };
+    try attrs.append(a, .{ .name = name, .value = value });
+}
+
+/// The number in a note such as "3 chimneys" on a landmark of that category.
+fn countOfLandmarks(f: s57.Feature) ?[]const u8 {
+    const kinds = [_]struct { catlmk: i64, word: []const u8 }{ .{ .catlmk = 3, .word = " chimneys" }, .{ .catlmk = 5, .word = " flagpoles" } };
+    for (kinds) |k| {
+        if (!hasListVal(attrTrim(f, s57.ATTR_CATLMK), k.catlmk)) continue;
+        const v = noteValue(f, "", k.word) orelse continue;
+        const n = std.fmt.parseInt(u16, v, 10) catch return null;
+        return if (n > 1) v else null;
+    }
+    return null;
+}
+
+const ais_note = "Automatic Identification System (AIS) aid to navigation";
 
 /// True when INFORM of `f` is the note `text`. S-57 has no value for some objects of
 /// S-101, so the producer writes a fixed note, and S-65 gives the object its class or its
@@ -1614,6 +1686,9 @@ pub fn resolveClass(f: s57.Feature) ?[]const u8 {
             if (catalogue.hasFeature("AdministrationArea")) return "AdministrationArea";
         },
         s57.OBJL_MORFAC => if (resolveMooringClass(f)) |code| return code,
+        OBJL_LNDRGN, OBJL_SEAARE => if (f.prim == 3) for (area_notes) |n| if (f.objl == n.objl and hasNote(f, n.note)) return n.class,
+        // A mooring for visitors (S-65 §4.6.5). A buoy is a point only.
+        OBJL_SMCFAC => if (f.prim == 1 and hasListVal(attrTrim(f, ATTR_CATSCF), 29)) return "MooringBuoy",
         // Any object that S-57 has no class for. The class table has the virtual aid for
         // it, and a mariner would look for that one on the AIS.
         OBJL_NEWOBJ => if (f.prim == 1 and !isVirtualAid(f)) return null,
@@ -1683,35 +1758,68 @@ pub fn resolveClass(f: s57.Feature) ?[]const u8 {
     if (resolveCode(f.objl)) |code| return code;
     if (catalogue.acronymByObjl(f.objl)) |acr| {
         // M_NSYS is two S-101 classes. An area with ORIENT is a local direction
-        // of buoyage. An area with no ORIENT is a navigational system of marks,
-        // which S-101 does not draw: the scene has its limit for the view of the
-        // meta objects.
+        // of buoyage. An area with no ORIENT is a navigational system of marks
+        // (S-65 §12.2). S-101 does not draw that one: the scene has its limit for the
+        // view of the meta objects.
         if (std.mem.eql(u8, acr, "M_NSYS")) {
-            if (f.prim != 3 or attrTrim(f, s57.ATTR_ORIENT).len == 0) return null;
-            return "LocalDirectionOfBuoyage";
+            if (f.prim != 3) return null;
+            return if (attrTrim(f, s57.ATTR_ORIENT).len > 0) "LocalDirectionOfBuoyage" else "NavigationalSystemOfMarks";
         }
         return catalogue.resolveFeature(acr);
     }
     return null;
 }
 
-/// Synthesize the nested sectorCharacteristics -> lightSector -> sectorLimit /
-/// directionalCharacter tree LightSectored reads, from the S-57 LIGHTS attributes.
-/// One S-57 LIGHTS feature carries exactly one sector; multiple sectors at a position
-/// are separate co-located features. Port of complex.go buildLightSectors.
-/// `at_position` has the sectors of the lights at the position of `f`.
-fn buildLightSectors(a: std.mem.Allocator, children: *std.ArrayList(ChildEntry), f: s57.Feature, at_position: []const LightSector) !void {
-    const sectr1 = attrTrim(f, s57.ATTR_SECTR1);
-    const sectr2 = attrTrim(f, s57.ATTR_SECTR2);
-    const orient = attrTrim(f, s57.ATTR_ORIENT);
+/// LITCHR of `f`, or "" for a value that S-101 does not have: interrupted quick (9),
+/// interrupted very quick (10), and 20 (S-65 §12.8.1).
+fn lightCharacteristic(f: s57.Feature) []const u8 {
+    const v = attrTrim(f, s57.ATTR_LITCHR);
+    return switch (firstListVal(v)) {
+        1...8, 11...19, 25...29 => v,
+        else => "",
+    };
+}
+
+/// The nested sectorCharacteristics -> lightSector -> sectorLimit or
+/// directionalCharacter of LightSectored. A LIGHTS object of S-57 has one sector, and
+/// `members` are the objects of one light (LightGroups). The sectors with the same rhythm
+/// are one sectorCharacteristics. `at_position` has the sectors of all lights there.
+fn buildLightSectors(a: std.mem.Allocator, children: *std.ArrayList(ChildEntry), members: []const s57.Feature, at_position: []const LightSector) !void {
+    const own_notes = !sameNotes(members);
+    for (members, 0..) |f, n| {
+        for (members[0..n]) |before| {
+            if (sameRhythm(before, f)) break;
+        } else {
+            var sc = NodeBuilder{ .a = a };
+            try sc.addSimple("lightCharacteristic", lightCharacteristic(f));
+            try sc.addSimple("signalGroup", attrTrim(f, s57.ATTR_SIGGRP));
+            try sc.addSimple("signalPeriod", attrTrim(f, s57.ATTR_SIGPER));
+            for (members[n..]) |m| {
+                if (sameRhythm(m, f)) if (try lightSectorNode(a, m, at_position, own_notes)) |node| try sc.addChild("lightSector", node);
+            }
+            if (sc.children.items.len > 0) try appendChild(a, children, "sectorCharacteristics", sc.build());
+        }
+    }
+}
+
+fn sameRhythm(x: s57.Feature, y: s57.Feature) bool {
+    for ([_]u16{ s57.ATTR_LITCHR, s57.ATTR_SIGGRP, s57.ATTR_SIGPER }) |code| {
+        if (!std.mem.eql(u8, attrTrim(x, code), attrTrim(y, code))) return false;
+    }
+    return true;
+}
+
+/// True when the objects of a light have the same notes, so that the light has them.
+fn sameNotes(members: []const s57.Feature) bool {
+    for (members[1..]) |m| for ([_]u16{ s57.ATTR_INFORM, s57.ATTR_NINFOM }) |code| {
+        if (!std.mem.eql(u8, attrTrim(m, code), attrTrim(members[0], code))) return false;
+    };
+    return true;
+}
+
+fn lightSectorNode(a: std.mem.Allocator, f: s57.Feature, at_position: []const LightSector, own_notes: bool) !?CNode {
     const sector = lightSector(f);
-    if (sector == null and !isDirectional(f)) return;
-
-    var sc = NodeBuilder{ .a = a };
-    try sc.addSimple("lightCharacteristic", attrTrim(f, s57.ATTR_LITCHR));
-    try sc.addSimple("signalGroup", attrTrim(f, s57.ATTR_SIGGRP));
-    try sc.addSimple("signalPeriod", attrTrim(f, s57.ATTR_SIGPER));
-
+    if (sector == null and !isDirectional(f)) return null;
     var ls = NodeBuilder{ .a = a };
     // colour / lightVisibility are S-57 list values; addSimple stores the raw value and
     // the host splits it by the catalogue value type (== Go splitValue).
@@ -1724,9 +1832,9 @@ fn buildLightSectors(a: std.mem.Allocator, children: *std.ArrayList(ChildEntry),
     if (sector) |own| {
         var sl = NodeBuilder{ .a = a };
         var one = NodeBuilder{ .a = a };
-        try one.addSimple("sectorBearing", sectr1);
+        try one.addSimple("sectorBearing", attrTrim(f, s57.ATTR_SECTR1));
         var two = NodeBuilder{ .a = a };
-        try two.addSimple("sectorBearing", sectr2);
+        try two.addSimple("sectorBearing", attrTrim(f, s57.ATTR_SECTR2));
         try sl.addChild("sectorLimitOne", one.build());
         try sl.addChild("sectorLimitTwo", two.build());
         try ls.addChild("sectorLimit", sl.build());
@@ -1736,22 +1844,100 @@ fn buildLightSectors(a: std.mem.Allocator, children: *std.ArrayList(ChildEntry),
         // with no value, and the rule then draws the question mark.
         var dc = NodeBuilder{ .a = a };
         var o = NodeBuilder{ .a = a };
-        try o.addSimple("orientationValue", orient);
+        try o.addSimple("orientationValue", attrTrim(f, s57.ATTR_ORIENT));
         try dc.addChild("orientation", o.build());
         if (isMoire(f)) try dc.addSimple("moireEffect", "true");
         try ls.addChild("directionalCharacter", dc.build());
     }
-
-    try sc.addChild("lightSector", ls.build());
-    try appendChild(a, children, "sectorCharacteristics", sc.build());
+    if (own_notes) for ([_]struct { u16, []const u8 }{ .{ s57.ATTR_INFORM, "eng" }, .{ s57.ATTR_NINFOM, "und" } }) |note| {
+        const text = attrTrim(f, note[0]);
+        if (text.len > 0) try ls.addChild("sectorInformation", .{ .simple = try a.dupe(NameVal, &.{ .{ .name = "language", .value = note[1] }, .{ .name = "text", .value = text } }) });
+    };
+    return ls.build();
 }
+
+/// The LIGHTS objects that are one sectored light of S-101 (S-65 §12.8.6.1): they have the
+/// same position and the same structure, and only the values of a sector are different.
+/// Two lights of one structure with another height, name, or date stay two lights.
+const LightGroups = struct {
+    /// The objects of a light, by the index of its first object. One object alone is not there.
+    members: std.AutoHashMapUnmanaged(usize, []const s57.Feature) = .empty,
+    /// The other objects of these lights.
+    others: std.AutoHashMapUnmanaged(usize, void) = .empty,
+
+    /// The values that a sector has for itself, and the source, which a light does not have.
+    const own_values = [_]u16{
+        s57.ATTR_SECTR1, s57.ATTR_SECTR2, s57.ATTR_ORIENT, s57.ATTR_COLOUR, s57.ATTR_VALNMR, s57.ATTR_LITVIS,
+        s57.ATTR_LITCHR, s57.ATTR_SIGGRP, s57.ATTR_SIGPER, s57.ATTR_INFORM, s57.ATTR_NINFOM, ATTR_SIGSEQ,
+        ATTR_SORDAT,     ATTR_SORIND,
+    };
+
+    fn init(a: std.mem.Allocator, cell: *const s57.Cell) !LightGroups {
+        var out: LightGroups = .{};
+        var structures: std.AutoHashMapUnmanaged(usize, usize) = .empty;
+        for (cell.features, 0..) |f, i| for (f.frefs) |ref| {
+            if (ref.rind != 2) continue;
+            const light = cell.featureIndexByFoid(ref.lnam) orelse continue;
+            if (cell.features[light].objl != s57.OBJL_LIGHTS) continue;
+            _ = try structures.getOrPutValue(a, light, i);
+            // A light can be the structure of the others.
+            if (f.objl == s57.OBJL_LIGHTS) _ = try structures.getOrPutValue(a, i, i);
+        };
+        if (structures.size == 0) return out;
+
+        var groups: std.StringArrayHashMapUnmanaged(std.ArrayList(usize)) = .empty;
+        for (cell.features, 0..) |f, i| {
+            if (f.objl != s57.OBJL_LIGHTS or isLeftOut(f)) continue;
+            const structure = structures.get(i) orelse continue;
+            if (!joins(f)) continue;
+            const pt = cell.pointGeometry(f) orelse continue;
+            const key = try std.fmt.allocPrint(a, "{s}|{d}|{x}", .{ try pointLocKey(a, pt), structure, otherValues(f) });
+            const slot = try groups.getOrPutValue(a, key, .empty);
+            try slot.value_ptr.append(a, i);
+        }
+        for (groups.values()) |group| {
+            if (group.items.len < 2) continue;
+            const members = try a.alloc(s57.Feature, group.items.len);
+            for (group.items, members) |i, *m| m.* = cell.features[i];
+            try out.members.put(a, group.items[0], members);
+            for (group.items[1..]) |i| try out.others.put(a, i, {});
+        }
+        return out;
+    }
+
+    /// True for a sector that a rule can draw. A sector with a limit that is no bearing
+    /// stays alone, so its error is not an error of the whole light. A directional light
+    /// stays alone too: the rule does not take back the offset of the text before it, so
+    /// the symbol of a second direction is away from the light.
+    fn joins(f: s57.Feature) bool {
+        if (!std.mem.eql(u8, resolveLightClass(f), "LightSectored") or lightSector(f) == null) return false;
+        for ([_]u16{ s57.ATTR_SECTR1, s57.ATTR_SECTR2 }) |code| {
+            const text = attrTrim(f, code);
+            for (text) |ch| if (ch != '.' and !std.ascii.isDigit(ch)) return false;
+            const bearing = sectorLimit(f, code) orelse return false;
+            if (text.len > 12 or bearing > 360) return false;
+        }
+        return true;
+    }
+
+    /// A number for the values that are not of a sector, in each order.
+    fn otherValues(f: s57.Feature) u64 {
+        var sum: u64 = 0;
+        for (f.attrs) |at| {
+            const v = trimValue(at.value);
+            if (v.len == 0 or std.mem.indexOfScalar(u16, &own_values, at.code) != null) continue;
+            sum +%= std.hash.Wyhash.hash(at.code, v);
+        }
+        return sum;
+    }
+};
 
 /// Synthesize the rhythmOfLight complex (lightCharacteristic / signalGroup /
 /// signalPeriod) LITDSN02 reads to build a light's characteristic text, from the S-57
 /// LITCHR / SIGGRP / SIGPER. Built whenever any of the three is present. Port of
 /// complex.go buildRhythmOfLight.
 fn buildRhythmOfLight(a: std.mem.Allocator, children: *std.ArrayList(ChildEntry), f: s57.Feature) !void {
-    const litchr = attrTrim(f, s57.ATTR_LITCHR);
+    const litchr = lightCharacteristic(f);
     const siggrp = attrTrim(f, s57.ATTR_SIGGRP);
     const sigper = attrTrim(f, s57.ATTR_SIGPER);
     if (litchr.len == 0 and siggrp.len == 0 and sigper.len == 0) return;
@@ -1988,6 +2174,39 @@ pub fn languageFor(a: std.mem.Allocator, available: []const []const u8, pref: []
     return if (und) "und" else "eng";
 }
 
+/// The zones that lie under a caution area with the note "In dispute" (in_dispute.zig).
+const Disputes = struct {
+    /// The feature index of each such zone, and a point in it.
+    zones: std.AutoHashMapUnmanaged(usize, s57.LonLat) = .empty,
+
+    fn init(a: std.mem.Allocator, cell: *const s57.Cell) !Disputes {
+        var out = Disputes{};
+        for (cell.features) |mark| {
+            if (!in_dispute.isMark(mark)) continue;
+            const rings = try cell.areaGeometryParts(a, mark);
+            for (cell.features, 0..) |f, i| {
+                if (!in_dispute.isZone(f)) continue;
+                const at = representativePoint(a, cell, f) orelse continue;
+                if (s57.pointInRingsEvenOdd(at.lon(), at.lat(), rings)) try out.zones.put(a, i, at);
+            }
+        }
+        return out;
+    }
+
+    fn has(self: Disputes, feature: usize) bool {
+        return self.zones.contains(feature);
+    }
+
+    /// A caution area over no zone stays: its note is all that says it.
+    fn marksZone(self: Disputes, a: std.mem.Allocator, cell: *const s57.Cell, mark: s57.Feature) !bool {
+        if (self.zones.count() == 0) return false;
+        const rings = try cell.areaGeometryParts(a, mark);
+        var it = self.zones.valueIterator();
+        while (it.next()) |at| if (s57.pointInRingsEvenOdd(at.lon(), at.lat(), rings)) return true;
+        return false;
+    }
+};
+
 /// Adapt all mappable features of a cell. Allocates into `a` (use an arena). A
 /// native S-101 chart has its records already, and gives those.
 pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
@@ -2003,11 +2222,15 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
     var topmark_index = try buildTopmarkIndex(a, cell);
     const topmark_parents: std.StringHashMap(std.ArrayList(u64)) = if (topmark_index.count() == 0) .init(a) else try buildTopmarkParents(a, cell);
     const sector_index = try buildSectorIndex(a, cell);
+    const light_groups = try LightGroups.init(a, cell);
+    const disputes = try Disputes.init(a, cell);
     for (cell.features, 0..) |f, i| {
         // SOUNDG (objl 129) is emitted directly as a multipoint by scene
         // (bypassing portrayal), so don't portray it — it would just error on the
         // multipoint primitive the rule path doesn't model.
         if (f.objl == 129) continue;
+        if (isLeftOut(f) or light_groups.others.contains(i)) continue;
+        if (in_dispute.isMark(f) and try disputes.marksZone(a, cell, f)) continue;
         // S-57 object class -> S-101 feature class, including the attribute-dependent
         // aliases (LIGHTS, MORFAC, ADMARE, TSELNE/TSEZNE) and the meta classes (M_*);
         // an unmapped class is skipped.
@@ -2159,14 +2382,18 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
             const raw = f.attr(m.code) orelse continue;
             const v = trimValue(raw);
             if (v.len == 0) continue;
-            const subs = try a.alloc(NameVal, 1);
-            subs[0] = .{ .name = m.sub, .value = v };
+            const vertical = std.mem.eql(u8, m.sub, "verticalClearanceValue");
+            const across = std.mem.eql(u8, m.sub, "horizontalClearanceValue");
+            const node = if (vertical)
+                try clearance(a, m.sub, v, "", attrTrim(f, ATTR_VERACC))
+            else
+                try clearance(a, m.sub, v, if (across and !isDroppedAttr(f.objl, ATTR_HORACC)) attrTrim(f, ATTR_HORACC) else "", "");
             // GATCON has VERCLR and no VERCOP. Gate has verticalClearanceOpen
             // only, so the height is of the open passage, as HORCLR is below. A chart
             // that has both all the same gives one height, that of VERCLR.
             if (m.code == s57.ATTR_VERCOP and std.mem.eql(u8, code, "Gate") and attrTrim(f, s57.ATTR_VERCLR).len > 0) continue;
             const open_gate = m.code == s57.ATTR_VERCLR and std.mem.eql(u8, code, "Gate");
-            try appendChild(a, &children, if (open_gate) "verticalClearanceOpen" else m.complex, .{ .simple = subs });
+            try appendChild(a, &children, if (open_gate) "verticalClearanceOpen" else m.complex, node);
         }
         // Gate's HORCLR is a movable gate's clearance-when-open: its S-101 FeatureCatalogue
         // binding permits horizontalClearanceOpen only (Canal/DockArea/Span… bind …Fixed,
@@ -2176,10 +2403,15 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
         if (std.mem.eql(u8, code, "Gate")) {
             const hc = attrTrim(f, s57.ATTR_HORCLR);
             if (hc.len > 0) {
-                const subs = try a.alloc(NameVal, 1);
-                subs[0] = .{ .name = "horizontalClearanceValue", .value = hc };
-                try appendChild(a, &children, "horizontalClearanceOpen", .{ .simple = subs });
+                try appendChild(a, &children, "horizontalClearanceOpen", try clearance(a, "horizontalClearanceValue", hc, attrTrim(f, ATTR_HORACC), ""));
             }
+        }
+        // The accuracy of a depth, and of a height that is no clearance (S-65 §2.2.3.4 and
+        // §2.2.4.3). ofClass drops it for a class that has none.
+        if (!qobd and !isDroppedAttr(f.objl, s57.ATTR_SOUACC)) {
+            const depth = attrTrim(f, s57.ATTR_SOUACC);
+            const v = if (depth.len > 0 or std.mem.eql(u8, code, "Gate")) depth else attrTrim(f, ATTR_VERACC);
+            if (amount(v)) |n| try appendChild(a, &children, "verticalUncertainty", .{ .simple = try a.dupe(NameVal, &.{.{ .name = "uncertaintyFixed", .value = n }}) });
         }
         // TidalStreamFloodEbb reads the maximum of the speed with no test that there is
         // a speed. An empty one gives the arrow with no text.
@@ -2236,9 +2468,18 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
             if (std.mem.eql(u8, code, "ShorelineConstruction")) try attrs.append(a, .{ .name = "categoryOfShorelineConstruction", .value = "23" });
             if (std.mem.eql(u8, code, "CableSubmarine")) try attrs.append(a, .{ .name = "categoryOfCable", .value = "9" });
         }
-        // Mangroves are an obstruction of the category 23 (S-65 §4.7.11).
-        if (f.objl == OBJL_VEGATN and std.mem.eql(u8, code, "Obstruction"))
+        // Mangroves are an obstruction of the category 23, partly submerged at high water
+        // (S-65 §4.7.11).
+        if (f.objl == OBJL_VEGATN and std.mem.eql(u8, code, "Obstruction")) {
             try attrs.append(a, .{ .name = "categoryOfObstruction", .value = "23" });
+            if (!hasValue(attrs.items, "waterLevelEffect")) try attrs.append(a, .{ .name = "waterLevelEffect", .value = "1" });
+        }
+        // The shape of a mooring buoy is mandatory in S-101. Without one it is a sphere
+        // (S-65 §4.6.5 and §4.6.7.1).
+        if (std.mem.eql(u8, code, "MooringBuoy")) {
+            if (!hasValue(attrs.items, "buoyShape")) try attrs.append(a, .{ .name = "buoyShape", .value = "3" });
+            if (f.objl == OBJL_SMCFAC) try attrs.append(a, .{ .name = "visitorsMooring", .value = "true" });
+        }
 
         // CATPRA is the alias of two S-101 attributes with their own lists. The
         // generic loop gives categoryOfProductionArea, which only an area on land
@@ -2266,9 +2507,18 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
 
         // A category that the chart gives stays: it can be that of a foul area.
         for (note_categories) |n| {
-            if (!std.mem.eql(u8, code, n.class) or !hasNote(f, n.note) or hasValue(attrs.items, n.attr)) continue;
-            try attrs.append(a, .{ .name = n.attr, .value = n.value });
+            if (!std.mem.eql(u8, code, n.class) or !hasNote(f, n.note)) continue;
+            if (n.wins) try setValue(a, &attrs, n.attr, n.value) else if (!hasValue(attrs.items, n.attr))
+                try attrs.append(a, .{ .name = n.attr, .value = n.value });
         }
+        // The draught of a ship that may use the place (S-65 §4.6.6 and §10).
+        if (catalogue.classHasAttr(code, "maximumPermittedDraught")) {
+            if (noteValue(f, "Maximum draught permitted = ", " metres")) |v| if (amount(v)) |n|
+                try attrs.append(a, .{ .name = "maximumPermittedDraught", .value = n });
+        }
+        // One landmark can stand for some of them, which the note counts (S-65 §4.8.15).
+        if (std.mem.eql(u8, code, "Landmark")) if (countOfLandmarks(f)) |n|
+            try attrs.append(a, .{ .name = "numberOfFeatures", .value = n });
 
         if (std.mem.eql(u8, code, "AnchorageArea") or std.mem.eql(u8, code, "AnchorBerth")) {
             if (anchorageHours(f)) |h| try attrs.append(a, .{ .name = "maximumAnchorageTime", .value = h });
@@ -2333,7 +2583,7 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
         // (categoryOfOpeningBridge, which aliases CATBRG, flows through the generic
         // loop + filterPermitted [3,4,5,7] for a valid model, but no rule reads it.)
         if (std.mem.eql(u8, code, "Bridge") or span_fixed or span_opening) {
-            if (span_opening or isOpeningBridge(f)) try attrs.append(a, .{ .name = "openingBridge", .value = "true" });
+            try attrs.append(a, .{ .name = "openingBridge", .value = if (span_opening or isOpeningBridge(f)) "true" else "false" });
             const kind = attrTrim(f, s57.ATTR_CATBRG);
             for (bridge_kinds) |k| {
                 if (hasListVal(kind, k.catbrg) and !hasValue(attrs.items, k.attr)) try attrs.append(a, .{ .name = k.attr, .value = k.value });
@@ -2382,6 +2632,8 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
             try appendChild(a, &children, "valueOfLocalMagneticAnomaly", .{ .simple = subs });
         }
 
+        if (disputes.has(i)) try attrs.append(a, .{ .name = "inDispute", .value = "true" });
+
         // inTheWater (S-65 §4.8.15): a structure over a depth area, a dredged area, or
         // an unsurveyed area, and over no land area, is a navigational hazard, not a
         // land feature. S-57 has no source for it, so derive it from the water/land
@@ -2421,7 +2673,8 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
         // S-57 LIGHTS simple attributes (port of complex.go buildLightSectors /
         // buildRhythmOfLight). Gated on the S-57 LIGHTS object class (OBJL 75).
         // information complex (INFORM/TXTDSC) — nautical-info indicators + pick text.
-        try buildInformation(a, &children, f);
+        const light: []const s57.Feature = light_groups.members.get(i) orelse &.{f};
+        if (sameNotes(light)) try buildInformation(a, &children, f);
         try buildDateRanges(a, &children, f, code);
 
         if (f.objl == s57.OBJL_LIGHTS) {
@@ -2429,7 +2682,7 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
                 if (sector_index.get(try pointLocKey(a, pt))) |l| l.items else &.{}
             else
                 &.{};
-            try buildLightSectors(a, &children, f, at_position);
+            try buildLightSectors(a, &children, light, at_position);
             try buildRhythmOfLight(a, &children, f);
             // majorLight: LightAllAround draws the range ring (ArcByRadius 0,0,26,0,360 —
             // a full circle stroked black + the light colour) ONLY when feature.majorLight
@@ -2488,6 +2741,10 @@ pub fn adaptCell(a: std.mem.Allocator, cell: *const s57.Cell) ![]Adapted {
 
         // The Bridge feature of a span goes first, so that the span, which has the
         // clearances, is the class of the feature for a reader of one class.
+        // An aid that sends an AIS signal also is an aid of the AIS (S-65 §12.14.1). The aid
+        // itself comes after it, because the last entry is the one that a relation means.
+        if (f.prim == 1 and f.objl != s57.OBJL_LIGHTS and f.objl != s57.OBJL_TOPMAR and f.objl != OBJL_NEWOBJ and hasNote(f, ais_note))
+            try out.append(a, .{ .feature_index = i, .code = "PhysicalAISAidToNavigation", .primitive = prim, .points = points });
         const bridge: ?CNode = if (span_fixed or span_opening) try bridgeOf(a, attrs.items, children.items) else null;
         if (bridge) |root| if (needsBridgeAndSpan(f, code))
             try out.append(a, .{ .feature_index = i, .code = "Bridge", .primitive = prim, .root = root, .points = points });
@@ -3034,7 +3291,7 @@ test "CTRPNT routes to Landmark with categoryOfLandmark synthesized from CATCTR 
 
     const node_ref = [_]s57.SpatialRef{.{ .name = .{ .rcnm = s57.RCNM_VI, .rcid = 1 }, .ornt = 255 }};
     // CATCTR=1 (triangulation point) -> categoryOfLandmark 22; CATCTR=3 (fixed point)
-    // has no S-101 landmark category -> absent. Two co-located control points.
+    // does not convert. Two co-located control points.
     const attrs_a = [_]s57.Attr{.{ .code = s57.ATTR_CATCTR, .value = "1" }};
     const attrs_b = [_]s57.Attr{.{ .code = s57.ATTR_CATCTR, .value = "3" }};
     const feats = [_]s57.Feature{
@@ -3054,11 +3311,9 @@ test "CTRPNT routes to Landmark with categoryOfLandmark synthesized from CATCTR 
     try cell.nodes.put((@as(u64, s57.RCNM_VI) << 32) | 1, s57.LonLat.init(-76.5, 39.0));
 
     const adapted = try adaptCell(a, &cell);
-    try std.testing.expectEqual(@as(usize, 2), adapted.len);
+    try std.testing.expectEqual(@as(usize, 1), adapted.len);
     try std.testing.expectEqualStrings("Landmark", adapted[0].code);
     try std.testing.expectEqualStrings("22", adapted[0].root.resolve("").?.simpleValue("categoryOfLandmark").?);
-    // CATCTR=3 -> no categoryOfLandmark (generic landmark default in the rule).
-    try std.testing.expectEqual(@as(?[]const u8, null), adapted[1].root.resolve("").?.simpleValue("categoryOfLandmark"));
 }
 
 test "Gate has its clearances as open ones, and one height" {
@@ -3130,9 +3385,9 @@ test "BRIDGE re-models: line -> Bridge (openingBridge from CATBRG), point -> Lan
     // CATBRG=2 (opening), no clearance: Bridge with openingBridge=true (drives the BRIDGE01 symbol).
     try std.testing.expectEqualStrings("Bridge", adapted[0].code);
     try std.testing.expectEqualStrings("true", adapted[0].root.resolve("").?.simpleValue("openingBridge").?);
-    // CATBRG=1 (fixed): Bridge, no openingBridge (drawn as a plain fixed bridge).
+    // CATBRG=1 (fixed): Bridge with openingBridge=false (drawn as a plain fixed bridge).
     try std.testing.expectEqualStrings("Bridge", adapted[1].code);
-    try std.testing.expectEqual(@as(?[]const u8, null), adapted[1].root.resolve("").?.simpleValue("openingBridge"));
+    try std.testing.expectEqualStrings("false", adapted[1].root.resolve("").?.simpleValue("openingBridge").?);
     // Point bridge -> Landmark (Bridge.lua has no Point branch; S-65 §4.8.15).
     try std.testing.expectEqualStrings("Landmark", adapted[2].code);
 }

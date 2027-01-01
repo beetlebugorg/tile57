@@ -4136,15 +4136,12 @@ pub const Chart = struct {
             },
             .cell => |*cb| {
                 const one = [_]scene.CellRef{cellRef(cb)};
-                if (cb.live != null) {
-                    const picture = self.liveView(a, &ps, one[0], lon, lat, zoom, w, h, settings);
-                    memory.check() catch |e| {
-                        if (picture) |bytes| gpa.free(bytes) else |_| {}
-                        return e;
-                    };
-                    return picture;
-                }
-                return wholePicture(memory, scene.generateView(&ps, a, gpa, &one, lon, lat, zoom, self.pick_attrs) catch error.TileGen);
+                const picture = self.liveView(a, &ps, one[0], lon, lat, zoom, w, h, settings);
+                memory.check() catch |e| {
+                    if (picture) |bytes| gpa.free(bytes) else |_| {}
+                    return e;
+                };
+                return picture;
             },
             // Baked tiles only: a multi-cell live view render would re-implement
             // the baker's composition — bake, then render the archive.
@@ -4702,6 +4699,8 @@ pub const Chart = struct {
 
         fn same(h: QueryHit, m: *const render.surface.FeatureMeta) bool {
             if (h.feature != null or m.feature != null) return h.feature == m.feature;
+            // The lines about the chart itself have no class, only a viewing group.
+            if (m.class.len == 0 and h.vg != m.vg) return false;
             return std.mem.eql(u8, h.class, m.class) and
                 std.mem.eql(u8, h.attrs_json, m.s57_json) and
                 std.mem.eql(u8, h.chart_name, m.cell_name);

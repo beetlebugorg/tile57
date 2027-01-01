@@ -61,7 +61,7 @@ test "source view selects danger groups without inventing a depth in a pick" {
     const bytes = try tc.s101Dangers(a, &cases);
     const chart = try Chart.openSourceFiles(.{ .base = bytes, .looked = true });
     defer chart.deinit();
-    const initial = try chart.sourceView(&.{});
+    const initial = try chart.sourceView(&four_shades);
     try t.expectEqual(@as(usize, 2 + cases.len), initial.streams.len);
     for (initial.streams[2..6]) |stream| {
         try t.expect(has(stream, "AlertReference:NavHazard"));
@@ -94,6 +94,9 @@ test "source view selects danger groups without inventing a depth in a pick" {
     }
 }
 
+/// Four shades of water, and a safety contour below the water of the chart of the tests.
+const four_shades = Settings{ .safety_contour = 10, .four_shade_water = true };
+
 fn picture(chart: *Chart, m: *const Settings) ![]u8 {
     const at = tc.obstruction(1);
     return chart.renderView(at.lon, at.lat, 13, 420, 300, .day, m, .png, null);
@@ -105,19 +108,19 @@ test "source view changes the chart on screen and restores the first pixels" {
     const bytes = try tc.s101Dangers(arena.allocator(), &.{.{ .class = .rock, .water_level = "3" }});
     const chart = try Chart.openSourceFiles(.{ .base = bytes, .looked = true });
     defer chart.deinit();
-    const first = try picture(chart, &.{});
+    const first = try picture(chart, &four_shades);
     defer tile57.freeBytes(first);
     try t.expect(first.len > 32 and std.mem.startsWith(u8, first, "\x89PNG\r\n\x1a\n"));
-    const view = try chart.sourceView(&.{});
+    const view = try chart.sourceView(&four_shades);
     try t.expect(has(view.streams[1], "ColorFill:DEPMD"));
     try t.expectError(error.InvalidView, picture(chart, &.{ .safety_contour = std.math.nan(f64) }));
     try t.expectError(error.InvalidView, chart.sourceView(&.{ .preferred_language = "eng\x00fra" }));
-    const same = try chart.sourceView(&.{ .shallow_pattern = true });
+    const same = try chart.sourceView(&.{ .safety_contour = 10, .four_shade_water = true, .shallow_pattern = true });
     try t.expectEqual(view.streams.ptr, same.streams.ptr);
-    const changed = try picture(chart, &.{ .safety_contour = 30 });
+    const changed = try picture(chart, &.{ .safety_contour = 30, .four_shade_water = true });
     defer tile57.freeBytes(changed);
     try t.expect(!std.mem.eql(u8, first, changed));
-    const again = try picture(chart, &.{});
+    const again = try picture(chart, &four_shades);
     defer tile57.freeBytes(again);
     try t.expectEqualSlices(u8, first, again);
 }
@@ -238,7 +241,7 @@ test "a corrupt cache cannot change the chart and a restored view obeys live saf
     defer hit.deinit();
     try t.expectEqual(.hit, hit.sourceCacheStatus());
     for ([_]f64{ 10, 30, 10 }) |contour| {
-        const s = Settings{ .safety_contour = contour };
+        const s = Settings{ .safety_contour = contour, .four_shade_water = true };
         const lhs = try fresh.sourceView(&s);
         const rhs = try hit.sourceView(&s);
         try t.expectEqual(lhs.streams.len, rhs.streams.len);

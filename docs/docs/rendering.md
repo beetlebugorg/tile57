@@ -79,7 +79,7 @@ tile57 png out/US5MD1MC/US5MD1MC.pmtiles --view -76.48,38.974,15.1 --size 1024x7
 
 # The mariner settings
 tile57 png US5MD1MC.000 --view -76.48,38.974,15.1 --size 800x600 -o night.png \
-    --safety 5 --safety-depth 5 --feet --palette night --no-names --plain --simplified --dq --scale 1.5
+    --safety 5 --safety-depth 5 --feet --palette night --no-names --four-shades --simplified --dq --scale 1.5
 ```
 
 The [reference of `tile57 png`](https://beetlebug.org/tile57/reference/tile57-png/) gives each option.

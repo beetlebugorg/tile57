@@ -505,6 +505,84 @@ fn passFigure(a: std.mem.Allocator, out: *std.ArrayList(mvt.Feature), feat: mvt.
     try out.append(a, .{ .geom_type = .point, .parts = feat.parts, .properties = feat.properties });
 }
 
+/// How many levels the tile of a chart is scaled up here: 0 for a tile that it has.
+fn levelsUp(r: *pmtiles.Reader, cscl: i32, z: u8, tx: u32, ty: u32) !u5 {
+    const nmax = band.bandZooms(band.bandOf(cscl)).max;
+    return if (z <= nmax or try r.hasTile(z, tx, ty)) 0 else @intCast(z - nmax);
+}
+
+/// True for the line of a figure that is also in the layer `light_figures`.
+fn isFigureLine(feat: mvt.DecodedFeature) bool {
+    if (feat.geom_type != .linestring) return false;
+    for (feat.properties) |p| if (std.mem.eql(u8, p.key, "figure")) return true;
+    return false;
+}
+
+fn propNumber(props: []const mvt.Prop, key: []const u8) ?f64 {
+    for (props) |p| if (std.mem.eql(u8, p.key, key)) return switch (p.value) {
+        .int => |v| @floatFromInt(v),
+        .uint => |v| @floatFromInt(v),
+        .float => |v| v,
+        .double => |v| v,
+        else => null,
+    };
+    return null;
+}
+
+/// The line of a figure of the layer `light_figures`, for a tile that is scaled up by
+/// `up` levels, or null when no part of it is in the tile. A figure has a fixed size on
+/// the screen. Its line in the ancestor tile becomes too large with the tile, and ends at
+/// the edge of that tile. So this makes it again, as the bake does (scene.emitAugFigures).
+fn figureLine(a: std.mem.Allocator, feat: mvt.Feature, up: u5, z: u8, tx: u32, ty: u32) !?mvt.Feature {
+    if (feat.parts.len == 0 or feat.parts[0].len == 0) return null;
+    const light = feat.parts[0][0];
+    const mm = coverage.sign_fit.PX_PER_MM * @as(f64, tile.EXTENT) / 512.0;
+    const width = propNumber(feat.properties, "width_mm") orelse return null;
+    const radius = propNumber(feat.properties, "radius_mm");
+    const size = radius orelse propNumber(feat.properties, "length_mm") orelse return null;
+    const start = propNumber(feat.properties, if (radius != null) "start_deg" else "bearing_deg") orelse return null;
+    var sweep = propNumber(feat.properties, "sweep_deg") orelse 0;
+    // A NaN fails each of these tests. The limits are those of render.Figure.valid.
+    if (!(size > 0 and size <= 1000 and width > 0 and width <= 1000 and @abs(start) <= 1e6 and @abs(sweep) <= 1e6)) return null;
+    sweep = if (sweep == 0) 360 else std.math.clamp(sweep, -360, 360);
+    const n: usize = if (radius == null) 1 else @max(@as(usize, @intFromFloat(@ceil(@abs(sweep) / 3))), 8);
+    const pts = try a.alloc(mvt.Point, n + 1);
+    for (pts, 0..) |*p, i| {
+        const along = @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n));
+        const turn = std.math.degreesToRadians(if (radius == null) start else start + sweep * along);
+        const far = size * mm * (if (radius == null) along else 1);
+        p.* = .{
+            .x = light.x +| @as(i32, @intFromFloat(@round(@sin(turn) * far))),
+            .y = light.y -| @as(i32, @intFromFloat(@round(@cos(turn) * far))),
+        };
+    }
+    const runs = try tile.clipLine(a, pts, tile.Box.default(tile.EXTENT, tile.BUFFER));
+    if (runs.len == 0) return null;
+    const parts = try a.alloc([]const mvt.Point, runs.len);
+    for (runs, parts) |run, *part| part.* = run;
+
+    var props = std.ArrayList(mvt.Prop).empty;
+    for (feat.properties) |p| {
+        for ([_][]const u8{ "width_mm", "radius_mm", "start_deg", "sweep_deg", "bearing_deg", "length_mm" }) |own| {
+            if (std.mem.eql(u8, p.key, own)) break;
+        } else try props.append(a, p);
+    }
+    const width_px = width * coverage.sign_fit.PX_PER_MM;
+    const priority = std.math.clamp(propNumber(feat.properties, "display_priority") orelse 0, 0, 1000);
+    try props.append(a, .{ .key = "width_px", .value = .{ .double = width_px } });
+    try props.append(a, .{ .key = "figure", .value = .{ .int = 1 } });
+    try props.append(a, .{ .key = "lsk", .value = .{ .int = @intFromFloat(@round(priority) * 1000 - @round(width_px)) } });
+    // The light has the limit of its own tile, so the line takes the same one.
+    if (propNumber(feat.properties, "scamin")) |n_min| if (n_min > 0 and propNumber(feat.properties, "vz") == null) {
+        const row = @divFloor(@as(i64, ty) * tile.EXTENT + light.y, tile.EXTENT);
+        const last = (@as(i64, 1) << @intCast(z)) - 1;
+        const light_ty: u32 = @intCast(std.math.clamp(row, 0, last));
+        const vz = @log2(worldDenom(z - up, tx >> up, light_ty >> up) / n_min);
+        try props.append(a, .{ .key = "vz", .value = .{ .float = @floatCast(std.math.clamp(vz, 0, 24)) } });
+    };
+    return .{ .geom_type = .linestring, .parts = parts, .properties = props.items };
+}
+
 fn sideOf(cell: geometry.plane.Cell) boundary.Side {
     return .{ .purpose = @fromBackingInt(cell.purpose), .cscl = cell.cscl };
 }
@@ -904,6 +982,7 @@ fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partitio
         const sa2 = sub.allocator();
         var copies: Copies = .{ .a = ra };
         const layers = (try ownerTile(sa2, readers[ex.ci], part.cells[ex.ci].cscl, z, tx, ty, ex.deep, far)) orelse continue;
+        const up = try levelsUp(readers[ex.ci], part.cells[ex.ci].cscl, z, tx, ty);
         const slack = signSlack(part.cells[ex.ci].cscl, z);
         const face_px = try compose.projectFace(sa2, ex.region, z, tx, ty);
         if (face_px.len == 0) continue;
@@ -932,7 +1011,7 @@ fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partitio
             for (layer.features) |feat| {
                 if (figures and figureFromNeighbor(feat)) {
                     if (showsLight(part, step, ex.ci, feat, z, tx, ty)) try passFigure(sa2, &tmpb, feat);
-                } else {
+                } else if (up == 0 or !isFigureLine(feat)) {
                     var f = feat;
                     const gone = for (moves) |m| {
                         if (m.ci != ex.ci or !m.move.stays() or !m.move.has(feat, z, .{ tx, ty }, slack)) continue;
@@ -943,7 +1022,11 @@ fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partitio
                     try compose.clipFeatureToFace(sa2, &tmpb, f, face_px, &fgrid);
                 }
             }
-            for (tmpb.items) |f| try bucket.append(ra, try dupeFeature(&copies, f));
+            for (tmpb.items) |f| {
+                try bucket.append(ra, try dupeFeature(&copies, f));
+                if (!figures or up == 0) continue;
+                if (try figureLine(sa2, f, up, z, tx, ty)) |line| try buckets[layerIndex("lines").?].append(ra, try dupeFeature(&copies, line));
+            }
         }
         if (ex.oscl > 0) try buckets[layerIndex("area_patterns").?].append(ra, try overscalePattern(ra, face_px, part.cells[ex.ci].cscl, ex.oscl, worldDenom(z, tx, ty)));
     }
@@ -956,7 +1039,8 @@ fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partitio
     for (reach_cells) |ci| {
         _ = sub.reset(.retain_capacity);
         var copies: Copies = .{ .a = ra };
-        const layers = (try ownerTile(sub.allocator(), readers[ci], part.cells[ci].cscl, z, tx, ty, false, far)) orelse continue;
+        const layers = (try ownerTile(sub.allocator(), readers[ci], part.cells[ci].cscl, z, tx, ty, true, far)) orelse continue;
+        const up = try levelsUp(readers[ci], part.cells[ci].cscl, z, tx, ty);
         for (layers) |layer| {
             const li = layerIndex(layer.name) orelse continue;
             const figures = std.mem.eql(u8, mvt.baseName(layer.name), "light_figures");
@@ -965,9 +1049,15 @@ fn composeLayers(ra: std.mem.Allocator, part: *const geometry.partition.Partitio
                     if (!showsLight(part, step, ci, feat, z, tx, ty)) continue;
                     var kept = std.ArrayList(mvt.Feature).empty;
                     try passFigure(sub.allocator(), &kept, feat);
-                    for (kept.items) |f| try buckets[li].append(ra, try dupeFeature(&copies, f));
+                    for (kept.items) |f| {
+                        try buckets[li].append(ra, try dupeFeature(&copies, f));
+                        if (up == 0) continue;
+                        if (try figureLine(sub.allocator(), f, up, z, tx, ty)) |line| try buckets[layerIndex("lines").?].append(ra, try dupeFeature(&copies, line));
+                    }
                     continue;
                 }
+                // A line of an ancestor tile is too large here (figureLine).
+                if (up > 0) continue;
                 if (feat.geom_type != .linestring or !compose.isLightFigure(feat)) continue;
                 const parts = try ra.alloc([]const mvt.Point, feat.parts.len);
                 for (feat.parts, 0..) |p, i| parts[i] = try ra.dupe(mvt.Point, p);
@@ -1144,7 +1234,8 @@ fn composeContent(a: std.mem.Allocator, part: *const geometry.partition.Partitio
                 if (fx + turn + 1.0 > w_tl[0] * scale - r and fx + turn < w_br[0] * scale + r) break true;
             } else false;
             if (!near or fy + 1.0 <= w_tl[1] * scale - r or fy >= w_br[1] * scale + r) continue;
-            if (!(try ownerHasTile(readers[ci], c.cscl, z, tx, ty))) continue;
+            // Past its own tiles a chart draws the last ones larger, and its lights with them.
+            if (!(try ownerHasTileDeep(readers[ci], c.cscl, z, tx, ty, true))) continue;
             try reach.append(ta, @intCast(ci));
         };
     }
@@ -1275,6 +1366,17 @@ fn composeContent(a: std.mem.Allocator, part: *const geometry.partition.Partitio
             cur_a = other;
         }
         if (contribs.items.len > 0) owned = true;
+        // A chart that fills ground here brings its figures with it.
+        var left: usize = 0;
+        for (reach.items) |ci| {
+            for (contribs.items) |c| {
+                if (c.ci == ci) break;
+            } else {
+                reach.items[left] = ci;
+                left += 1;
+            }
+        }
+        reach.shrinkRetainingCapacity(left);
         moves = try signMoves(ta, signs, contribs.items, step, z, tx, ty);
     }
 
@@ -3007,6 +3109,89 @@ test "a light keeps its figure in the next tile when a fine map leaves its chart
                 };
             }
             try std.testing.expectEqual(@as(usize, 1), n);
+        }
+    }
+}
+
+test "a light keeps its figure in the next tile far past the last tiles of its chart" {
+    const gpa = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const z: u8 = 15; // two levels past the last tiles of the wide chart
+    const tx: u32 = 9423;
+    const ty: u32 = 12527;
+    const tb = tile.tileBoundsLonLat(z, tx, ty);
+    const w = tb[2] - tb[0];
+    const h = tb[3] - tb[1];
+    const edge = tb[0] - 0.2 * w; // the harbor begins here, so the wide one has no ground in the tile
+    var arcs: [2][]u8 = undefined;
+    for (&arcs, [_]u8{ 13, 15 }, [_]u32{ tx / 4, tx }, [_]u32{ ty / 4, ty }, [_]i32{ 2765, 2000 }, [_][]const u8{ "light_figures", "soundings" }, [_]i64{ 1, 2 }) |*arc, az, ax, ay, x, name, id| {
+        const props = try a.dupe(mvt.Prop, &.{
+            .{ .key = "class", .value = .{ .string = "LIGHTS" } },
+            .{ .key = "id", .value = .{ .int = id } },
+            .{ .key = "scamin", .value = .{ .int = 50_000 } },
+            .{ .key = "width_mm", .value = .{ .double = 0.32 } },
+            .{ .key = "radius_mm", .value = .{ .double = 50 } },
+            .{ .key = "start_deg", .value = .{ .double = 0 } },
+            .{ .key = "sweep_deg", .value = .{ .double = 360 } },
+        });
+        const feats = try a.dupe(mvt.Feature, &.{.{ .geom_type = .point, .parts = try a.dupe([]const mvt.Point, &.{try a.dupe(mvt.Point, &.{.{ .x = x, .y = 3584 }})}), .properties = props }});
+        // The line of the same figure, as the bake makes it for this tile.
+        const line = try a.dupe(mvt.Feature, &.{.{ .geom_type = .linestring, .parts = &.{&.{ .{ .x = x, .y = 2072 }, .{ .x = x + 1512, .y = 3584 } }}, .properties = &.{
+            .{ .key = "class", .value = .{ .string = "LIGHTS" } },
+            .{ .key = "figure", .value = .{ .int = 1 } },
+        } }});
+        const both = [_]mvt.Layer{ .{ .name = name, .features = feats }, .{ .name = "lines", .features = line } };
+        const enc = try mlt.encode(a, .{ .layers = both[0..if (id == 1) 2 else 1] });
+        var sw = pmtiles.StreamWriter.init(a);
+        try sw.add(az, ax, ay, enc);
+        arc.* = try sw.finishBytes(.{ .tile_type = .mlt });
+    }
+    var rw = try pmtiles.Reader.init(gpa, arcs[0]);
+    defer rw.deinit();
+    var rf = try pmtiles.Reader.init(gpa, arcs[1]);
+    defer rf.deinit();
+    const wb = [4]f64{ tb[0] - 3 * w, tb[1] - 2 * h, edge, tb[3] + 2 * h };
+    const fb = [4]f64{ edge, tb[1] - 2 * h, tb[2] + 2 * w, tb[3] + 2 * h };
+    const loaded = [_]LoadedCov{
+        .{ .name = "US4WIDE", .date = "20240101", .cscl = 80_000, .coverage = try testCovRect(a, wb[0], wb[1], wb[2], wb[3]), .bounds = wb },
+        .{ .name = "US5FINE", .date = "20240101", .cscl = 8_000, .coverage = try testCovRect(a, fb[0], fb[1], fb[2], fb[3]), .bounds = fb },
+    };
+    const lat = (tb[1] + tb[3]) / 2;
+    const lx = tb[0] - 0.3 * w;
+    const light_y: f64 = 3584 * 4 - @as(f64, @floatFromInt(ty % 4)) * 4096;
+    for ([_]bool{ false, true }) |cut| {
+        const cells = try toPlaneCells(a, &loaded);
+        cells[0].light_bbox = .{ lx, lat, lx, lat };
+        cells[0].light_range_m = 9 * 1852;
+        if (!cut) cells[0].last = 255;
+        var part = try geometry.partition.build(gpa, cells);
+        defer part.deinit();
+        for ([_]u32{ 22_000, 12_000, 10_000, 8_000 }) |d| {
+            const step = band.stepOf(@floatFromInt(d));
+            const res = try composeTile(gpa, &part, &.{ &rw, &rf }, step, z, tx, ty, false);
+            var n: usize = 0;
+            var lines: usize = 0;
+            if (res.tile) |b| {
+                defer gpa.free(b);
+                for (try mlt.decode(a, b)) |l| {
+                    if (std.mem.eql(u8, l.name, "light_figures")) n += l.features.len;
+                    if (!std.mem.eql(u8, l.name, "lines")) continue;
+                    lines += l.features.len;
+                    // The ring keeps its size: each point is 50 mm from the light.
+                    for (l.features) |f| {
+                        try std.testing.expect(isFigureLine(f));
+                        try std.testing.expect(propNumber(f.properties, "vz") != null);
+                        for (f.parts) |part_of| for (part_of) |q| {
+                            const from = std.math.hypot(@as(f64, @floatFromInt(q.x + 1228)), @as(f64, @floatFromInt(q.y)) - light_y);
+                            try std.testing.expectApproxEqAbs(@as(f64, 400.0 / 0.26458), from, 3);
+                        };
+                    }
+                }
+            }
+            try std.testing.expectEqual(@as(usize, 1), n);
+            try std.testing.expectEqual(@as(usize, 1), lines);
         }
     }
 }

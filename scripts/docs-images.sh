@@ -22,9 +22,10 @@ view=-76.48,38.974,15
 for palette in day dusk night; do
     "$tile57" png out --view "$view" --size 800x600 --palette "$palette" -o "$out/annapolis-$palette.png" 2>/dev/null
 done
-# The top of the main page, wide and for a phone.
-"$tile57" png US5MD1MC.000 --view -76.4640,38.9725,14.8 --scale 1.4 --no-other --size 1800x900 -o "$out/home.png" 2>/dev/null
-"$tile57" png US5MD1MC.000 --view -76.4720,38.9725,14.8 --scale 1.4 --no-other --size 1000x1000 -o "$out/home-phone.png" 2>/dev/null
+# The top of the main page, wide and for a phone, with the settings of a small boat.
+boat="--safety 10 --safety-depth 10 --four-shades --symbolized"
+"$tile57" png US5MD1MC.000 --view -76.4640,38.9725,14.8 $boat --scale 1.4 --no-other --size 1800x900 -o "$out/home.png" 2>/dev/null
+"$tile57" png US5MD1MC.000 --view -76.4720,38.9725,14.8 $boat --scale 1.4 --no-other --size 1000x1000 -o "$out/home-phone.png" 2>/dev/null
 "$tile57" pdf out --view "$view" --size 800x600 -o "$out/annapolis.pdf" 2>/dev/null
 "$tile57" png out --view "$view" --size 800x600 --over-image -o "$out/annapolis-over-image.png" 2>/dev/null
 "$tile57" png US5MD1MC.000 --view "$view" --size 800x600 --safety 5 --feet -o "$out/annapolis-safety-5-feet.png" 2>/dev/null

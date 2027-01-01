@@ -46,7 +46,7 @@ On the SHOM test datasets of France and on the S-164 conformance set of updates,
 
 Two parts of native S-101 are not complete:
 
-- **Charts of an older edition of S-101.** tile57 knows the class names of the feature catalogue 2.1.0. A chart of an older edition can have other names, such as `RestrictedAreaNavigational`, which is `RestrictedArea` now. tile57 shows such an object with question marks, as an unknown object. This does not concern S-57 charts.
+- **Charts of an older edition of S-101.** tile57 knows the class names of the feature catalogue 2.1.0, and the older names `RestrictedAreaNavigational`, `RestrictedAreaRegulatory`, and `SweptArea`. It shows an object with another older name with question marks, as an unknown object. This does not concern S-57 charts.
 - **Associations between features.** The reader parses the `FASC` and `INAS` records. The query report does not resolve the StructureEquipment relation (for example, a light that its beacon supports), so it does not group related features. The test charts have no portrayal that uses this relation.
 
 ## Updates

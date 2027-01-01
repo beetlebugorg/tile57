@@ -980,10 +980,10 @@ struct tile57_mariner {
 /* Fill *m with the canonical default mariner settings (so a host needn't
  * hardcode them). date_view is set to "" (no viewing date).
  *
- * The values are for smaller boats, and not the ones of S-52: the safety
- * contour and the safety depth are 10 m (S-52 has 30 m), and the dangers in
- * shallow water are on. A danger between 10 and 30 m has only its own symbol,
- * and no danger mark (ISODGR01), until safety_contour is deeper.
+ * The depths, the water shades, the dangers, and the symbols have the start
+ * values of the S-101 Portrayal Catalogue: the safety contour and the safety
+ * depth are 30 m, the water has two shades, the boundaries are plain, and the
+ * dangers in shallow water are on. A host for smaller boats sets its own.
  *
  * A call that takes a mariner returns TILE57_ERR_BADARG when a contour or
  * safety depth is not finite, when a size or device scale is not finite or is

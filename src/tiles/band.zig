@@ -138,6 +138,10 @@ pub const OVERSCALE_FACTOR = 2;
 /// the standard display (S-52 PresLib e4.0.0 Part I §10.1.10.2).
 pub const OVERSCALE_VIEWING_GROUP = 21030;
 
+/// The viewing group of the limit of a chart that is not official, in the display
+/// base (S-52 PresLib e4.0.0 Part I §10.1.7).
+pub const UNOFFICIAL_VIEWING_GROUP = 11060;
+
 /// The display-scale denominator at/below which a cell of compilation scale
 /// `cscl` (1:cscl) is "grossly overscale" per §10.1.10.2 — i.e. cscl /
 /// OVERSCALE_FACTOR. Baked as the `oscl` gate tag: the AP(OVERSC01) hatch shows

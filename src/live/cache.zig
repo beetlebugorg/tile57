@@ -316,6 +316,11 @@ pub fn decode(a: Allocator, id: Revision, data: Str) !Decoded {
         arena = .init(a); // the cell had it
         return e;
     };
+    @import("s101").in_dispute.cut(&cell) catch |e| {
+        cell.deinit();
+        arena = .init(a);
+        return e;
+    };
     cell.measure();
     return .{ .loaded = .{ .cell = cell, .report = report }, .ranks = ranks };
 }

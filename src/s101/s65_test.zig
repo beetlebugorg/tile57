@@ -52,8 +52,21 @@ const CATMOR: u16 = 40;
 const CATREA: u16 = 56;
 const CATRUN: u16 = 58;
 const HORACC: u16 = 97;
+const VERACC: u16 = 180;
+const BERTHS: u16 = 10;
+const CTRPNT: u16 = 33;
+const DRYDOC: u16 = 47;
+const FOGSIG: u16 = 58;
+const GATCON: u16 = 61;
+const LNDMRK: u16 = 74;
+const LNDRGN: u16 = 73;
+const M_NSYS: u16 = 306;
+const SEAARE: u16 = 119;
+const SMCFAC: u16 = 128;
+const VEGATN: u16 = 155;
+const NEWOBJ: u16 = 163;
 
-const Object = struct { objl: u16, prim: u8 = 1, node: u32 = 1, attrs: []const s57.Attr = &.{}, unknown: []const u16 = &.{} };
+const Object = struct { objl: u16, prim: u8 = 1, node: u32 = 1, attrs: []const s57.Attr = &.{}, unknown: []const u16 = &.{}, equipment: []const s57.FeatureRef = &.{} };
 
 /// The S-101 features of a chart with `objects`. The node 1 is at 39°N 76.5°W, and
 /// each next node is one degree farther north.
@@ -72,7 +85,8 @@ fn convert(a: std.mem.Allocator, objects: []const Object) ![]adapter.Adapted {
     for (objects, features, 1..) |o, *f, id| {
         const refs = try a.alloc(s57.SpatialRef, 1);
         refs[0] = .{ .name = .{ .rcnm = s57.RCNM_VI, .rcid = o.node }, .ornt = 255 };
-        f.* = .{ .rcnm = 100, .rcid = @intCast(id), .prim = o.prim, .objl = o.objl, .attrs = o.attrs, .unknown = o.unknown, .refs = if (o.prim == 1) refs else &.{} };
+        f.* = .{ .rcnm = 100, .rcid = @intCast(id), .prim = o.prim, .objl = o.objl, .attrs = o.attrs, .unknown = o.unknown, .refs = if (o.prim == 1) refs else &.{}, .frefs = o.equipment };
+        try cell.foid_index.put(a, id, id - 1);
         try cell.nodes.put((@as(u64, s57.RCNM_VI) << 32) | o.node, s57.LonLat.init(-76.5, 38.0 + @as(f64, @floatFromInt(o.node))));
     }
     return adapter.adaptCell(a, cell);
@@ -371,6 +385,8 @@ test "S-65 4.8.10: a bridge has its construction and its use" {
     }) |r| {
         errdefer std.debug.print("CATBRG {s}\n", .{r[0]});
         const out = try convert(arena.allocator(), &.{.{ .objl = BRIDGE, .prim = 2, .attrs = &.{.{ .code = s57.ATTR_CATBRG, .value = r[0] }} }});
+        const opens = std.mem.indexOfAny(u8, r[0], "2457") != null and !std.mem.eql(u8, r[0], "12");
+        try t.expectEqualStrings(if (opens) "true" else "false", out[0].root.simpleValue("openingBridge").?);
         for ([_][]const u8{ "bridgeConstruction", "bridgeFunction", "categoryOfOpeningBridge" }, [_]?[]const u8{ r[1], r[2], r[3] }) |name, want| {
             const got = out[0].root.simpleValue(name);
             if (want) |w| try t.expectEqualStrings(w, got orelse return error.NoValue) else try t.expectEqual(null, got);
@@ -510,6 +526,11 @@ test "S-65: a note gives a district its class" {
         .{ .objl = ADMARE, .note = "Pilotage district", .code = "PilotageDistrict" },
         .{ .objl = ADMARE, .note = "No pilotage district", .code = "AdministrationArea" },
         .{ .objl = CTNARE, .note = "Collision regulations", .code = "CollisionRegulations" },
+        .{ .objl = LNDRGN, .note = "Island group", .code = "IslandGroup" },
+        .{ .objl = LNDRGN, .prim = 1, .note = "Island group", .code = "LandRegion" },
+        .{ .objl = SEAARE, .note = "Traffic separation scheme", .code = "TrafficSeparationScheme" },
+        .{ .objl = SEAARE, .note = "Archipelagic sea lane", .code = "ArchipelagicSeaLane" },
+        .{ .objl = SEAARE, .note = "No traffic separation scheme", .code = "SeaAreaNamedWaterArea" },
         .{ .objl = CTNARE, .prim = 1, .note = "Collision regulations", .code = "CautionArea" },
     };
     for (rows) |row| {
@@ -532,6 +553,11 @@ test "S-65: a note is a value of the object" {
         .{ .objl = M_SDAT, .prim = 3, .note = "Baltic Sea chart datum 2000", .name = "verticalDatum", .value = "44" },
         .{ .objl = M_SDAT, .prim = 3, .note = "National low water datum", .name = "verticalDatum", .value = "50" },
         .{ .objl = CGUSTA, .note = "Closed", .name = "isMRCC", .value = null },
+        .{ .objl = BERTHS, .note = "Dangerous or hazardous cargo", .name = "categoryOfCargo", .value = "7" },
+        .{ .objl = BERTHS, .note = "Maximum draught permitted = 7.5 metres", .name = "maximumPermittedDraught", .value = "7.5" },
+        .{ .objl = BERTHS, .note = "Maximum draught permitted = some metres", .name = "maximumPermittedDraught", .value = null },
+        .{ .objl = FOGSIG, .note = "Radio activated", .name = "signalGeneration", .value = "5" },
+        .{ .objl = FOGSIG, .note = "Call activated", .name = "signalGeneration", .value = "6" },
         .{ .objl = LIGHTS, .note = "Radio activated light", .name = "signalGeneration", .value = "5" },
         .{ .objl = LIGHTS, .note = "Call activated light", .name = "signalGeneration", .value = "6" },
         .{ .objl = LIGHTS, .note = "Height of light 12.5 metres", .name = "verticalLength", .value = "12.5" },
@@ -599,6 +625,115 @@ test "S-65 12.6: the note of a topmark is about its shape" {
     try t.expectEqual(1, out.len);
     const mark = out[0].root.childList("topmark").?[0];
     try t.expectEqualStrings("Fish", mark.childList("shapeInformation").?[0].simpleValue("text").?);
+}
+
+test "S-65 2.2.3.4, 2.2.4.2, and 2.2.4.3: an accuracy is beside its value" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const out = try convert(a, &.{
+        .{ .objl = BRIDGE, .prim = 2, .attrs = &.{ .{ .code = s57.ATTR_VERCLR, .value = "20" }, .{ .code = s57.ATTR_HORCLR, .value = "50" }, .{ .code = HORACC, .value = "0.5" }, .{ .code = VERACC, .value = "0.25" } } },
+        .{ .objl = DRYDOC, .prim = 3, .attrs = &.{ .{ .code = s57.ATTR_HORCLR, .value = "50" }, .{ .code = HORACC, .value = "0.5" } } },
+        .{ .objl = UWTROC, .attrs = &.{.{ .code = s57.ATTR_SOUACC, .value = "0.4" }} },
+        .{ .objl = SWPARE, .prim = 3, .attrs = &.{.{ .code = s57.ATTR_SOUACC, .value = "0.4" }} },
+    });
+    const span = out[out.len - 4].root;
+    try t.expectEqualStrings("0.5", span.childList("horizontalClearanceFixed").?[0].simpleValue("horizontalDistanceUncertainty").?);
+    const up = span.childList("verticalClearanceFixed").?[0];
+    try t.expectEqualStrings("20", up.simpleValue("verticalClearanceValue").?);
+    try t.expectEqualStrings("0.25", up.childList("verticalUncertainty").?[0].simpleValue("uncertaintyFixed").?);
+    if (out[out.len - 3].root.childList("horizontalClearanceFixed")) |across| try t.expectEqual(null, across[0].simpleValue("horizontalDistanceUncertainty"));
+    try t.expectEqualStrings("0.4", out[out.len - 2].root.childList("verticalUncertainty").?[0].simpleValue("uncertaintyFixed").?);
+    try t.expectEqual(null, out[out.len - 1].root.childList("verticalUncertainty"));
+}
+
+test "S-65 12.8.1: a rhythm that S-101 does not have goes away, and the light stays" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    for ([_]struct { []const u8, ?[]const u8 }{ .{ "2", "2" }, .{ "9", null }, .{ "10", null }, .{ "20", null }, .{ "25", "25" } }) |r| {
+        const out = try convertOne(arena.allocator(), LIGHTS, 1, &.{ .{ .code = s57.ATTR_LITCHR, .value = r[0] }, .{ .code = s57.ATTR_SIGPER, .value = "5" } });
+        const got = out.root.childList("rhythmOfLight").?[0].simpleValue("lightCharacteristic");
+        if (r[1]) |w| try t.expectEqualStrings(w, got orelse return error.NoValue) else try t.expectEqual(null, got);
+    }
+}
+
+test "S-65 4.3, 12.8.6.1: a control point with no mark and an obscured light do not convert" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_]struct { u16, u16, []const u8, usize }{
+        .{ CTRPNT, 33, "", 0 },
+        .{ LIGHTS, s57.ATTR_LITVIS, "7", 0 },
+        .{ LIGHTS, s57.ATTR_LITVIS, "3", 1 },
+    }) |r| try t.expectEqual(r[3], (try convert(a, &.{.{ .objl = r[0], .attrs = &.{.{ .code = r[1], .value = r[2] }} }})).len);
+}
+
+test "S-65 4.6.5: a mooring for visitors is a mooring buoy" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const buoy = try convertOne(a, SMCFAC, 1, &.{.{ .code = 65, .value = "29" }});
+    try t.expectEqualStrings("MooringBuoy", buoy.code);
+    try t.expectEqualStrings("3", buoy.root.simpleValue("buoyShape").?);
+    try t.expectEqualStrings("true", buoy.root.simpleValue("visitorsMooring").?);
+    try t.expectEqualStrings("SmallCraftFacility", (try convertOne(a, SMCFAC, 1, &.{.{ .code = 65, .value = "5" }})).code);
+    const own = try convertOne(a, MORFAC, 1, &.{ .{ .code = CATMOR, .value = "7" }, .{ .code = s57.ATTR_BOYSHP, .value = "6" } });
+    try t.expectEqualStrings("6", own.root.simpleValue("buoyShape").?);
+    try t.expectEqual(null, own.root.simpleValue("visitorsMooring"));
+}
+
+test "S-65 12.2: an area with a direction of buoyage is another class than its system" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try t.expectEqualStrings("NavigationalSystemOfMarks", (try convertOne(a, M_NSYS, 3, &.{})).code);
+    try t.expectEqualStrings("LocalDirectionOfBuoyage", (try convertOne(a, M_NSYS, 3, &.{.{ .code = s57.ATTR_ORIENT, .value = "90" }})).code);
+}
+
+test "S-65 12.14.1: a buoy that sends an AIS signal also is an aid of the AIS" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const note = "Automatic Identification System (AIS) aid to navigation";
+    const out = try convert(a, &.{.{ .objl = BOYSPP, .attrs = &.{.{ .code = s57.ATTR_INFORM, .value = note }} }});
+    try t.expectEqual(2, out.len);
+    try t.expectEqualStrings("PhysicalAISAidToNavigation", out[0].code);
+    try t.expectEqualStrings("SpecialPurposeGeneralBuoy", out[1].code);
+    try t.expectEqual(1, (try convert(a, &.{.{ .objl = BOYSPP, .attrs = &.{.{ .code = s57.ATTR_INFORM, .value = "No AIS" }} }})).len);
+}
+
+test "S-65 12.8.6.1: the sectors of one light are one sectored light" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Light = struct {
+        fn of(comptime colour: []const u8, comptime one: []const u8, comptime two: []const u8, comptime period: []const u8, comptime height: []const u8) Object {
+            return .{ .objl = LIGHTS, .attrs = &.{
+                .{ .code = s57.ATTR_COLOUR, .value = colour }, .{ .code = s57.ATTR_SECTR1, .value = one }, .{ .code = s57.ATTR_SECTR2, .value = two },
+                .{ .code = s57.ATTR_SIGPER, .value = period }, .{ .code = 95, .value = height },
+            } };
+        }
+    };
+    const lights = [_]Object{
+        Light.of("1", "10", "90", "5", "12"),
+        Light.of("3", "90", "170", "5", "12"),
+        Light.of("4", "170", "200", "8", "12"), // another rhythm
+        Light.of("1", "10", "90", "5", "30"), // another height: another light
+    };
+    // The objects 2 to 5 are the equipment of the pile.
+    const equipment = [_]s57.FeatureRef{ .{ .lnam = 2, .rind = 2 }, .{ .lnam = 3, .rind = 2 }, .{ .lnam = 4, .rind = 2 }, .{ .lnam = 5, .rind = 2 } };
+    const out = try convert(a, &.{ .{ .objl = PILPNT, .equipment = &equipment }, lights[0], lights[1], lights[2], lights[3] });
+    try t.expectEqual(3, out.len);
+    const rhythms = out[1].root.childList("sectorCharacteristics").?;
+    try t.expectEqual(2, rhythms.len);
+    const sectors = rhythms[0].childList("lightSector").?;
+    try t.expectEqual(2, sectors.len);
+    try t.expectEqualStrings("1", sectors[0].simpleValue("colour").?);
+    try t.expectEqualStrings("3", sectors[1].simpleValue("colour").?);
+    try t.expectEqualStrings("4", rhythms[1].childList("lightSector").?[0].simpleValue("colour").?);
+    try t.expectEqualStrings("30", out[2].root.simpleValue("height").?);
+    // With no structure, nothing says that they are one light.
+    try t.expectEqual(4, (try convert(a, &lights)).len);
 }
 
 test "each acronym with two classes has a choice" {

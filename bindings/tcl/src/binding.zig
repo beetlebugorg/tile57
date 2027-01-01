@@ -435,18 +435,19 @@ pub fn classOf(it: *Interp, cell: *const s57.Cell, fi: usize) Error![]const u8 {
 
 /// The attributes of a feature as a flat list ACRONYM VALUE ... An attribute
 /// that the chart gives with no value (not known, S-57 Part 3, 2.1) has the
-/// value "".
+/// value "". One that the catalogue does not know has the name "ATTR" and its code.
 fn attrList(it: *Interp, f: s57.Feature) Error!Value {
     var items = std.ArrayList(Value).empty;
+    var name: [9]u8 = undefined;
     for (f.attrs) |at| {
-        const acr = catalogue.attrAcronym(at.code) orelse continue;
+        const acr = catalogue.attrName(&name, at.code);
         const v = std.mem.trim(u8, at.value, " \t\r\n");
         if (v.len == 0) continue;
         try items.append(it.alloc(), try strVal(it, acr));
         try items.append(it.alloc(), try strVal(it, v));
     }
     for (f.unknown) |code| {
-        const acr = catalogue.attrAcronym(code) orelse continue;
+        const acr = catalogue.attrName(&name, code);
         try items.append(it.alloc(), try strVal(it, acr));
         try items.append(it.alloc(), Value.empty);
     }

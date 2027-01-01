@@ -724,7 +724,10 @@ pub const VectorSurface = struct {
 
     fn strokeLine(ctx: *anyopaque, token: rs.ColorToken, width_px: f64, dash: rs.Dash, lines: []const []const rs.TilePoint, valdco: ?f64) rs.Error!void {
         const self = sp(ctx);
-        if (!self.cur_visible) return;
+        if (!self.cur_visible) {
+            if (valdco) |v| if (resolve.onlyLabel(&self.cur, .all, self.settings)) try self.emitContourLabel(v, lines);
+            return;
+        }
         // Labels-only: emit no stroke geometry, but a depth contour still carries a
         // value label — hold it so it competes in the shared pool like any other.
         if (self.labels_only) {

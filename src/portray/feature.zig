@@ -41,14 +41,17 @@ pub const Attribute = struct {
 /// The portrayal of one feature of the described chart.
 pub const FeatureResult = struct {
     /// The S-101 feature class that the adapter gives, for example
-    /// "LateralBuoy". Empty when the S-57 class has no S-101 class.
+    /// "LateralBuoy". Empty when the S-57 class has no S-101 class, and for a
+    /// sector of a light that has its sectors at another object.
     s101_class: []const u8,
     /// The attributes of the S-101 feature after the adapt step: the simple
     /// attributes, then the complex attributes, in the order of the adapter.
-    /// These are the attributes that the rules can read, and for the span of a
-    /// bridge also those of the bridge, such as its construction. Empty when the
-    /// S-57 class has no S-101 class.
+    /// These are the attributes that the rules can read. Empty when there is no
+    /// S-101 class.
     s101_attrs: []const Attribute = &.{},
+    /// The other S-101 features of the same S-57 object: the bridge of a span,
+    /// or the AIS aid of a buoy.
+    s101_others: []const Other = &.{},
     /// The instruction stream of the rules. Null when no rule ran or the
     /// rule gave no instructions.
     instructions: ?[]const u8,
@@ -58,6 +61,12 @@ pub const FeatureResult = struct {
     /// `Options.trace` is set. Empty when the option is off, or when no
     /// rule ran for the feature.
     trace: []const trace.TraceEvent = &.{},
+};
+
+/// Another S-101 feature of an S-57 object.
+pub const Other = struct {
+    class: []const u8,
+    attrs: []const Attribute,
 };
 
 /// The time of each step of `feature` or `cellFeatures`, in nanoseconds of
@@ -150,7 +159,8 @@ pub fn cellFeatures(arena: std.mem.Allocator, cell: *const s57.Cell, indexes: []
         r.* = .{ .s101_class = "", .instructions = null, .items = &.{} };
         if (adapted_of[fi]) |k| {
             r.s101_class = adapted[k].code;
-            r.s101_attrs = try view(arena, try withBridge(arena, adapted[k]), true);
+            r.s101_attrs = try view(arena, adapted[k].root, true);
+            r.s101_others = try others(arena, adapted, k);
         }
         r.instructions = if (fi < streams.len) streams[fi] else null;
         if (r.instructions) |raw| r.items = try items_mod.items(arena, raw);
@@ -166,16 +176,18 @@ pub fn cellFeatures(arena: std.mem.Allocator, cell: *const s57.Cell, indexes: []
 // (catalogue.zig).
 extern fn tgc_simple_is_list(code: [*]const u8, code_len: usize) callconv(.c) bool;
 
-/// The attributes of a feature, and for a span also those that only its bridge has.
-fn withBridge(arena: std.mem.Allocator, ad: adapter.Adapted) !adapter.CNode {
-    const bridge = ad.bridge orelse return ad.root;
-    var simple: std.ArrayList(adapter.NameVal) = try .initCapacity(arena, ad.root.simple.len + bridge.simple.len);
-    simple.appendSliceAssumeCapacity(ad.root.simple);
-    for (bridge.simple) |s| if (ad.root.simpleValue(s.name) == null) simple.appendAssumeCapacity(s);
-    var children: std.ArrayList(adapter.ChildEntry) = try .initCapacity(arena, ad.root.children.len + bridge.children.len);
-    children.appendSliceAssumeCapacity(ad.root.children);
-    for (bridge.children) |ch| if (ad.root.childList(ch.code) == null) children.appendAssumeCapacity(ch);
-    return .{ .simple = simple.items, .children = children.items };
+/// The other S-101 features of the object of `adapted[k]`, its last one. The entries of
+/// an object are beside each other. A bridge that draws nothing has no entry of its own.
+fn others(arena: std.mem.Allocator, adapted: []const adapter.Adapted, k: usize) ![]const Other {
+    var out: std.ArrayList(Other) = .empty;
+    if (adapted[k].bridge) |bridge| try out.append(arena, .{ .class = "Bridge", .attrs = try view(arena, bridge, true) });
+    var n = k;
+    while (n > 0 and adapted[n - 1].feature_index == adapted[k].feature_index) {
+        n -= 1;
+        if (adapted[k].bridge != null and std.mem.eql(u8, adapted[n].code, "Bridge")) continue;
+        try out.append(arena, .{ .class = adapted[n].code, .attrs = try view(arena, adapted[n].root, true) });
+    }
+    return out.items;
 }
 
 /// The S-101 view of an adapted attribute node. `root` is true for the node of

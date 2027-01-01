@@ -58,11 +58,11 @@ The mariner sets four depths, in meters:
 | Field | CLI option | Default | Effect |
 |---|---|---|---|
 | `shallow_contour` | `--shallow` | 2 | The border between the shallow and the very shallow water colors. |
-| `safety_contour` | `--safety` | 10 | The safety contour: a thick line, and the border between the safe and the unsafe water colors. |
+| `safety_contour` | `--safety` | 30 | The safety contour: a thick line, and the border between the safe and the unsafe water colors. |
 | `deep_contour` | `--deep` | 30 | The border between the medium and the deep water colors. |
-| `safety_depth` | `--safety-depth` | 10 | The depth at which a sounding changes from bold (shallower) to faint (deeper), and the symbol of a danger from DANGER01 to DANGER02. |
+| `safety_depth` | `--safety-depth` | 30 | The depth at which a sounding changes from bold (shallower) to faint (deeper), and the symbol of a danger from DANGER01 to DANGER02. |
 
-`four_shade_water` (default on) uses four water colors. `depth_unit` sets meters or feet (`--feet`). This render has the safety contour at 5 m and depths in feet:
+The defaults are the start values of the S-101 Portrayal Catalogue. `four_shade_water` (`--four-shades`, default off) uses four water colors in place of two. `depth_unit` sets meters or feet (`--feet`). This render has the safety contour at 5 m and depths in feet:
 
 ![The sample chart with a safety contour of 5 m and depths in feet](../img/gen/annapolis-safety-5-feet.png)
 
@@ -74,7 +74,7 @@ An obstruction, a wreck, or an underwater rock at or above the safety contour, i
 
 | Field | CLI option | Effect |
 |---|---|---|
-| `boundary_style` | `--plain` | Plain or symbolized boundaries of areas. |
+| `boundary_style` | `--plain`, `--symbolized` | Plain or symbolized boundaries of areas. The default is plain. |
 | `simplified_points` | `--simplified` | Simplified symbols in place of the symbols of the paper chart. |
 | `text_names`, `text_other`, `show_light_descriptions` | `--no-names`, `--no-other-text`, `--no-light-text` | The groups of text. |
 | `official_text` | `--official-text` | The labels as the S-101 rules write them (`by Six`, `S`), in place of the readable form (`Six`, `sand`). |
