@@ -10,9 +10,12 @@ This is a test version before the first beta of tile57 1.0.0. tile57 reads nauti
 
 > [!IMPORTANT]
 > **Bake your charts again after the update, and make your map styles again.** Many of the repairs are in the baked files. Charts from 0.4.0 keep its faults, and two of them can hide a danger: shallow water could have the color of deep water, and the symbol of a rock or a wreck could be missing.
+>
+> To bake is to turn chart files into map tiles, one time, so that they draw fast. New here? Then you have nothing to bake again.
 
 **What is new since 0.4.0**
 
+- **Set the safety contour of your boat.** It starts at 30 m now, and not at 10 m, so a harbor has other colors than before. For 10 m, add `--safety 10 --safety-depth 10`.
 - **Fewer dangers get lost.** We repaired cases where a wreck, a rock, or a shoal lost its symbol far out, at the edge of a chart, or when its depth is unknown.
 - **No piece of an area is missing where two charts meet.** Where their borders lie very close together, a piece could be gone.
 - **The released rules.** tile57 draws by the S-101 Portrayal Catalogue 2.1.0 of the IHO, and no longer by a draft.
@@ -47,12 +50,23 @@ This is a test version before the first beta of tile57 1.0.0. tile57 reads nauti
 5. **The pattern on shallow water is off** until you set `shallow_pattern`. Dangers in shallow water have their symbol from the start.
 6. **A wrong setting is an error now,** and not a silent default.
 7. **If you sort the marks yourself,** look at the display plane `OVER_RADAR` only when a radar picture is on. With `paint_key` nothing changes.
-8. **Set the safety contour of your vessel.** It starts at 30 m now, as the standard says, and it was 10 m in 0.4.0. Two more settings start as the standard says: the water has two shades, and the borders of areas are plain. For the look of 0.4.0, set `safety_contour` and `safety_depth` to 10, `four_shade_water` to true, and `boundary_style` to `symbolized`.
+8. **Three settings start as the standard says.** The safety contour is 30 m, and it was 10 m in 0.4.0. Also, the water has two shades, and the borders of areas are plain. For the look of 0.4.0, set `safety_contour` and `safety_depth` to 10, `four_shade_water` to true, and `boundary_style` to `symbolized`.
 9. **To build tile57,** you need Zig 0.17.1.
 
 **Get it, and tell us what you see**
 
-Homebrew still installs 0.4.0. [Test tile57 on your own water](https://beetlebug.org/tile57/testing/): draw the chart of your harbor, compare it with another chart, and report what differs.
+Take the file for your computer from [this release](https://github.com/beetlebugorg/tile57/releases/tag/v1.0.0-prebeta1). Homebrew still installs 0.4.0.
+
+| Your computer | The file has this in its name |
+|---|---|
+| Mac with an Apple chip | `aarch64-macos` |
+| Mac with an Intel chip | `x86_64-macos` |
+| Debian or Ubuntu on a PC | `amd64.deb` |
+| Debian or Ubuntu on ARM | `arm64.deb` |
+| Another Linux | `x86_64-linux-gnu`, or `aarch64-linux-gnu` on ARM |
+| Windows | `x86_64-windows-gnu`, or `aarch64-windows-gnu` on ARM |
+
+[Test tile57 on your own water](https://beetlebug.org/tile57/testing/): draw the chart of your harbor, compare it with another chart, and report what differs.
 
 The code of tile57 has the [MIT license](https://github.com/beetlebugorg/tile57/blob/main/LICENSE). That license does not cover the S-101 Portrayal Catalogue in it, which is © IHO.
 
