@@ -49,7 +49,7 @@ This is a test version before the first beta of tile57 1.0.0. tile57 reads nauti
 
 **Get it, and tell us what you see**
 
-The files are in the draft release on GitHub, for the testers only. Homebrew still installs 0.4.0. Then [test tile57 on your own water](https://beetlebug.org/tile57/testing/): draw the chart of your harbor, compare it with another chart, and report what differs.
+Homebrew still installs 0.4.0. [Test tile57 on your own water](https://beetlebug.org/tile57/testing/): draw the chart of your harbor, compare it with another chart, and report what differs.
 
 The code of tile57 has the [MIT license](https://github.com/beetlebugorg/tile57/blob/main/LICENSE). That license does not cover the S-101 Portrayal Catalogue in it, which is © IHO.
 
