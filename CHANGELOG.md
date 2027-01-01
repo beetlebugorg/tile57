@@ -7,11 +7,11 @@ What is new in tile57, for the people who use it. The entries of the next releas
 This is a test version before the first beta of tile57 1.0.0. tile57 reads nautical charts in the formats S-57 and S-101, and draws them on a web page, in your own program, or on paper. It is about one question: does it draw the chart right?
 
 > [!IMPORTANT]
-> **Bake your charts again after the update, and make your map styles again.** Many of the repairs are in the baked files. Charts from 0.4.0 keep its faults, and two of them can hide a danger: shallow water could have the color of deep water, and the sign of a rock or a wreck could be missing.
+> **Bake your charts again after the update, and make your map styles again.** Many of the repairs are in the baked files. Charts from 0.4.0 keep its faults, and two of them can hide a danger: shallow water could have the color of deep water, and the symbol of a rock or a wreck could be missing.
 
 **What is new since 0.4.0**
 
-- **Fewer dangers get lost.** We repaired cases where a wreck, a rock, or a shoal lost its sign far out, at the edge of a chart, or when its depth is unknown.
+- **Fewer dangers get lost.** We repaired cases where a wreck, a rock, or a shoal lost its symbol far out, at the edge of a chart, or when its depth is unknown.
 - **No piece of an area is missing where two charts meet.** Where their borders lie very close together, a piece could be gone.
 - **The released rules.** tile57 draws by the S-101 Portrayal Catalogue 2.1.0 of the IHO, and no longer by a draft.
 - **It tells you what is wrong with a chart.** A missing update is reported, a withdrawn chart is marked as cancelled, and damaged chart files are refused or reported.
@@ -42,7 +42,7 @@ This is a test version before the first beta of tile57 1.0.0. tile57 reads nauti
 2. **Opening a library** takes one argument more: `partition_path` in `tile57_compose_open` and `tile57_compose_rasters`. `NULL` works as before. In Go, give `""` to `OpenComposeCharts`.
 3. **Asking what is at a point** takes one more too: the settings of the mariner, in `tile57_chart_query` and `tile57_compose_query`. `NULL` works as before, and in Go it is `nil`.
 4. **An empty `date_view` no longer means today.** It means no date, so summer buoys show in winter too. For today, set `"today"`.
-5. **The pattern on shallow water is off** until you set `shallow_pattern`. Dangers in shallow water have their sign from the start.
+5. **The pattern on shallow water is off** until you set `shallow_pattern`. Dangers in shallow water have their symbol from the start.
 6. **A wrong setting is an error now,** and not a silent default.
 7. **If you sort the marks yourself,** look at the display plane `OVER_RADAR` only when a radar picture is on. With `paint_key` nothing changes.
 8. **Set the safety contour of your vessel.** It starts at 10 m, as in 0.4.0, and S-52 has 30 m.
@@ -54,7 +54,7 @@ Homebrew still installs 0.4.0. [Test tile57 on your own water](https://beetlebug
 
 The code of tile57 has the [MIT license](https://github.com/beetlebugorg/tile57/blob/main/LICENSE). That license does not cover the S-101 Portrayal Catalogue in it, which is © IHO.
 
-**Everything that changed** follows, and it is also [on the website](https://beetlebug.org/tile57/changelog/).
+**Everything that changed** is in [the whole changelog](https://beetlebug.org/tile57/changelog/).
 
 ### Dangers and depths
 
