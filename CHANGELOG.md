@@ -26,6 +26,7 @@ This is a test version before the first beta of tile57 1.0.0. tile57 reads nauti
 **What does not work yet**
 
 - **Do not navigate with it.** tile57 is not certified, and this is a test version.
+- The Mac programs need macOS 15 or newer. They have no signature of Apple yet, so a Mac can refuse to start one that came by a browser. [One command lets it start.](https://beetlebug.org/tile57/installation/#download-the-program)
 - The Windows programs are not signed, so Windows can show a warning.
 - Encrypted charts (S-63) do not open.
 - S-101 charts of an older edition can show some objects as question marks.
