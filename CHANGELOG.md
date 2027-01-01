@@ -21,7 +21,7 @@ This is a test version before the first beta of tile57 1.0.0. tile57 reads nauti
 - **An app for the symbols.** [See each symbol of S-101](https://beetlebug.org/tile57/symbology/) in your browser, or open a chart and see which rule draws an object.
 - **More ways to use it:** a DLL for Windows, and a package for Tcl.
 
-**We test it in public.** 6,391 checks compare tile57 with the standards. 6,249 pass, and 142 do not. Some of these are faults that we still have to repair. Some differ on purpose, and some are errors in our tests. [The results](https://beetlebug.org/tile57/conformance/) show what fails, and why.
+**We test it in public.** 6,390 checks compare tile57 with the standards. 6,377 pass, and 13 do not. Some of these are faults that we still have to repair. Some differ on purpose, and some are errors in our tests. [The results](https://beetlebug.org/tile57/conformance/) show what fails, and why.
 
 **What does not work yet**
 
