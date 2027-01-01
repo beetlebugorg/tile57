@@ -88,6 +88,7 @@ mkdir -p zig-out/bin zig-out/lib
 echo 1.0.0-prebeta1 > zig-out/bin/tile57; cp zig-out/bin/tile57 zig-out/bin/tile57.exe
 find . -name 'NOTES*' > zig-out/lib/found.txt
 echo lib > zig-out/lib/libtile57.a
+case "$*" in *windows*-Dshared=true*) mkdir -p zig-out-dll/bin zig-out-dll/lib; echo "$4" > zig-out-dll/bin/tile57.dll; echo lib > zig-out-dll/lib/tile57.lib ;; esac
 END
 cat > "$t/bin/dpkg-deb" <<'END'
 #!/bin/sh
@@ -95,7 +96,7 @@ for last; do :; done; echo deb > "$last"
 END
 chmod +x "$t"/bin/*
 cp "$here/package-release.sh" scripts/; mkdir include; touch include/tile57.h LICENSE THIRD_PARTY_LICENSES.md README.md
-printf 'zig-out/\ndist/\nNOTES*\n' > .gitignore
+printf 'zig-out/\nzig-out-dll/\ndist/\nNOTES*\n' > .gitignore
 git add -A; git -c user.name=t -c user.email=t -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -qm two
 rm -rf "$t/files"
 mkdir src; echo secret > src/NOTES.txt
@@ -103,5 +104,8 @@ is "it builds" 0 "ready: " draft build $v
 tgz=$t/files/tile57-$v-x86_64-linux-gnu.tar.gz
 is "the build sees no file that is in no commit" 0 "" test -z "$(tar -xzOf "$tgz" "tile57-$v-x86_64-linux-gnu/lib/found.txt")"
 is "the archive does not say who built it" 1 "" sh -c "tar -tvzf '$tgz' | grep -vE ' (root/root|0/0|0 +0) '"
+for target in x86_64-windows-gnu aarch64-windows-gnu; do
+  is "the archive of $target has its own DLL" 0 "-Dtarget=$target" unzip -p "$t/files/tile57-$v-$target.zip" "tile57-$v-$target/bin/tile57.dll"
+done
 is "the fresh checkout is gone" 0 "1" sh -c "test \$(git worktree list | wc -l) = 1 && test -z \"\$(ls zig-out/draft)\" && echo 1"
 exit $bad

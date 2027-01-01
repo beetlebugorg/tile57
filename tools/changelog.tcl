@@ -132,6 +132,8 @@ proc changelog::needs {files} {
 
 proc changelog::main {argv} {
     variable root
+    # The text is UTF-8, also in a shell with no language.
+    fconfigure stdout -encoding utf-8
     set file [file join $root CHANGELOG.md]
     set dir [file join $root changes]
     switch -- [lindex $argv 0] {

@@ -48,6 +48,11 @@ make_one() { # TARGET ?DEB-ARCH?
   rm -rf zig-out/bin zig-out/lib
   "$zig" build "-Dtarget=$target" -Doptimize=fast "-Dversion=$version"
   says "zig-out/bin/$exe"
+  # The DLL for a C program goes into the archive too, as in release.yml.
+  case $target in *windows*)
+    rm -rf zig-out-dll
+    "$zig" build lib dll-test "-Dtarget=$target" -Doptimize=fast -Dshared=true "-Dversion=$version" --prefix zig-out-dll
+  esac
   scripts/package-release.sh "$version" "$target" "$deb" > /dev/null
   ready "dist/tile57-$version-$target.$ext"
   [ -z "$deb" ] || ready "dist/tile57_${version}_$deb.deb"
