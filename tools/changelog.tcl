@@ -12,7 +12,10 @@
 #                                                make the section vVERSION
 #                                                (DATE), and move the files of
 #                                                changes/ to changes/VERSION/
-#   tclsh tools/changelog.tcl --notes VERSION    print the section vVERSION
+#   tclsh tools/changelog.tcl --notes VERSION    print the text of a release: the
+#                                                part of the section vVERSION
+#                                                above its first area, or all of
+#                                                it when nothing stands there
 #   tclsh tools/changelog.tcl --check BASE       exit 1 when HEAD changes the
 #                                                code since BASE and has no
 #                                                entry
@@ -106,6 +109,13 @@ proc changelog::merge {text entries} {
     return $before[fold $body $entries]$after
 }
 
+# The text above the first area of the section BODY, which is for a reader of
+# the release, or all of BODY when it has none.
+proc changelog::lead {body} {
+    set lead [string trim [lindex [split [string map [list "\n### " \x00] \n$body] \x00] 0]]
+    expr {$lead eq "" ? [string trim $body] : $lead}
+}
+
 # The changed files FILES need an entry: 1 when one is code, and none is a
 # file of changes/.
 proc changelog::needs {files} {
@@ -146,7 +156,7 @@ proc changelog::main {argv} {
             }
             puts "changelog: v$version with [llength $e] entries of changes/"
         }
-        --notes {puts [string trim [lindex [section [read $file] v[lindex $argv 1]] 1]]}
+        --notes {puts [lead [lindex [section [read $file] v[lindex $argv 1]] 1]]}
         --check {
             set base [exec git -C $root merge-base [lindex $argv 1] HEAD]
             set files [split [exec git -C $root diff --name-only $base HEAD] \n]
