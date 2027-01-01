@@ -16,7 +16,7 @@ You help most when you look at water that you know. Our tests compare tile57 wit
 tile57 png US5MD1MC.000 --view -76.47,38.965,15 --soundings --feet --size 1400x1000 -o my-harbor.png
 ```
 
-Leave out `--feet` for depths in meters. The safety contour starts at 30 m, so a whole harbor can have the colors of shallow water. For a contour of 10 m, add `--safety 10 --safety-depth 10`.
+Leave out `--feet` for depths in meters. The water has two colors, one for each side of the safety contour. This contour starts at 30 m, so a whole harbor can look shallow. Set it for your boat: for 3 m, add `--safety 3 --safety-depth 3`. For four colors, add `--four-shades`.
 
 Did you bake charts with an older version? Bake them again, because an old one keeps its old faults.
 

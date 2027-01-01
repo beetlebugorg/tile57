@@ -15,7 +15,7 @@ This is a test version before the first beta of tile57 1.0.0. tile57 reads nauti
 
 **What is new since 0.4.0**
 
-- **Set the safety contour of your boat.** It starts at 30 m now, and not at 10 m, so a harbor has other colors than before. For 10 m, add `--safety 10 --safety-depth 10`.
+- **Set the safety contour of your boat.** It starts at 30 m now, and not at 10 m. The water also has two colors, and not four, so a harbor looks different than before. For the colors of 0.4.0, add `--safety 10 --safety-depth 10 --four-shades`.
 - **Fewer dangers get lost.** We repaired cases where a wreck, a rock, or a shoal lost its symbol far out, at the edge of a chart, or when its depth is unknown.
 - **No piece of an area is missing where two charts meet.** Where their borders lie very close together, a piece could be gone.
 - **The released rules.** tile57 draws by the S-101 Portrayal Catalogue 2.1.0 of the IHO, and no longer by a draft.
