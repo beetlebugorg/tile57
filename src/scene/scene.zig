@@ -1626,7 +1626,7 @@ pub const ARCHIVE_NAME = "chartplotter";
 ///   a piece of a danger or of a chart could be missing, with no word about it.
 /// - 17: a danger whose point an update deleted. Before it, the danger went to another
 ///   point with the same number, about 1 km away in one test chart, with no word about
-///   it. Such an update does not apply now, and the report names it.
+///   it. Now it stays at its last place, and the report names it.
 pub const BAKE_REVISION: u32 = 17;
 
 /// What the text of the metadata says of the bake: null for an archive of
