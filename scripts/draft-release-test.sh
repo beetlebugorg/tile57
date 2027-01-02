@@ -21,12 +21,13 @@ echo 'puts "The notes."' > "$t/repo/tools/changelog.tcl"
 echo 'The notes.' > "$t/repo/docs/releases/v$v.md"
 cd "$t/repo"
 git init -q; git add -A; git -c user.name=t -c user.email=t -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -qm one
-# TAG and RELEASE say what GitHub has. Each call goes into the log.
+# TAG, RELEASE, and COMMIT say what GitHub has. Each call goes into the log.
 cat > "$t/bin/gh" <<'END'
 #!/bin/sh
 echo "$*" >> "$LOG"
 case "$*" in
   *git/ref/tags*) case ${TAG:-} in yes) exit 0 ;; broken) echo 'HTTP 502' >&2; exit 1 ;; *) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;; esac ;;
+  *"/commits/"*) case ${COMMIT:-} in no) echo 'gh: No commit found (HTTP 422)' >&2; exit 1 ;; other) echo 0123456789 ;; *) git rev-parse HEAD ;; esac ;;
   *releases?per_page*) [ "${RELEASE:-}" = broken ] && exit 1; echo "${RELEASE:-}" ;;
 esac
 END
@@ -67,12 +68,16 @@ is "the tag is there already" 1 "is on GitHub already" env TAG=yes scripts/draft
 is "GitHub gives no answer about the tag" 1 "did not say" env TAG=broken scripts/draft-release.sh send $v 7
 is "GitHub gives no list" 1 "did not give the list" env RELEASE=broken scripts/draft-release.sh send $v 7
 is "a public release stays as it is" 1 "that is public" env RELEASE=false scripts/draft-release.sh send $v 7
+is "the commit is not on GitHub" 1 "Push it first" env COMMIT=no scripts/draft-release.sh send $v 7
+is "GitHub names another commit" 1 "Push it first" env COMMIT=other scripts/draft-release.sh send $v 7
 is "until here nothing went out" 1 "" grep '^release' "$LOG"
 is "the draft" 0 ">>7" draft send $v 7
-is "it is a draft, with all files" 0 "release create v$v" grep '^release create.*SHA256SUMS --draft --prerelease' "$LOG"
+is "it is a draft, with all files" 0 "release create v$v" grep '^release create.*SHA256SUMS .*--draft --prerelease' "$LOG"
+is "its tag will be on the commit of the files" 0 "--target $commit" grep '^release create' "$LOG"
 : > "$LOG"
 is "a second try" 0 ">>7" env RELEASE=true scripts/draft-release.sh send $v 7
 is "fills the same draft" 0 "--draft" grep '^release edit' "$LOG"
+is "for the commit of the files" 0 "--target $commit" grep '^release edit' "$LOG"
 is "and makes no second one" 1 "" grep '^release create' "$LOG"
 
 # The build, with a false Zig and false packages, on a made-up x86-64 Linux. A note that

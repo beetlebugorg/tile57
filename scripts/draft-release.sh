@@ -118,11 +118,11 @@ check() {
     [ "${line%% *}" = "$commit" ] || { echo "of another commit, ${line%% *}: $name"; bad=1; }
     [ "$(sums "$out/$name" | cut -d ' ' -f 1)" = "$(echo "$line" | cut -d ' ' -f 2)" ] || { echo "changed since its build: $name"; bad=1; }
   done
-  for name in ${WITHOUT:-}; do names | grep -qxF "$name" || { echo "WITHOUT names no file of this version: $name"; bad=1; }; done
+  for name in ${WITHOUT:-}; do names | grep -xF "$name" > /dev/null || { echo "WITHOUT names no file of this version: $name"; bad=1; }; done
   for name in "$out"/*; do
     name=$(basename "$name")
     case $name in made.txt|SHA256SUMS|notes.md|'*') continue ;; esac
-    printf '%s\n' ${files[@]+"${files[@]}"} | grep -qxF "$name" || { echo "no file of this version: $name"; bad=1; }
+    printf '%s\n' ${files[@]+"${files[@]}"} | grep -xF "$name" > /dev/null || { echo "no file of this version: $name"; bad=1; }
   done
   [ $bad = 0 ] || die "the draft is not complete. Build the rest on the other computers, and put their files into $out. Add their made.txt to the one there."
   [ ${#files[@]} -gt 0 ] || die "no file is left"
@@ -133,13 +133,17 @@ check() {
   echo "$tag from $commit: all files are there"
 }
 
-# Puts the files into a draft. It makes no tag, and it pushes no code.
+# Puts the files into a draft for this commit. It makes no tag, and it pushes no code.
 send() {
   [[ $post =~ ^[0-9]+$ ]] || die "name the post with the typed yes of the owner to this draft: $0 send $version POST"
   local said draft= why
   why=$(mktemp)
   if gh api "repos/$repo/git/ref/tags/$tag" > /dev/null 2> "$why"; then die "the tag $tag is on GitHub already. Take the next number."; fi
   grep -q 'HTTP 404' "$why" || { cat "$why" >&2; die "GitHub did not say whether the tag is there"; }
+  # A release that somebody publishes puts its tag on this commit. Without the
+  # commit, GitHub would take the newest one of main.
+  gh api "repos/$repo/commits/$commit" --jq .sha > "$why" 2>&1 && [ "$(cat "$why")" = "$commit" ] \
+    || { cat "$why" >&2; die "GitHub did not show the commit $commit. Push it first, to a branch."; }
   rm "$why"
   # A draft has no address of its own, so it comes from the list. Only who may write sees it there.
   said=$(gh api --paginate "repos/$repo/releases?per_page=100" --jq ".[] | select(.tag_name == \"$tag\") | .draft") \
@@ -153,9 +157,9 @@ send() {
   for name in "${files[@]}" SHA256SUMS; do all+=("$out/$name"); done
   if [ -n "$draft" ]; then
     gh release upload "$tag" "${all[@]}" --clobber --repo "$repo"
-    gh release edit "$tag" --draft --prerelease --notes-file "$out/notes.md" --repo "$repo"
+    gh release edit "$tag" --target "$commit" --draft --prerelease --notes-file "$out/notes.md" --repo "$repo"
   else
-    gh release create "$tag" "${all[@]}" --draft --prerelease --title "$tag" --notes-file "$out/notes.md" --repo "$repo"
+    gh release create "$tag" "${all[@]}" --target "$commit" --draft --prerelease --title "$tag" --notes-file "$out/notes.md" --repo "$repo"
   fi
   echo "the draft $tag is at https://github.com/$repo/releases, by the yes in >>$post"
 }
