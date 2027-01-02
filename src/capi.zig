@@ -302,6 +302,31 @@ export fn tile57_enc_features_bytes(base: ?[*]const u8, len: usize, classes: ?[*
     return exportOut(err, o, n, bytes);
 }
 
+/// The objects of `classes` at `path` for a search: one point and the words of the
+/// report for each. NULL/0 out when nothing matched. See tile57.h.
+export fn tile57_enc_objects(path: ?[*:0]const u8, classes: ?[*:0]const u8, out: ?*?[*]u8, out_len: ?*usize, err: ?*CError) callconv(.c) c_int {
+    const o, const n = bytesOut(out, out_len) catch return failWith(err, .badarg, bad_out);
+    const p = spanOpt(path) orelse return failWith(err, .badarg, "path must not be null");
+    const cls = spanOpt(classes) orelse return failWith(err, .badarg, "classes must not be null");
+    const c = Chart.openPath(p, null, false) catch |e| return failCtx(err, e, p);
+    defer c.deinit();
+    const bytes = (c.objectsJson(cls) catch |e| return fail(err, e)) orelse return OK;
+    return exportOut(err, o, n, bytes);
+}
+
+/// tile57_enc_objects over in-memory base-cell bytes (no update chain). See tile57.h.
+export fn tile57_enc_objects_bytes(base: ?[*]const u8, len: usize, classes: ?[*:0]const u8, out: ?*?[*]u8, out_len: ?*usize, err: ?*CError) callconv(.c) c_int {
+    const o, const n = bytesOut(out, out_len) catch return failWith(err, .badarg, bad_out);
+    const b = base orelse return failWith(err, .badarg, "base must not be null");
+    if (len == 0) return failWith(err, .badarg, "len must not be zero");
+    const cls = spanOpt(classes) orelse return failWith(err, .badarg, "classes must not be null");
+    const charts_in = [_]chart.ChartInput{.{ .base = b[0..len] }};
+    const c = Chart.openCharts(&charts_in, null, false) catch |e| return fail(err, e);
+    defer c.deinit();
+    const bytes = (c.objectsJson(cls) catch |e| return fail(err, e)) orelse return OK;
+    return exportOut(err, o, n, bytes);
+}
+
 /// Decode a CATALOG.031 exchange-set catalogue into a JSON array of its CATD
 /// entries: [{"file","longName","impl","bbox"?}, ...]. NULL/0 out when the file
 /// holds no CATD records. See tile57.h.

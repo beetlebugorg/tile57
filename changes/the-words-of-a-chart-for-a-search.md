@@ -1,0 +1,2 @@
+<!-- area: API -->
+- **A program can build a search over the objects of a chart.** `tile57_enc_features` gives codes and full shapes, so a search for "green light" had to decode each object by itself. `tile57_enc_objects` gives one point, the name, the title, the subtitle, and the notes of each object, in the words of the chart details. Go has `Objects`, Tcl has `tile57::enc objects`, and the program has `tile57 objects`.

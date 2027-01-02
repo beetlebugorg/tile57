@@ -503,6 +503,37 @@ fn plMkCell(ix: ?*const PlIndex, rings: []const []LonLat, kx: f64, x: f64, y: f6
     return .{ .x = x, .y = y, .half = half, .d = d, .max = d + half * SQRT2 };
 }
 
+/// The middle of the longest part of a line, by length in degrees with the longitude
+/// scaled to the latitude.
+pub fn middleOfLine(parts: []const []const LonLat) ?LonLat {
+    var longest: []const LonLat = &.{};
+    var length: f64 = 0;
+    for (parts) |part| {
+        var l: f64 = 0;
+        for (part[@min(1, part.len)..], 0..) |q, i| l += segmentLength(part[i], q);
+        if (longest.len == 0 or l > length) {
+            longest = part;
+            length = l;
+        }
+    }
+    if (longest.len == 0) return null;
+    var left = length / 2;
+    for (longest[1..], 0..) |q, i| {
+        const p = longest[i];
+        const l = segmentLength(p, q);
+        if (l > 0 and l >= left) {
+            const t = left / l;
+            return LonLat.init(p.lon() + (q.lon() - p.lon()) * t, p.lat() + (q.lat() - p.lat()) * t);
+        }
+        left -= l;
+    }
+    return longest[longest.len - 1];
+}
+
+fn segmentLength(p: LonLat, q: LonLat) f64 {
+    return std.math.hypot((q.lon() - p.lon()) * @cos(p.lat() * std.math.pi / 180.0), q.lat() - p.lat());
+}
+
 /// The representative point for an area's parts. S-52 PresLib §8.5.3: the centre of
 /// gravity when it lies inside the area; otherwise (concave / holed shapes) the
 /// "pole of inaccessibility" — the interior point farthest from any edge (the Mapbox

@@ -241,7 +241,7 @@ command tile57_enc_features {
     status TILE57_ERR_BADARG {An argument is NULL.}
     status TILE57_ERR_IO {The call cannot read PATH.}
     status TILE57_ERR_PARSE {No chart opens: each has a bad form or no features.}
-    see {tile57_enc_features_bytes {tile57 features}}
+    see {tile57_enc_features_bytes tile57_enc_objects {tile57 features}}
     zig {
         function {tile57.Chart.openPath tile57.Chart.featuresJson}
         errors tile57.Chart.openPath {AccessDenied AntivirusInterference AttrTooDeep BadAsciiDigit BadAsciiInt BadFeatureRecord BadLeader BadPathName BadRecordLength Canceled ConnectionResetByPeer DeviceBusy EndOfRecords FieldOutOfBounds FileBusy FileLocksUnsupported FileNotFound FileTooBig InputOutput InvalidCell IsDir LockViolation MissingField MissingFieldTerminator ModifyMissingFeature ModifyMissingSpatial NameTooLong NetworkNotFound NoDevice NoExtent NoFeatures NoSpaceLeft NotADDR NotDir NotFound NotInCatalogue NotOpenForReading NotS101 OpenFailed OutOfMemory PathAlreadyExists PermissionDenied PipeBusy ProcessFdQuotaExceeded ReadFailed ReadOnlyFileSystem ShortLeader SocketUnconnected StreamTooLong SymLinkLoop SystemFdQuotaExceeded SystemResources TooManyAttributes Unexpected UnknownRUIN UpdateAsBase WouldBlock WrongCrc}
@@ -285,6 +285,82 @@ command tile57_enc_features_bytes {
                 var chart = try tile57.Chart.openCharts(&cells, null, false);
                 defer chart.deinit();
                 const json = (try chart.featuresJson("DEPARE")) orelse return;
+                defer tile57.freeBytes(json);
+            }
+        }
+    }
+}
+
+command tile57_enc_objects {
+    group c:Bake
+    synopsis {tile57_status tile57_enc_objects(const char *path, const char *classes, uint8_t **out, size_t *out_len, tile57_error *err);}
+    summary {Gives one place and the words of each object of some S-57 object classes, for a search.}
+    description {
+        PATH is one chart or an ENC_ROOT. CLASSES is a list of object class acronyms with commas, such as `LIGHTS,BOYLAT,WRECKS`. The result is a GeoJSON FeatureCollection with one Point for each object. The point of an area is inside the area, where its centred symbol stands. The point of a line is the middle of its longest part.
+
+        The properties are:
+
+        | Property | Value |
+        |---|---|
+        | `class` | The acronym of the object class. |
+        | `name` | The name of the object in the chart (`OBJNAM`). It is there only when the chart has one. |
+        | `title` | The title of `tile57_s57_report`, such as `Q G 1s` for a light. |
+        | `subtitle` | The subtitle of `tile57_s57_report`. It is there only when there is one. |
+        | `notes` | The list of the notes of the chart, as text. |
+
+        Soundings (`SOUNDG`) and features with no geometry, such as `C_AGGR`, are left out. The member `report` is that of `tile57_enc_features`. For the shape and all attributes of a feature, use `tile57_enc_features`.
+
+        The call parses the charts and runs no portrayal. With an ENC_ROOT, the call reads each chart.
+    }
+    argument classes { summary {The object class acronyms, with commas.} }
+    returns {The JSON in `*out` and `*out_len`. Free it with `tile57_free`. NULL and 0 when no feature matches.}
+    status TILE57_ERR_BADARG {An argument is NULL.}
+    status TILE57_ERR_IO {The call cannot read PATH.}
+    status TILE57_ERR_PARSE {No chart opens: each has a bad form or no features.}
+    see {tile57_enc_objects_bytes tile57_enc_features {tile57 objects}}
+    zig {
+        function {tile57.Chart.openPath tile57.Chart.objectsJson}
+        errors tile57.Chart.openPath {AccessDenied AntivirusInterference AttrTooDeep BadAsciiDigit BadAsciiInt BadFeatureRecord BadLeader BadPathName BadRecordLength Canceled ConnectionResetByPeer DeviceBusy EndOfRecords FieldOutOfBounds FileBusy FileLocksUnsupported FileNotFound FileTooBig InputOutput InvalidCell IsDir LockViolation MissingField MissingFieldTerminator ModifyMissingFeature ModifyMissingSpatial NameTooLong NetworkNotFound NoDevice NoExtent NoFeatures NoSpaceLeft NotADDR NotDir NotFound NotInCatalogue NotOpenForReading NotS101 OpenFailed OutOfMemory PathAlreadyExists PermissionDenied PipeBusy ProcessFdQuotaExceeded ReadFailed ReadOnlyFileSystem ShortLeader SocketUnconnected StreamTooLong SymLinkLoop SystemFdQuotaExceeded SystemResources TooManyAttributes Unexpected UnknownRUIN UpdateAsBase WouldBlock WrongCrc}
+        errors tile57.Chart.objectsJson {AccessDenied AntivirusInterference AttrTooDeep BadAsciiDigit BadAsciiInt BadFeatureRecord BadLeader BadPathName BadRecordLength Canceled ConnectionResetByPeer DeviceBusy EndOfRecords FieldOutOfBounds FileBusy FileLocksUnsupported FileNotFound FileTooBig InputOutput IsDir LockViolation MissingField MissingFieldTerminator ModifyMissingFeature ModifyMissingSpatial NameTooLong NetworkNotFound NoDevice NoFeatures NoSpaceLeft NotADDR NotDir NotOpenForReading NotS101 OutOfMemory PathAlreadyExists PermissionDenied PipeBusy ProcessFdQuotaExceeded ReadFailed ReadOnlyFileSystem ShortLeader SocketUnconnected StreamTooLong SymLinkLoop SystemFdQuotaExceeded SystemResources TooManyAttributes Unexpected UnknownRUIN UpdateAsBase WouldBlock}
+        synopsis {pub fn Chart.openPath(path: []const u8, rules_dir: ?[]const u8, pick_attrs: bool) !*Chart}
+        synopsis {pub fn Chart.objectsJson(self: *Chart, classes: []const u8) !?[]u8}
+        description {`objectsJson` gives one point and the words of each object of CLASSES (acronyms with commas) as GeoJSON. Free the bytes with `tile57.freeBytes`.}
+        code {
+            fn lights() !void {
+                var chart = try tile57.Chart.openPath("US5MD1MC.000", null, false);
+                defer chart.deinit();
+                const json = (try chart.objectsJson("LIGHTS,BOYLAT")) orelse return;
+                defer tile57.freeBytes(json);
+                std.debug.print("{d} bytes of GeoJSON\n", .{json.len});
+            }
+        }
+    }
+}
+
+command tile57_enc_objects_bytes {
+    group c:Bake
+    synopsis {tile57_status tile57_enc_objects_bytes(const uint8_t *base, size_t len, const char *classes, uint8_t **out, size_t *out_len, tile57_error *err);}
+    summary {Gives one place and the words of each object of some S-57 object classes from the bytes of a `.000` file.}
+    description {
+        This call is `tile57_enc_objects` for bytes in memory, such as an entry of a zip file. It applies no update files, and the member `report` says so: `looked` is false.
+    }
+    returns {The JSON in `*out` and `*out_len`. Free it with `tile57_free`. NULL and 0 when no feature matches.}
+    status TILE57_ERR_BADARG {An argument is NULL.}
+    status TILE57_ERR_PARSE {The bytes are not a valid chart, or the chart has no features.}
+    see {tile57_enc_objects}
+    zig {
+        function {tile57.Chart.openCharts tile57.Chart.objectsJson}
+        errors tile57.Chart.openCharts {AttrTooDeep BadAsciiDigit BadAsciiInt BadFeatureRecord BadLeader BadRecordLength EndOfRecords FieldOutOfBounds InvalidCell MissingField MissingFieldTerminator ModifyMissingFeature ModifyMissingSpatial NoFeatures NotADDR NotFound NotS101 OutOfMemory ShortLeader TooManyAttributes UnknownRUIN UpdateAsBase}
+        errors tile57.Chart.objectsJson {AccessDenied AntivirusInterference AttrTooDeep BadAsciiDigit BadAsciiInt BadFeatureRecord BadLeader BadPathName BadRecordLength Canceled ConnectionResetByPeer DeviceBusy EndOfRecords FieldOutOfBounds FileBusy FileLocksUnsupported FileNotFound FileTooBig InputOutput IsDir LockViolation MissingField MissingFieldTerminator ModifyMissingFeature ModifyMissingSpatial NameTooLong NetworkNotFound NoDevice NoFeatures NoSpaceLeft NotADDR NotDir NotOpenForReading NotS101 OutOfMemory PathAlreadyExists PermissionDenied PipeBusy ProcessFdQuotaExceeded ReadFailed ReadOnlyFileSystem ShortLeader SocketUnconnected StreamTooLong SymLinkLoop SystemFdQuotaExceeded SystemResources TooManyAttributes Unexpected UnknownRUIN UpdateAsBase WouldBlock}
+        synopsis {pub fn Chart.openCharts(cells_in: []const ChartInput, rules_dir: ?[]const u8, pick_attrs: bool) !*Chart}
+        synopsis {pub fn Chart.objectsJson(self: *Chart, classes: []const u8) !?[]u8}
+        description {`Chart.openCharts` opens charts from bytes in memory. A `tile57.ChartInput` has the bytes of the base file, the bytes of each update, and the name of the chart.}
+        code {
+            fn objectsFromBytes(base: []const u8) !void {
+                const cells = [_]tile57.ChartInput{.{ .base = base, .name = "US5MD1MC" }};
+                var chart = try tile57.Chart.openCharts(&cells, null, false);
+                defer chart.deinit();
+                const json = (try chart.objectsJson("DEPARE")) orelse return;
                 defer tile57.freeBytes(json);
             }
         }

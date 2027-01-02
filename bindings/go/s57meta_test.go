@@ -87,6 +87,35 @@ func TestFeatures(t *testing.T) {
 	}
 }
 
+// TestObjects reads one place and the words of each object, and leaves out the
+// soundings.
+func TestObjects(t *testing.T) {
+	objs, r, err := Objects(testCell, "DEPARE", "SOUNDG")
+	if err != nil || r == nil || !r.Complete {
+		t.Fatalf("Objects: %+v %v", r, err)
+	}
+	feats, err := Features(testCell, "DEPARE")
+	if err != nil || len(objs) != len(feats) {
+		t.Fatalf("%d objects, %d features, %v", len(objs), len(feats), err)
+	}
+	for i, o := range objs {
+		if o.Class != feats[i].Class || o.Title == "" {
+			t.Fatalf("object %d: %+v", i, o)
+		}
+		if o.Lon < -76.5 || o.Lon > -76.425 || o.Lat < 38.925 || o.Lat > 39 {
+			t.Fatalf("object %d is outside the chart: %+v", i, o)
+		}
+	}
+	data, err := os.ReadFile(testCell)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, r, err := ObjectsBytes(data, "BOYLAT")
+	if err != nil || len(b) == 0 || b[0].Name != "Lake Ogleton Buoy 7" || r == nil || r.Complete {
+		t.Fatalf("ObjectsBytes: %d %+v %v", len(b), r, err)
+	}
+}
+
 // TestCatalogEntries decodes a minimal synthetic exchange-set catalogue built
 // the way NOAA writes them (ISO-8211 ASCII, CATD per file). The fixture bytes
 // are a real leader + directory wrapping one CATD record.

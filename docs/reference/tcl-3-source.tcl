@@ -71,6 +71,31 @@ command {tile57::enc features} {
     see {{$chart features} {tile57 features} tile57_enc_features}
 }
 
+command {tile57::enc objects} {
+    group {tcl:Source data}
+    synopsis {tile57::enc objects PATH CLASSES}
+    synopsis {tile57::enc objects -bytes BYTES CLASSES}
+    summary {Gives one place and the words of each object of some object classes, for a search.}
+    description {
+        PATH is a chart file (`.000`) or a folder of charts. CLASSES are acronyms of S-57 with a comma between them, such as `BOYLAT,LIGHTS`.
+
+        The result has the form of [`tile57::enc features`](../tile57-enc-features/). The geometry of each object is a Point, inside an area or on a line. `properties` has `class`, `name` (when the chart names the object), `title`, `subtitle` (when there is one), and `notes`, a list. Soundings and features with no geometry are left out.
+    }
+    status {TILE57 OPEN} {The command cannot open PATH.}
+    status {TILE57 DENIED} {The program that has the interpreter does not allow a read of PATH.}
+    status {TILE57 PARSE} {The bytes are not a chart.}
+    example {
+        set found [tile57::enc objects US5MD1MC.000 BOYLAT]
+        set buoy [lindex [dict get $found features] 0]
+        puts [dict get $buoy geometry coordinates]
+        puts [dict get $buoy properties title]
+    } {
+        -76.4725278 38.9471111
+        Lake Ogleton Buoy 7
+    }
+    see {{tile57::enc features} {tile57 objects} tile57_enc_objects}
+}
+
 command {tile57::enc attributes} {
     group {tcl:Source data}
     synopsis {tile57::enc attributes CLASS}

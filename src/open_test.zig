@@ -145,6 +145,12 @@ test "each open of a chart file applies the updates beside it" {
         defer tile57.freeBytes(json);
         try testing.expectEqual(@as(usize, 2), count(json, "\"type\":\"Feature\""));
         try testing.expect(count(json, "\"report\":{\"complete\":true,\"charts\":[],\"lost\":[]}") == 1);
+        // The same two, each with one point and its words.
+        const objects = (try set.objectsJson("OBSTRN,SOUNDG")) orelse return error.NoFeatures;
+        defer tile57.freeBytes(objects);
+        try testing.expectEqual(@as(usize, 2), count(objects, "\"type\":\"Point\""));
+        try testing.expectEqual(@as(usize, 2), count(objects, "\"class\":\"OBSTRN\",\"title\":\"Obstruction\""));
+        try testing.expectEqual(null, try set.objectsJson("WRECKS"));
         // A complete chart with no feature of the class gives nothing.
         try testing.expectEqual(null, try set.featuresJson("WRECKS"));
         const meta = (try set.chartsJson()) orelse return error.NoCharts;

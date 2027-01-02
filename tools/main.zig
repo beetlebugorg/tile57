@@ -150,6 +150,9 @@ fn run(init: std.process.Init) !void {
     if (std.mem.eql(u8, sub, "features")) {
         return features.run(io, arena, args);
     }
+    if (std.mem.eql(u8, sub, "objects")) {
+        return features.run(io, arena, args);
+    }
 
     if (std.mem.eql(u8, sub, "inspect")) {
         return inspect.run(io, arena, args);

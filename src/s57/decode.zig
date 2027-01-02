@@ -582,6 +582,48 @@ fn chipTitle(a: std.mem.Allocator, cls: []const u8, rows: []const Row) []const u
     return className(cls);
 }
 
+/// Adds the attributes of `s57_json` to `rows`. False when the text is not
+/// readable, and then `rows` is empty: a wreck with damaged bytes must not read
+/// as an object that has no attributes. A text that is too large or nested too
+/// deep is not readable, as the text comes from the caller.
+fn readRows(a: std.mem.Allocator, rows: *std.ArrayList(Row), s57_json: []const u8) !bool {
+    if (s57_json.len == 0) return true;
+    jsonlimit.check(s57_json) catch return false;
+    const parsed = std.json.parseFromSlice(std.json.Value, a, s57_json, .{}) catch return false;
+    flatten(a, rows, parsed.value, null, 0) catch |e| switch (e) {
+        error.JsonTooDeep => {
+            rows.clearRetainingCapacity();
+            return false;
+        },
+        else => |other| return other,
+    };
+    return true;
+}
+
+/// The words that the report shows for one object, without its rows.
+pub const Words = struct {
+    /// The name that the chart gives the object (OBJNAM).
+    name: ?[]const u8,
+    title: []const u8,
+    subtitle: ?[]const u8,
+    notes: []const []const u8,
+};
+
+/// The title, the subtitle, and the notes that `report` gives for the same
+/// object. The slices live in `arena` or in the tables of the catalogue.
+pub fn words(arena: std.mem.Allocator, cls: []const u8, s57_json: []const u8) !Words {
+    var rows = std.ArrayList(Row).empty;
+    _ = try readRows(arena, &rows, s57_json);
+    const hdr = header(arena, cls, rows.items);
+    var notes = std.ArrayList([]const u8).empty;
+    for (rows.items) |r| if (isNote(r)) try notes.append(arena, r.value);
+    return .{ .name = rowValue(rows.items, "OBJNAM"), .title = hdr.title, .subtitle = hdr.subtitle, .notes = notes.items };
+}
+
+fn isNote(r: Row) bool {
+    return r.depth == 0 and groupOf(r.name) == .note and r.value.len > 0;
+}
+
 /// The report a shell renders for one picked feature, as JSON:
 /// {"title","subtitle","chip","notes":[…],"rows":[{"label","value","depth",
 /// "file","picture"}…],"footnote","empty":"none"|"source"|"unreadable"}. The
@@ -595,29 +637,7 @@ pub fn report(alloc: std.mem.Allocator, cls: []const u8, cell: []const u8, s57_j
     const a = arena.allocator();
 
     var rows = std.ArrayList(Row).empty;
-    // A feature whose attribute blob does not parse read as one with no
-    // attributes, so a wreck whose bytes were corrupted showed the same report
-    // as a land area that has none. The third `empty` value tells them apart.
-    var unreadable = false;
-    // The attribute blob comes from the caller. A blob too large or nested
-    // too deep reads as unreadable, the same as one that does not parse.
-    if (s57_json.len > 0) {
-        if (jsonlimit.check(s57_json)) |_| {
-            if (std.json.parseFromSlice(std.json.Value, a, s57_json, .{})) |parsed| {
-                flatten(a, &rows, parsed.value, null, 0) catch |e| switch (e) {
-                    error.JsonTooDeep => {
-                        rows.clearRetainingCapacity();
-                        unreadable = true;
-                    },
-                    else => |other| return other,
-                };
-            } else |_| {
-                unreadable = true;
-            }
-        } else |_| {
-            unreadable = true;
-        }
-    }
+    const unreadable = !try readRows(a, &rows, s57_json);
 
     // Sort the top-level blocks into reading order. Sub-rows stay under
     // their parents. The sort is stable for rows the order does not name.
@@ -657,7 +677,7 @@ pub fn report(alloc: std.mem.Allocator, cls: []const u8, cell: []const u8, s57_j
     try js.objectField("notes");
     try js.beginArray();
     for (rows.items) |r| {
-        if (r.depth == 0 and groupOf(r.name) == .note and r.value.len > 0) try js.write(r.value);
+        if (isNote(r)) try js.write(r.value);
     }
     try js.endArray();
 
@@ -706,7 +726,7 @@ pub fn report(alloc: std.mem.Allocator, cls: []const u8, cell: []const u8, s57_j
 
     var n_notes: usize = 0;
     for (rows.items) |r| {
-        if (r.depth == 0 and groupOf(r.name) == .note and r.value.len > 0) n_notes += 1;
+        if (isNote(r)) n_notes += 1;
     }
     if (n_detail == 0 and n_notes == 0) {
         try js.objectField("empty");
@@ -715,6 +735,25 @@ pub fn report(alloc: std.mem.Allocator, cls: []const u8, cell: []const u8, s57_j
     try js.endObject();
 
     return aw.toOwnedSlice();
+}
+
+test "words: the name, and the title, subtitle, and notes of the report" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const eq = std.testing.expectEqualStrings;
+    const light = try words(a, "LIGHTS", "{\"COLOUR\":\"4\",\"LITCHR\":\"4\",\"SIGPER\":\"1\",\"OBJNAM\":\"Spit Light\",\"INFORM\":\"Seasonal aid\"}");
+    try eq("Spit Light", light.name.?);
+    try eq("Q G 1s", light.title);
+    try std.testing.expectEqual(1, light.notes.len);
+    try eq("Seasonal aid", light.notes[0]);
+    // No attributes, and attributes that do not parse: the class is the title.
+    for ([_][]const u8{ "", "{\"OBJNAM\":" }) |json| {
+        const w = try words(a, "WRECKS", json);
+        try std.testing.expectEqual(null, w.name);
+        try eq("Wreck", w.title);
+        try std.testing.expectEqual(0, w.notes.len);
+    }
 }
 
 test "report composes the page" {

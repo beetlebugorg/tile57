@@ -285,6 +285,30 @@ tile57_status tile57_enc_features_bytes(const uint8_t *base, size_t len,
                                         uint8_t **out, size_t *out_len,
                                         tile57_error *err);
 
+/* The objects of the given classes at `path` (one chart or a whole ENC_ROOT), for
+ * a search: one place and the words of each object, as a GeoJSON
+ * FeatureCollection.
+ *   {"type":"Feature",
+ *    "geometry":{"type":"Point","coordinates":[-76.47,38.95]},
+ *    "properties":{"class":"LIGHTS","name":"...","title":"Q G 1s",
+ *                  "subtitle":"...","notes":["Seasonal aid"]}}
+ * The point of an area is inside the area, where its centred symbol stands. The
+ * point of a line is the middle of its longest part. `title`, `subtitle`, and
+ * `notes` are those of tile57_s57_report. `name` is there only when the chart names
+ * the object, and `subtitle` only when there is one. Soundings (SOUNDG) and
+ * features with no geometry are left out. `classes`, the member "report", a NULL
+ * result, and the memory are as in tile57_enc_features. */
+tile57_status tile57_enc_objects(const char *path, const char *classes,
+                                 uint8_t **out, size_t *out_len,
+                                 tile57_error *err);
+
+/* tile57_enc_objects over in-memory base .000 bytes, as
+ * tile57_enc_features_bytes: no update is applied, and "report" says so. */
+tile57_status tile57_enc_objects_bytes(const uint8_t *base, size_t len,
+                                       const char *classes,
+                                       uint8_t **out, size_t *out_len,
+                                       tile57_error *err);
+
 /* Decode a CATALOG.031 exchange-set catalogue (raw bytes) into a JSON array of
  * its CATD entries:
  *   [{"file":"US5MD1MC/US5MD1MC.000","longName":"Annapolis Harbor",

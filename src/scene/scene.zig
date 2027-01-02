@@ -2789,7 +2789,7 @@ pub fn featureParts(a: Allocator, cell: s57.Cell, geo: ?GeoParts, fi: usize, f: 
 /// The feature's area representative (label) point: the per-cell cached value (baker
 /// path) if present, else an on-demand polylabel search (live single-tile path).
 /// Byte-identical either way — the cache is the same search precomputed once.
-fn labelPoint(a: Allocator, cell: s57.Cell, fi: usize, geo_parts: [][]s57.LonLat) ?s57.LonLat {
+pub fn labelPoint(a: Allocator, cell: s57.Cell, fi: usize, geo_parts: [][]s57.LonLat) ?s57.LonLat {
     // Use the cache only when it holds a point for this feature; a null slot means
     // "not cached" (an unlabelled feature, or one the cache skipped) and falls back to
     // a live search — so the cached path is always byte-identical to the live one.

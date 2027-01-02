@@ -38,6 +38,7 @@
 //!                                    ;# BADARG over a limit or the pattern cap
 //!   tile57::enc charts PATH          ;# the charts of a cell or a folder
 //!   tile57::enc features ?-bytes? PATH|BYTES CLASSES ;# GeoJSON as a dict
+//!   tile57::enc objects ?-bytes? PATH|BYTES CLASSES ;# a point and words for each
 //!   tile57::enc attributes CLASS     ;# the attributes of an S-57 class
 //!   tile57::enc attribute ACRONYM    ;# one S-57 attribute
 //!   tile57::compose open ?-partition BYTES? CHART ... ;# a handle command
@@ -1137,6 +1138,8 @@ fn applyParams(it: *Interp, p: *symbology.Params, dict: Value) Error!void {
 /// (comma-separated acronyms) as a GeoJSON FeatureCollection dict.
 /// `tile57::_enc featuresbytes BYTES CLASSES`: the same, from the bytes
 /// of one cell.
+/// `tile57::_enc objects PATH CLASSES` and `objectsbytes BYTES CLASSES`: one
+/// point and the words of each object, in the same form.
 /// `tile57::_enc attributes CLASS`: the attributes of an S-57 class.
 /// `tile57::_enc attribute ACRONYM`: one S-57 attribute.
 fn cmdEnc(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
@@ -1147,10 +1150,11 @@ fn cmdEnc(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
     if (std.mem.eql(u8, op, "attribute")) return encAttribute(it, argv);
     const is_charts = std.mem.eql(u8, op, "charts");
     const is_features = std.mem.eql(u8, op, "features");
+    const is_objects = std.mem.startsWith(u8, op, "objects");
     const is_report = std.mem.startsWith(u8, op, "report");
-    const is_bytes = std.mem.eql(u8, op, "featuresbytes") or std.mem.eql(u8, op, "reportbytes");
-    if (!is_charts and !is_features and !is_bytes and !std.mem.eql(u8, op, "report"))
-        return it.failCode("TILE57 BADARG", "bad op \"{s}\": must be charts, report, reportbytes, features, featuresbytes, attributes, or attribute", .{op});
+    const is_bytes = std.mem.eql(u8, op, "featuresbytes") or std.mem.eql(u8, op, "objectsbytes") or std.mem.eql(u8, op, "reportbytes");
+    if (!is_charts and !is_features and !is_bytes and !std.mem.eql(u8, op, "objects") and !std.mem.eql(u8, op, "report"))
+        return it.failCode("TILE57 BADARG", "bad op \"{s}\": must be charts, report, reportbytes, features, featuresbytes, objects, objectsbytes, attributes, or attribute", .{op});
     if (argv.len != (if (is_charts or is_report) @as(usize, 3) else 4)) return it.wrongArgs("tile57::_enc op path|bytes ?classes?");
     const c = if (is_bytes) blk: {
         const bytes = try bytesArg(it, argv[2]);
@@ -1168,7 +1172,7 @@ fn cmdEnc(it: *Interp, argv: []const Value, _: ?*Cmd) Error!Value {
         const r = c.report(it.alloc()) catch |e| return it.failCode("TILE57 PARSE", "the read failed: {s}", .{tile57.errorText(e)});
         return jsonText(it, try r.json(it.alloc(), true));
     }
-    const text = (if (is_charts) c.chartsJson() else c.featuresJson(try it.str(argv[3]))) catch |e|
+    const text = (if (is_charts) c.chartsJson() else if (is_objects) c.objectsJson(try it.str(argv[3])) else c.featuresJson(try it.str(argv[3]))) catch |e|
         return it.failCode("TILE57 PARSE", "the read failed: {s}", .{tile57.errorText(e)});
     const t = text orelse return Value.empty;
     defer tile57.freeBytes(t);
@@ -1389,6 +1393,7 @@ test "enc: the features of a class as GeoJSON" {
     try register(&it, .{ .io = std.testing.io, .gpa = std.testing.allocator });
     defer unregister(&it);
     try std.testing.expectEqualStrings("FeatureCollection", try evalOk(&it, "dict get [tile57::enc features " ++ SAMPLE ++ " DEPARE] type"));
+    try std.testing.expectEqualStrings("Point {Lake Ogleton Buoy 7}", try evalOk(&it, "set o [lindex [dict get [tile57::enc objects " ++ SAMPLE ++ " BOYLAT] features] 0]; list [dict get $o geometry type] [dict get $o properties name]"));
     _ = try evalOk(&it, "tile57::enc charts " ++ SAMPLE);
 }
 

@@ -97,6 +97,21 @@ command {tile57 features} {
     see {{tile57 explore} tile57_enc_features}
 }
 
+command {tile57 objects} {
+    group cli:Inspect
+    synopsis {tile57 objects SOURCE ACR,...}
+    summary {Prints one place and the words of each object of the named classes, for a search, as a GeoJSON FeatureCollection.}
+    argument SOURCE { summary {A chart (`.000`) or an ENC_ROOT.} }
+    argument ACR { summary {The acronyms of the object classes, such as `LIGHTS,BOYLAT`.} }
+    example {tile57 objects US5MD1MC.000 BOYLAT} {
+        "type":"Point"
+        "name":"Lake Ogleton Buoy 7"
+        "notes":[
+    }
+    error {tile57 objects US5MD1MC.000} {usage: tile57 objects}
+    see {{tile57 features} tile57_enc_objects}
+}
+
 command {tile57 catalog} {
     group cli:Inspect
     synopsis {tile57 catalog CATALOG.031}

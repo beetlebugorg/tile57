@@ -4998,6 +4998,27 @@ pub const Chart = struct {
     /// wreck" can be wrong, so that collection is empty and has the report.
     /// gpa-owned; free with freeBytes.
     pub fn featuresJson(self: *Chart, classes: []const u8) !?[]u8 {
+        return self.collectionJson(.features, classes);
+    }
+
+    /// The objects of the given comma-separated object-class acronyms, for a
+    /// search: a GeoJSON FeatureCollection with one Point for each object and
+    /// the words that the report of a picked feature shows. The point of an area
+    /// is the place of its centred symbol, inside the area and, when it can be,
+    /// inside the coverage of the chart. The point of a line is the middle of its
+    /// longest part. Properties: "class", "name" (only when the chart names the
+    /// object), "title", "subtitle" (only when there is one), and "notes", a list.
+    /// Soundings and features with no geometry are left out. The member "report",
+    /// a null result, and the memory are as in `featuresJson`.
+    pub fn objectsJson(self: *Chart, classes: []const u8) !?[]u8 {
+        return self.collectionJson(.objects, classes);
+    }
+
+    fn collectionJson(self: *Chart, comptime what: enum { features, objects }, classes: []const u8) !?[]u8 {
+        const append = switch (what) {
+            .features => appendCellGeoJson,
+            .objects => appendCellObjects,
+        };
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();
         const a = arena.allocator();
@@ -5019,14 +5040,14 @@ pub const Chart = struct {
             .reader => return null,
             .cell => |*cb| {
                 try rows.append(a, .{ .file = "", .name = std.fs.path.stem(cb.cell.dsid.dsnm), .source = cb.report });
-                try appendCellGeoJson(a, &out, &cb.cell, want.items, &n);
+                try append(a, &out, &cb.cell, want.items, &n);
             },
             .cells => {
                 var set = SetIterator{ .chart = self };
                 while (try set.next()) |o| {
                     defer set.done();
                     try rows.append(a, try self.setRow(a, o, set.i - 1));
-                    try appendCellGeoJson(a, &out, &o.cell, want.items, &n);
+                    try append(a, &out, &o.cell, want.items, &n);
                 }
             },
         }
@@ -5270,6 +5291,70 @@ fn appendJsonStr(a: std.mem.Allocator, out: *std.ArrayList(u8), s: []const u8) !
     try out.append(a, '"');
 }
 
+// The acronym of the class of `f` when it is in `want`, else null. The
+// collection classes are not in the portrayal catalogue, which has no use for
+// them. They have their names here, so a caller can read the links.
+fn wantedClass(f: s57.Feature, want: []const []const u8) ?[]const u8 {
+    const acr = catalogue.acronymByObjl(f.objl) orelse switch (f.objl) {
+        400 => "C_AGGR",
+        401 => "C_ASSO",
+        402 => "C_STAC",
+        else => return null,
+    };
+    for (want) |w| if (std.mem.eql(u8, w, acr)) return acr;
+    return null;
+}
+
+// Append one point with its words for each matching object of a cell
+// (Chart.objectsJson).
+fn appendCellObjects(a: std.mem.Allocator, out: *std.ArrayList(u8), cell: *s57.Cell, want: []const []const u8, n: *usize) !void {
+    // The scratch of one object goes before the next one: a large area needs
+    // much more memory than its one point.
+    var scratch = std.heap.ArenaAllocator.init(gpa);
+    defer scratch.deinit();
+    const t = scratch.allocator();
+    // The coverage is read one time for the cell, and not for each area.
+    var covered = cell.*;
+    covered.covered = cell.mcovrCoverage(a);
+    for (cell.features, 0..) |f, fi| {
+        if (f.objl == 129) continue; // SOUNDG
+        const acr = wantedClass(f, want) orelse continue;
+        _ = scratch.reset(.retain_capacity);
+        const at = objectPoint(t, covered, fi, f) orelse continue;
+        const w = try s57.decode.words(t, acr, try scene.encodeS57Attrs(t, f));
+
+        if (n.* > 0) try out.append(a, ',');
+        n.* += 1;
+        try out.print(a, "{{\"type\":\"Feature\",\"geometry\":{{\"type\":\"Point\",\"coordinates\":[{d},{d}]}},\"properties\":{{\"class\":", .{ at.lon(), at.lat() });
+        try appendJsonStr(a, out, acr);
+        if (w.name) |name| {
+            try out.appendSlice(a, ",\"name\":");
+            try appendJsonStr(a, out, name);
+        }
+        try out.appendSlice(a, ",\"title\":");
+        try appendJsonStr(a, out, w.title);
+        if (w.subtitle) |subtitle| {
+            try out.appendSlice(a, ",\"subtitle\":");
+            try appendJsonStr(a, out, subtitle);
+        }
+        try out.appendSlice(a, ",\"notes\":[");
+        for (w.notes, 0..) |text, i| {
+            if (i > 0) try out.append(a, ',');
+            try appendJsonStr(a, out, text);
+        }
+        try out.appendSlice(a, "]}}");
+    }
+}
+
+// One place for an object, or null when it has no geometry.
+fn objectPoint(a: std.mem.Allocator, cell: s57.Cell, fi: usize, f: s57.Feature) ?s57.LonLat {
+    if (f.prim == 1) return cell.pointGeometry(f);
+    if (f.prim != 2 and f.prim != 3) return null;
+    const parts = scene.featureParts(a, cell, null, fi, f) catch return null;
+    if (f.prim == 2) return s57.middleOfLine(parts);
+    return scene.labelPoint(a, cell, fi, parts);
+}
+
 // Append one cell's matching features to a GeoJSON feature array (comma-led
 // after the first). Geometry: prim 1 -> Point (SOUNDG -> MultiPoint of its
 // 3-D soundings), prim 2 -> LineString/MultiLineString, prim 3 -> Polygon with
@@ -5277,22 +5362,7 @@ fn appendJsonStr(a: std.mem.Allocator, out: *std.ArrayList(u8), s: []const u8) !
 // water-mask consumers). Properties: class + the full S-57 attribute map.
 fn appendCellGeoJson(a: std.mem.Allocator, out: *std.ArrayList(u8), cell: *s57.Cell, want: []const []const u8, n: *usize) !void {
     for (cell.features, 0..) |f, fi| {
-        // The collection classes are not in the portrayal catalogue, which
-        // has no use for them. Name them here, so a caller can read the links.
-        const acr = catalogue.acronymByObjl(f.objl) orelse switch (f.objl) {
-            400 => "C_AGGR",
-            401 => "C_ASSO",
-            402 => "C_STAC",
-            else => continue,
-        };
-        var hit = false;
-        for (want) |w| {
-            if (std.mem.eql(u8, w, acr)) {
-                hit = true;
-                break;
-            }
-        }
-        if (!hit) continue;
+        const acr = wantedClass(f, want) orelse continue;
 
         var geom = std.ArrayList(u8).empty;
         if (f.prim == 255) {

@@ -270,6 +270,92 @@ func FeaturesBytes(base []byte, classes ...string) ([]Feature, error) {
 	return feats, err
 }
 
+// Object is one object from [Objects]: a place, and the words that the chart
+// details show for it.
+type Object struct {
+	Class    string   // e.g. "BOYLAT"
+	Name     string   // the name in the chart, or ""
+	Title    string   // e.g. "Q G 1s"
+	Subtitle string   // or ""
+	Notes    []string // the notes of the chart as text
+	Lon, Lat float64  // inside an area, or on a line
+}
+
+// Objects returns one place and the words of each object of the given classes
+// at path (one chart, updates applied, or a whole ENC_ROOT), for a search.
+// Soundings and features with no geometry are left out. The [Report] is as in
+// [FeaturesReport].
+func Objects(path string, classes ...string) ([]Object, *Report, error) {
+	if path == "" {
+		return nil, nil, fmt.Errorf("tile57: empty path: %w", ErrEmptyInput)
+	}
+	if len(classes) == 0 {
+		return nil, nil, nil
+	}
+	cPath := C.CString(path)
+	defer C.free(unsafe.Pointer(cPath))
+	cs := C.CString(strings.Join(classes, ","))
+	defer C.free(unsafe.Pointer(cs))
+	var out *C.uint8_t
+	var outLen C.size_t
+	var cerr C.tile57_error
+	if st := C.tile57_enc_objects(cPath, cs, &out, &outLen, &cerr); st != C.TILE57_OK {
+		return nil, nil, statusError(st, &cerr)
+	}
+	return decodeObjects(out, outLen)
+}
+
+// ObjectsBytes is [Objects] over in-memory base .000 bytes. No update chain is
+// applied, and the [Report] says so.
+func ObjectsBytes(base []byte, classes ...string) ([]Object, *Report, error) {
+	if len(base) == 0 {
+		return nil, nil, fmt.Errorf("tile57: empty chart bytes: %w", ErrEmptyInput)
+	}
+	if len(classes) == 0 {
+		return nil, nil, nil
+	}
+	cs := C.CString(strings.Join(classes, ","))
+	defer C.free(unsafe.Pointer(cs))
+	var out *C.uint8_t
+	var outLen C.size_t
+	var cerr C.tile57_error
+	if st := C.tile57_enc_objects_bytes((*C.uint8_t)(unsafe.Pointer(&base[0])), C.size_t(len(base)), cs, &out, &outLen, &cerr); st != C.TILE57_OK {
+		return nil, nil, statusError(st, &cerr)
+	}
+	return decodeObjects(out, outLen)
+}
+
+// decodeObjects unmarshals the collection of tile57_enc_objects and frees it.
+func decodeObjects(out *C.uint8_t, outLen C.size_t) ([]Object, *Report, error) {
+	if out == nil {
+		return nil, nil, nil
+	}
+	var fc struct {
+		Features []struct {
+			Geometry struct {
+				Coordinates [2]float64 `json:"coordinates"`
+			} `json:"geometry"`
+			Properties struct {
+				Class    string   `json:"class"`
+				Name     string   `json:"name"`
+				Title    string   `json:"title"`
+				Subtitle string   `json:"subtitle"`
+				Notes    []string `json:"notes"`
+			} `json:"properties"`
+		} `json:"features"`
+		Report *Report `json:"report"`
+	}
+	if err := json.Unmarshal(tileBytes(out, outLen), &fc); err != nil {
+		return nil, nil, fmt.Errorf("tile57: object decode: %w", err)
+	}
+	var objs []Object
+	for _, f := range fc.Features {
+		p, at := f.Properties, f.Geometry.Coordinates
+		objs = append(objs, Object{p.Class, p.Name, p.Title, p.Subtitle, p.Notes, at[0], at[1]})
+	}
+	return objs, fc.Report, nil
+}
+
 // decodeFeatures unmarshals an engine GeoJSON FeatureCollection buffer (freeing
 // it) into []Feature and its report. A nil buffer (nothing matched, and nothing
 // to report) decodes to nil, and so does an empty list of features.

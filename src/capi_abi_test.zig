@@ -303,6 +303,16 @@ test "tile57_enc_report and tile57_chart_report name an update that is not used"
     try testing.expect(std.mem.indexOf(u8, out[0..n], "\"features\":[],\"report\":{\"complete\":false") != null);
     c.tile57_free(out);
 
+    try eq(c.TILE57_OK, c.tile57_enc_objects(path, "WRECKS", &out, &n, &e));
+    try testing.expect(std.mem.indexOf(u8, out[0..n], "\"features\":[],\"report\":{\"complete\":false") != null);
+    c.tile57_free(out);
+    try eq(c.TILE57_OK, c.tile57_enc_objects_bytes(base.ptr, base.len, "WRECKS", &out, &n, &e));
+    try testing.expect(std.mem.indexOf(u8, out[0..n], "\"looked\":false") != null);
+    c.tile57_free(out);
+    try eq(c.TILE57_ERR_BADARG, c.tile57_enc_objects(path, null, &out, &n, &e));
+    try eq(c.TILE57_ERR_BADARG, c.tile57_enc_objects_bytes(null, 1, "WRECKS", &out, &n, &e));
+    try testing.expect(out == null and n == 0);
+
     // An incomplete chain must never silently become a live display.
     var live: ?*c.tile57_chart = @ptrFromInt(0x10);
     try eq(c.TILE57_ERR_PARSE, c.tile57_chart_open_source(path, &live, &e));

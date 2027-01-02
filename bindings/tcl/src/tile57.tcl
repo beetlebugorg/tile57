@@ -56,6 +56,9 @@
 #                                     ;# chart that lacks an update. Empty when
 #                                     ;# nothing matched in complete charts.
 #   tile57::enc features -bytes BYTES CLASSES
+#   tile57::enc objects ?-bytes? PATH|BYTES CLASSES
+#                                     ;# the same form, for a search: one point,
+#                                     ;# title, subtitle, and notes of each object
 #   tile57::enc attributes CLASS      ;# dict: class, name, s101 (the S-101
 #                                     ;# classes of the source, or empty),
 #                                     ;# attributes (a list of dicts)
@@ -261,16 +264,16 @@ proc tile57::enc {op args} {
             if {[llength $args] != 1} { error "wrong # args: should be \"tile57::enc charts path\"" }
             tile57::_enc charts [lindex $args 0]
         }
-        features {
+        features - objects {
             switch -- [llength $args] {
-                2 { tile57::_enc features {*}$args }
+                2 { tile57::_enc $op {*}$args }
                 3 {
                     if {[lindex $args 0] ne "-bytes"} {
-                        error "wrong # args: should be \"tile57::enc features ?-bytes? path|bytes classes\""
+                        error "wrong # args: should be \"tile57::enc $op ?-bytes? path|bytes classes\""
                     }
-                    tile57::_enc featuresbytes {*}[lrange $args 1 end]
+                    tile57::_enc ${op}bytes {*}[lrange $args 1 end]
                 }
-                default { error "wrong # args: should be \"tile57::enc features ?-bytes? path|bytes classes\"" }
+                default { error "wrong # args: should be \"tile57::enc $op ?-bytes? path|bytes classes\"" }
             }
         }
         report {
@@ -288,7 +291,7 @@ proc tile57::enc {op args} {
             if {[llength $args] != 1} { error "wrong # args: should be \"tile57::enc attribute acronym\"" }
             tile57::_enc attribute [lindex $args 0]
         }
-        default { error "bad op \"$op\": must be charts, report, features, attributes, or attribute" }
+        default { error "bad op \"$op\": must be charts, report, features, objects, attributes, or attribute" }
     }
 }
 

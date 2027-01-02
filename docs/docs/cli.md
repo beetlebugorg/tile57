@@ -50,6 +50,7 @@ These commands take an optional CATALOG argument: the folder of an S-101 Portray
 | `tile57 cells SOURCE` | Prints the metadata of each chart as JSON: name, scale, edition, update, issue date, agency, and bounding box. |
 | `tile57 cell CHART` | Prints a summary of one chart. |
 | `tile57 features SOURCE ACR,...` | Prints the features of the named classes as GeoJSON. |
+| `tile57 objects SOURCE ACR,...` | Prints one point and the words of each object of the named classes as GeoJSON, for a search. |
 | `tile57 catalog CATALOG.031` | Prints the entries of the catalogue file of an exchange set. |
 | `tile57 s101 CHART` | Inspects a native S-101 chart, and runs the portrayal rules on it. |
 | `tile57 inspect ARCHIVE ?Z X Y?` | Prints the zoom range and the tile counts of an archive, or the layers of one tile. |
@@ -62,7 +63,7 @@ These commands take an optional CATALOG argument: the folder of an S-101 Portray
 
 Each command that reads a `.000` file applies its updates, in either format. An update lies beside the `.000` file, or in a [folder of its own](guides/enc-root.md#updates-in-folders-of-their-own). Standard error gets the line `UPDATE NOT USED` for each update that is not in the chart, with the reason, and `CHART CANCELLED` for a chart that its producer withdrew. The output of `features` has the same facts in its member `report`. A chart that does not open, or that has no features, is an error with the exit code 1.
 
-The commands `cells`, `features`, and `catalog` give the same data as the C functions `tile57_enc_charts`, `tile57_enc_features`, and `tile57_enc_catalog`.
+The commands `cells`, `features`, `objects`, and `catalog` give the same data as the C functions `tile57_enc_charts`, `tile57_enc_features`, `tile57_enc_objects`, and `tile57_enc_catalog`.
 
 ## The program
 
