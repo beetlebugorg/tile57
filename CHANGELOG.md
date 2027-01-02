@@ -26,7 +26,7 @@ This is the first beta of tile57 1.0.0, a version to test. tile57 reads nautical
 - **An app for the symbols.** [See each symbol of S-101](https://beetlebug.org/tile57/symbology/) in your browser, or open a chart and see which rule draws an object.
 - **More ways to use it:** a DLL for Windows, and a package for Tcl.
 
-**We test it in public.** 6,390 checks compare tile57 with the standards. 6,377 pass, and 13 do not. All 13 are one question: which mark a danger gets when it lies partly in water that nobody surveyed. [The results](https://beetlebug.org/tile57/conformance/) show each check.
+**We test it in public.** 6,390 checks compare tile57 with the standards. 6,377 pass, and 13 do not. All 13 are one question: which mark a danger gets when it lies partly in water that nobody surveyed. [The page of the results](https://beetlebug.org/tile57/conformance/) shows each check. It names the day of its run, so it can still have the numbers of an older one.
 
 **What does not work yet**
 

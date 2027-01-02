@@ -62,7 +62,12 @@ The mariner sets four depths, in meters:
 | `deep_contour` | `--deep` | 30 | The border between the medium and the deep water colors. |
 | `safety_depth` | `--safety-depth` | 30 | The depth at which a sounding changes from bold (shallower) to faint (deeper), and the symbol of a danger from DANGER01 to DANGER02. |
 
-The defaults are the start values of the S-101 Portrayal Catalogue. `four_shade_water` (`--four-shades`, default off) uses four water colors in place of two. `depth_unit` sets meters or feet (`--feet`). This render has the safety contour at 5 m and depths in feet:
+The defaults are the start values of the S-101 Portrayal Catalogue.
+
+> [!IMPORTANT]
+> **Release 0.4.0, which Homebrew installs, has other defaults:** a safety contour and a safety depth of 10 m, four water colors, and symbolized boundaries. It does not know `--four-shades` and `--symbolized`. So set the safety contour of your boat yourself, in each version.
+
+`four_shade_water` (`--four-shades`, default off) uses four water colors in place of two. `depth_unit` sets meters or feet (`--feet`). This render has the safety contour at 5 m and depths in feet:
 
 ![The sample chart with a safety contour of 5 m and depths in feet](../img/gen/annapolis-safety-5-feet.png)
 

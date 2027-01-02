@@ -7,14 +7,14 @@ tile57 runs the S-101 Portrayal Catalogue of the IHO. On the test charts (`US4MD
 
 ## Faults that could hide a danger
 
-A comparison with the reference plots of IHO S-64 on 2026-12-22 found two faults. Both are fixed in 1.0.0-beta1. Release 0.4.0 and each older one still have them.
+A comparison with the reference plots of IHO S-64 on 2026-12-22 found two faults. Both are fixed in 1.0.0-beta1. Release 0.4.0 and each older one still have them, and Homebrew installs 0.4.0. When the [releases](https://github.com/beetlebugorg/tile57/releases) do not list 1.0.0-beta1 yet, [build tile57 from source](installation.md#build-from-source) to get the fixes.
 
 - **Shallow water could show the color of deep water.** An area with a hole could lose the hole where a tile border cuts it. The fill of the deep area then covered the shallow area, and the wrong color ended in a straight line.
 - **A danger could be missing.** A chart library and the chart handle of the API chose the isolated dangers one time, for a safety contour of 30 m. With another contour, dangers could be missing in the display categories Base and Standard.
 
 **Bake your charts again.** A chart library of an older tile57 keeps the wrong fills, and it has the dangers for a safety contour of 30 m only. Each danger in it that is not known to be deeper than the safety contour of the mariner shows in the category Base, with the symbol for 30 m ([Dangers](tile-schema.md#dangers)).
 
-In each output, ground with no depth area has the color for no data (`NODTA`). In the MapLibre style, that color is the background layer. This is fixed in 1.0.0-beta1. A style from release 0.4.0 or earlier has the color of deep water there: do not read that color as a depth, and make the style again with 1.0.0-beta1.
+In each output, ground with no depth area has the color for no data (`NODTA`). In the MapLibre style, that color is the background layer. This is fixed in 1.0.0-beta1. A style from release 0.4.0 or earlier has the color of deep water there: do not read that color as a depth, and make the style again with 1.0.0-beta1, or with a build from source.
 
 [The conformance results](https://beetlebug.org/tile57/conformance/) list the other faults that the tests found. The page names the day of its run, so it can still list a fault that is fixed since.
 

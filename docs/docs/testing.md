@@ -33,4 +33,4 @@ Lay the picture beside a paper chart, or beside the chart in another program. Th
 
 ## Report what you find
 
-Did somebody send you the file? Then tell that person. If you downloaded it yourself, open a [bug report](https://github.com/beetlebugorg/tile57/issues/new?template=bug.yml), one for each fault. Its form asks for the version, the name of the chart, and the command. Add the place, and what the other chart shows there. A danger that is missing, or a depth that is too deep, comes first with us.
+Did somebody send you the file? Then tell that person. If you downloaded it yourself, open a [bug report](https://github.com/beetlebugorg/tile57/issues/new?template=bug.yml), one for each fault. Its form asks for the version, the name of the chart, and the command. A build from source gives `0.0.0-dev` as its version: then write the commit too, which `git rev-parse HEAD` prints. Add the place, and what the other chart shows there. A danger that is missing, or a depth that is too deep, comes first with us.
