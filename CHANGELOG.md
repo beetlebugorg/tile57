@@ -1,6 +1,6 @@
 # Changelog
 
-What is new in tile57, for the people who use it. The entries of the next release come from [changes/](https://github.com/beetlebugorg/tile57/tree/main/changes).
+What is new in tile57, for the people who use it. The entries of the next release come from [changes/](https://github.com/beetlebugorg/tile57/tree/main/changes). When the [releases](https://github.com/beetlebugorg/tile57/releases) do not list a version yet, it is not out yet, and the links to its files do not work.
 
 ## Unreleased
 

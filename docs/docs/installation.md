@@ -4,7 +4,7 @@ Each [release](https://github.com/beetlebugorg/tile57/releases) has programs for
 
 - The `tile57` program.
 - The static library `libtile57.a`.
-- On Windows also the DLL `bin/tile57.dll`, with its import library `lib/dll/tile57.lib`. The DLL shows only the functions of the header.
+- On Windows, from 1.0.0-beta1 on, also the DLL `bin/tile57.dll`, with its import library `lib/dll/tile57.lib`. The DLL shows only the functions of the header.
 
 Which library is for whom: `libtile57.a` puts tile57 into your program, which then needs no other file, and `-ltile57` finds it. For a program that loads the DLL, as MSVC, C#, or Python do, link `lib/dll/tile57.lib` by its whole path and give `tile57.dll` with your program.
 - The C header `include/tile57.h`.
