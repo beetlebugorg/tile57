@@ -56,7 +56,7 @@ put looks.json {{"format": 1, "checks": {}}}
 set cause {{"id": "rock", "title": "No rock", "risk": "Danger.", "look": "A rock.", "reasons": ["Fault of tile57: a rock is missing."], "found": "", "cell": "US5XX1XX", "scale": 12000, "place": "A bay", "setting": "None.", "rule": "R", "fix": "F", "size": [960, 720], "rings": [[1, 2, 3]], "before": "img/a.webp", "alt_before": "A", "after": "img/b.webp", "alt_after": "B"}}
 set weir {{"id": "weir", "title": "A repaired weir", "reasons": ["Fault of tile57: a weir is a rock."], "why": "No picture."}}
 page::write [file join $dir failures.json] "{\"format\": 1, \"before\": \"abc\", \"fixed\": \"No.\", \"groups\": \[{\"title\": \"G\", \"causes\": \[$cause\]}\], \"bare\": \[$weir\], \"other\": \[\]}"
-page::write [file join $dir successes.json] {{"format": 1, "pictures": [{"id": "good", "subject": "dangers", "title": "A <rock>", "asks": "A", "draws": "D", "place": "P", "setting": "S", "cell": "US5XX1XX", "scale": 12000, "rules": ["S-101 RULE01"], "size": [960, 720], "rings": [], "shots": [{"src": "img/c.webp", "caption": "C", "alt": "X"}]}]}}
+page::write [file join $dir successes.json] {{"format": 1, "engine": "0123456", "pictures": [{"id": "good", "subject": "dangers", "title": "A <rock>", "asks": "A", "draws": "D", "place": "P", "setting": "S", "cell": "US5XX1XX", "scale": 12000, "rules": ["S-101 RULE01"], "size": [960, 720], "rings": [], "shots": [{"src": "img/c.webp", "caption": "C", "alt": "X"}]}]}}
 
 # ---- no private text -----------------------------------------------------
 set first [list [entry "A \"quoted\" title" pass] \
@@ -96,6 +96,12 @@ set text [page::read [file join $dir index.html]]
 foreach s {"<b>4 of 9</b> checks passed, and 2 did not pass. 1 of them failed. In the other 1, tile57 is <a href=\"#purpose\">different from the rule on purpose</a>: <b>A title.</b> A reason. 3 did not run." "checks.html?result=apart" "checks.html?subject=dangers&amp;result=fail" "pictures.html#rock" "1 check looks at the finished picture"} {
     is "the summary has $s" [expr {[string first $s $text] >= 0}] 1
 }
+# The three ways to look add up to the number in the title of the page.
+set text [page::read [file join $dir tests.html]]
+set ways [lmap {- n} [regexp -all -inline {([0-9,]+) tests(?:\.| so far)} $text] {string map {, ""} $n}]
+is "the three ways to look" [list [llength $ways] [tcl::mathop::+ {*}$ways]] {3 9}
+is "the title of the page" [regexp {<h1>9 questions} $text] 1
+is "the commit of what is right" [regexp {/commit/0123456"><code>0123456<} [page::read [file join $dir pictures.html]]] 1
 foreach f {index.html pictures.html checks.html tests.html} {
     is "$f says the day and the commit of the run" [string match "*Checked on January  2, 2026, with tile57 commit <a href=\"https://*" [page::read [file join $dir $f]]] 1
 }
@@ -165,7 +171,7 @@ proc has {what text yes no} {
 }
 foreach f [glob -directory [file join $dir check] *.html] {has $f [page::read $f] {"Checked on January  4, 2026"} {SECRET 76.123 98765 \{\{ META svgBox}}
 has "the failure" [html "A table1"] [list "<h1>In plain words</h1>" "The &lt;rock&gt; at 5\u00a0m" "It is missing" "A rock is missing." "<b>What the test saw.</b> The test expects a rock. It got none." "Danger." \
-    "The same fault on a real chart" "This check has no picture yet" {class="sCHBLK"} "../shots/$passes.webp" "$passes.html"] {"It is there<" "It is not there"}
+    "The same fault on a real chart" "This check has no picture</h2>" {class="sCHBLK"} "../shots/$passes.webp" "$passes.html"] {"It is there<" "It is not there"}
 has "the pass" [html "A table2"] {"<h1>A table, case 2 of 2</h1>" "It is there</span>" "It is not there</span>" {aria-current="true"><a} og:image} {"It is missing" "What goes wrong" "An old sentence"}
 has "a weak pass" [html "A weak pass"] {"The &lt;rock&gt;" "this pass is weak"} {"It is there" "It is not there"}
 # Words that nobody read beside the picture are not on the page.

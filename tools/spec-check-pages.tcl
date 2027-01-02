@@ -301,7 +301,7 @@ proc page::NoPicture {c look spec} {
     if {$spec in {S-58 S-64 S-164}} {
         return {"This check has no picture" "It uses an official test chart of the IHO, and we do not show these charts."}
     }
-    return {"This check has no picture yet" "It looks at the symbols, lines, colors, and texts that tile57 selects for one place of a chart."}
+    return {"This check has no picture" "We make pictures only of the checks that look at one place on a chart that we made ourselves."}
 }
 
 # The same fault, or the same rule, on a real chart.

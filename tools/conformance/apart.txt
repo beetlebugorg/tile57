@@ -1,7 +1,8 @@
-# The checks that no chart engine can run: each asks for a part of an
-# ECDIS, the full display system of a ship, such as a route, own ship, the
-# radar, or a button of the screen. They have the result `apart`, and they
-# are not in the count of the checks. Decided by Jeremy Collins,
+# The tests of the IHO that this suite does not run. Most of them ask for a
+# part of an ECDIS, the full display system of a ship, such as a route, own
+# ship, the radar, or a button of the screen. A few ask for the chart, such as
+# 3.6.3, 3.9.1, and 4.7.5 of S-64. They have the result `apart`, and they are
+# not in the count of the checks. Decided by Jeremy Collins,
 # 2026-12-23. The list is of Tess (testing).
 #
 # SPEC | CLAUSE | TITLE, with ", case N of M" for a row

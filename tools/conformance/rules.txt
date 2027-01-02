@@ -127,7 +127,7 @@ FC | data | Conversion from S-57 to S-101 | An object of S-57 gets its class of 
 3.1.6 | text | Switches of the texts | Each switch turns on and off its own texts, and no other text.
 3.2 | data | Unknown objects | An object that the program does not know shows with a question mark, and its data stays available.
 3.2.1 | data | Unknown objects on the display | An object that the program does not know shows with a question mark, and it does not go off the display.
-3.2.1a | data | Unknown objects on the display | An object of an unknown class shows with a question mark. A known object with an unknown attribute shows as if it did not have that attribute.
+3.2.1a | data | Unknown objects on the display | An object of an unknown class shows with a question mark. So does a known object that lacks an attribute its symbol needs.
 3.2.1b | buoys | Buoys and beacons of unknown shape | A buoy or a beacon with no known shape shows the question mark symbol of its kind.
 3.2.2 | data | Report on unknown objects | The data of an unknown object, or of an object with an unknown value, stays available.
 3.2.2a | data | Report on an unknown class | The report at a position has an object of an unknown class, with its attributes.
@@ -152,7 +152,7 @@ FC | data | Conversion from S-57 to S-101 | An object of S-57 gets its class of 
 3.3.3.3b | dates | Dates and seasons, another day | When the mariner selects a day, the display shows each object that is there on that day. It says that the day is not today.
 3.3.3.3c | dates | Dates and seasons, a range | When the mariner selects a range of days, the display shows each object that is there on a day of the range.
 3.3.4 | depths | Safety contour | The safety contour follows the depth that the mariner selects, or is the next deeper contour of the chart.
-3.3.4a | depths | Safety contour of 30 m | With no selection of the mariner, the contour of 30 m is the safety contour. It is a wide line, and it has dashes where its position is approximate.
+3.3.4a | depths | Safety contour of 30 m | With no selection of the mariner, the contour of 30 m is the safety contour. It is a wide line.
 3.3.4b | depths | Safety contour of 15 m | With a depth of 15 m, the contour of 15 m is the safety contour. A chart that does not have this contour uses the next deeper one.
 3.3.4c | dangers | Isolated dangers | A danger in safe water that is not deeper than the safety contour has the isolated danger symbol. With the switch for dangers in shallow water on, a danger in shallow water has the symbol too.
 3.3.4d | depths | Four shades of the water | Each depth area has the shade of its shallow limit.
@@ -184,8 +184,8 @@ FC | data | Conversion from S-57 to S-101 | An object of S-57 gets its class of 
 3.6.7 | data | Unknown objects among others | An object of an unknown class shows with a question mark, as a point, a line, or an area.
 3.6.9 | dangers | Order of dangers and depths | The drawings of depths, dangers, and restrictions have the order that their rules give.
 3.6.10 | areas | Symbol inside its area | The symbol of an area is inside the area, also when only a part of the area is on the display. It moves aside for the symbol of the ship.
-3.6.10a | dangers | Obstruction as an area | An obstruction that is an area has its color, its pattern, its limit, and its symbol in the middle.
-3.6.10e | dangers | Obstruction with a bend | The symbol is inside the area, also when the area has the form of a U. The water between the two arms has no obstruction.
+3.6.10a | dangers | Obstruction as an area | An obstruction that is an area has its color, its pattern, its limit, and its symbol in the middle. At a smaller scale the symbol is in the middle too.
+3.6.10e | dangers | Obstruction with a bend | The symbol is inside the area, also when the area has the form of a U.
 3.7 | display | Scale of the chart | The program tells the mariner when the display is larger than the scale of the chart, and when a chart with more detail is available. It shows where the scale of the data changes.
 3.7.3 | display | Two scales in one chart | A line shows the limit between two parts of a chart with different scales.
 3.7.7 | display | Smallest scale of an object | An object goes off the display at scales that are smaller than its smallest scale.

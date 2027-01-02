@@ -18,7 +18,7 @@ const el = (tag, attrs, ...kids) => {
 };
 const num = (n) => n.toLocaleString("en-US");
 const many = (n, one, more = `${one}s`) => `${num(n)} ${n === 1 ? one : more}`;
-const RESULT = { fail: ["\u2717", "Failed"], open: ["\u2717", "Failed, not decided yet"], error: ["!", "Test error"], purpose: ["\u2260", "Different on purpose"], untested: ["\u2013", "Not tested"], apart: ["\u25cb", "Not for a chart engine"], pass: ["\u2713", "Passed"] };
+const RESULT = { fail: ["\u2717", "Failed"], open: ["\u2717", "Failed, not decided yet"], error: ["!", "Test error"], purpose: ["\u2260", "Different on purpose"], untested: ["\u2013", "Not tested"], apart: ["\u25cb", "Outside this suite"], pass: ["\u2713", "Passed"] };
 const ORDER = Object.keys(RESULT);
 const BAD = ["fail", "open", "error"];
 // The word for a check: a failure is an error of our test, or not decided yet,

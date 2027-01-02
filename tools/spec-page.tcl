@@ -37,7 +37,7 @@
 #   looks.json   what a check looks for, in words (the format is at the top
 #                of tools/spec-check-pages.tcl)
 #   causes.txt   the failures that matter for safety, and the decisions
-#   apart.txt    the checks that no chart engine can run
+#   apart.txt    the tests of the IHO that the suite does not run
 #   *.html       the templates, with {{NAME}} for each part that is made
 #
 # results.json, format 2. An index counts from 0.
@@ -56,8 +56,9 @@
 #             safety is the place in the list of the first page, or 0.
 #   checks    id rule title result
 #             rule is an index of rules. result is pass, fail, purpose
-#             (different on purpose), untested, or apart (it asks for a
-#             part of an ECDIS, so no chart engine can run it).
+#             (different on purpose), untested, or apart (a test of
+#             the IHO that the suite does not run, most of them for a part
+#             of an ECDIS).
 #             cause     index of causes, for fail and purpose
 #             why       data, unwritten, level, or other, for untested
 #             level     data or pixels. With no key: the drawing
@@ -126,7 +127,7 @@ namespace eval page {
     }
     variable words {
         pass {Passed &#10003;} fail {Failed &#10007;} open {"Failed, not decided yet" &#10007;} error {"Test error" !}
-        purpose {"Different on purpose" &#8800;} untested {"Not tested" &#8211;} apart {"Not for a chart engine" &#9675;}
+        purpose {"Different on purpose" &#8800;} untested {"Not tested" &#8211;} apart {"Outside this suite" &#9675;}
     }
     # What the pages show for a check. `fail` is two more words here: `error`
     # when our test is wrong, and `open` when nobody has
@@ -576,7 +577,7 @@ proc page::shown {c causes} {
 proc page::bar {count} {
     variable kinds
     set out ""
-    # What no chart engine can run is no part of the bar.
+    # What the suite does not run is no part of the bar.
     foreach r $kinds {
         if {$r ne "apart" && [Get $count $r 0]} {append out "<i class=\"$r\" style=\"flex-grow:[dict get $count $r]\"></i>"}
     }
@@ -621,6 +622,7 @@ proc page::pages {dir} {
     set bySubject {}; set bySpec {}; set byRule {}; set byCause {}
     set clauses {}
     set pixels 0
+    set blind 0
     set nocause 0
     foreach c [dict get $d checks] {
         set r [lindex $rules [dict get $c rule]]
@@ -630,7 +632,7 @@ proc page::pages {dir} {
             if {![dict exists [set $v] $k]} {dict set $v $k [zero]}
             dict set $v $k $res [expr {[dict get [set $v] $k $res] + 1}]
         }
-        if {[Get $c level] eq "pixels" && $res ni {untested apart}} {incr pixels}
+        if {[Get $c level] eq "pixels" && $res ne "apart"} {incr pixels; incr blind [expr {$res eq "untested"}]}
         if {[dict exists $c cause]} {
             dict incr byCause [dict get [lindex $causes [dict get $c cause]] id]
         } elseif {$res eq "open"} {incr nocause}
@@ -709,7 +711,7 @@ proc page::pages {dir} {
         lappend list "<li id=\"purpose-$id\"><h3>[mark purpose] [h [dict get $c title]]</h3><dl><dt>The rule ([h [dict get $c clause]])</dt><dd>[h [dict get $c asks]]</dd><dt>tile57</dt><dd>[h [dict get $c text]]</dd><dt>Why</dt><dd>[h [dict get $c risk]]</dd><dt>Checks</dt><dd>$more</dd></dl></li>"
     }
     dict set p purpose [join $list \n]
-    dict set p pixels [expr {$pixels ? "[many $pixels {check looks} {checks look}] at the finished picture. The others read the symbols, lines, colors, and texts that tile57 selects." : "The checks read the symbols, lines, colors, and texts that tile57 selects. No check of this run looks at the finished picture."}]
+    dict set p pixels [expr {$pixels ? "[many $pixels {check looks} {checks look}] at the finished picture[expr {$blind ? ", and [num $blind] of them did not run" : ""}]. The others read the symbols, lines, colors, and texts that tile57 selects." : "The checks read the symbols, lines, colors, and texts that tile57 selects. No check of this run looks at the finished picture."}]
     dict set p history [History $d $t]
 
     # ---- the pictures
@@ -773,6 +775,7 @@ proc page::pages {dir} {
     dict set p done $donelist
     dict set p donecount [llength $donenav]
     dict set p good [join $goodlist \n]
+    dict set p goodcommit [dict get $good engine]
     # A part with nothing in it does not show.
     set rev [dict get $fails before]
     dict set p fail [expr {$faillist eq "" ? "<p>No picture on this page shows a fault of this run.</p>" : "<p>Each pair shows one place with the same settings. The left picture is what tile57 draws now (commit <a href=\"https://github.com/beetlebugorg/tile57/commit/$rev\"><code>$rev</code></a>). The right picture is what it must draw: a picture of the program with the fix, and not a drawing by hand. [h [dict get $fails fixed]]</p>\n$faillist"}]
@@ -783,9 +786,10 @@ proc page::pages {dir} {
     set pick {}
     foreach id {wreck contour sectors no-sounding across bridge} {if {[dict exists $cards $id]} {append pick [dict get $cards $id] \n}}
     dict set p cards $pick
-    # The page "How we test": the counts of the levels, and some pairs.
+    # The page "How we test": the counts of the levels, and some pairs. The
+    # levels add up to the number in its title, so `apart` is not in them.
     set level {data 0 drawing 0 pixels 0}
-    foreach c [dict get $d checks] {dict incr level [expr {[dict exists $c level] ? [dict get $c level] : "drawing"}]}
+    foreach c [dict get $d checks] {if {[dict get $c result] ne "apart"} {dict incr level [expr {[dict exists $c level] ? [dict get $c level] : "drawing"}]}}
     dict for {k v} $level {dict set p n-$k [num $v]}
     dict set p hero [expr {[dict exists $pairs across] ? [lindex [dict get $pairs across] 1] : ""}]
     set list {}
