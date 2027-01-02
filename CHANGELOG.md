@@ -4,9 +4,9 @@ What is new in tile57, for the people who use it. The entries of the next releas
 
 ## Unreleased
 
-## v1.0.0-prebeta1 (2027-01-05)
+## v1.0.0-beta1 (2027-01-05)
 
-This is a test version before the first beta of tile57 1.0.0. tile57 reads nautical charts in the formats S-57 and S-101, and draws them on a web page, in your own program, or on paper. It is about one question: does it draw the chart right?
+This is the first beta of tile57 1.0.0, a version to test. tile57 reads nautical charts in the formats S-57 and S-101, and draws them on a web page, in your own program, or on paper. It is about one question: does it draw the chart right?
 
 > [!IMPORTANT]
 > **Bake your charts again after the update, and make your map styles again.** Many of the repairs are in the baked files. Charts from 0.4.0 keep its faults, and two of them can hide a danger: shallow water could have the color of deep water, and the symbol of a rock or a wreck could be missing.
@@ -55,7 +55,7 @@ This is a test version before the first beta of tile57 1.0.0. tile57 reads nauti
 
 **Get it, and tell us what you see**
 
-Take the file for your computer from [this release](https://github.com/beetlebugorg/tile57/releases/tag/v1.0.0-prebeta1). Homebrew still installs 0.4.0.
+Take the file for your computer from [this release](https://github.com/beetlebugorg/tile57/releases/tag/v1.0.0-beta1). Homebrew still installs 0.4.0.
 
 | Your computer | The file has this in its name |
 |---|---|

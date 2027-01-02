@@ -127,7 +127,7 @@ check() {
   [ $bad = 0 ] || die "the draft is not complete. Build the rest on the other computers, and put their files into $out. Add their made.txt to the one there."
   [ ${#files[@]} -gt 0 ] || die "no file is left"
   (cd "$out" && sums "${files[@]}" > SHA256SUMS)
-  { echo "**This draft is for the testers only. Please do not publish it:** its code is not on GitHub yet, and a release is made from a tag."
+  { echo "**This draft is for the testers only. Please do not publish it:** that would set a tag and make a public release. The code is on GitHub, in the branch [beta/$version](https://github.com/$repo/tree/beta/$version)."
     echo; notes; } > "$out/notes.md"
   echo; (cd "$out" && ls -l "${files[@]}" SHA256SUMS | awk '{ print $5, $NF }'); echo
   echo "$tag from $commit: all files are there"

@@ -7,7 +7,7 @@ You help most when you look at water that you know. Our tests compare tile57 wit
 
 ## Draw your chart
 
-1. Download 1.0.0-prebeta1 from the [releases](https://github.com/beetlebugorg/tile57/releases). [Installation](installation.md#download-the-program) has the commands: write `version=1.0.0-prebeta1` in them in place of `version=0.4.0`. Homebrew still installs 0.4.0. `tile57 version` prints which one you have.
+1. Download 1.0.0-beta1 from the [releases](https://github.com/beetlebugorg/tile57/releases). [Installation](installation.md#download-the-program) has the commands: write `version=1.0.0-beta1` in them in place of `version=0.4.0`. Homebrew still installs 0.4.0. `tile57 version` prints which one you have.
 2. Get the chart of your harbor from the [ENC charts of NOAA](https://charts.noaa.gov/ENCs/ENCs.shtml), and unzip it.
 3. Open a terminal in the folder of the chart, such as `ENC_ROOT/US5MD1MC`. Keep the updates (`.001` and after) beside the `.000` file, because tile57 applies them too.
 4. Draw it. Put your own chart and place in this command. After `--view` come the longitude, the latitude, and the zoom. West is negative and east is positive, so nearly all of America is negative:
