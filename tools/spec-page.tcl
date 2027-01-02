@@ -103,9 +103,10 @@ namespace eval page {
     variable specs {
         S-52 "Presentation Library of an ECDIS" "The look of the chart: symbols, colors, order, and the settings of the mariner."
         S-57 "Data of electronic charts" "The meaning of the chart data."
+        S-58 "Checks of chart files" "The faults that a chart file can have, and charts that have them."
         S-101 "New product specification of electronic charts" "The rules that draw each object. tile57 draws with these rules."
         S-64 "Test data sets of the IHO" "The official test charts and tests of an ECDIS."
-        S-164 "Test data sets of the IHO for S-101" "The official test charts and tests for charts of the new specification."
+        S-164 "Test data sets of the IHO for S-101" "The official test charts and tests for charts of the new specification: edition 2.0.0, with the data of June 2026."
     }
     variable subjects {
         dangers "Rocks, wrecks, and other dangers" "Does it show the rock?"
@@ -641,9 +642,24 @@ proc page::pages {dir} {
     # ---- the summary
     set p [dict create]
     set sha [dict get $run tile57 commit]
-    dict set p lead "<b>[num [dict get $t pass]] of [num $all]</b> checks passed. [expr {$failed ? "[num $failed] failed" : "None failed"}][expr {[dict get $t open] ? ", and for [num [dict get $t open]] of them it is not decided yet if tile57 or our test is wrong" : ""}]. [expr {[dict get $t error] ? "[many [dict get $t error] {has an error} {have an error}] in the test itself, " : ""}][num [dict get $t purpose]] are different on purpose, and [num [dict get $t untested]] did not run."
+    # The lead names the checks that do not pass, and the decision beside
+    # them: who runs the suite sees them as failed.
+    set differ [dict get $t purpose]
+    set lead "<b>[num [dict get $t pass]] of [num $all]</b> checks passed"
+    append lead [expr {$failed + $differ ? ", and [num [expr {$failed + $differ}]] did not pass." : ". None failed."}]
+    if {$failed && $differ} {append lead " [num $failed] of them failed[expr {[dict get $t open] ? ", and for [num [dict get $t open]] of these it is not decided yet if tile57 or our test is wrong" : ""}]."} elseif {[dict get $t open]} {append lead " For [num [dict get $t open]] of them it is not decided yet if tile57 or our test is wrong."}
+    if {$differ} {
+        append lead " In [expr {$failed ? "the other [num $differ]" : "[expr {$differ == 1 ? "this one" : "these [num $differ]"}]"}], tile57 is <a href=\"#purpose\">different from the rule on purpose</a>:"
+        foreach c $causes {
+            if {[dict get $c kind] ne "purpose" || ![Get $byCause [dict get $c id] 0]} continue
+            append lead " <b>[h [dict get $c title]].</b> [string trimright [h [dict get $c risk]] .]."
+        }
+    }
+    if {[dict get $t error]} {append lead " [many [dict get $t error] {has an error} {have an error}] in the test itself."}
+    if {[dict get $t untested]} {append lead " [num [dict get $t untested]] did not run."}
+    dict set p lead $lead
     set k [Get $t apart 0]
-    dict set p apart [expr {$k ? "<p>[num $k] more tests of the IHO are for the full display system of a ship: its routes, its radar, or the buttons of its screen. No chart engine can run them, so <a href=\"[query result apart]\">they stand apart</a> and are not in the count.</p>" : ""}]
+    dict set p apart [expr {$k ? "<p>The whole report has [num [expr {$all + $k}]] checks. The other [num $k] are tests of the IHO that this suite does not run. Most of them are for the full display system of a ship, such as its routes, its radar, and the buttons of its screen. <a href=\"[query result apart]\">They stand apart</a> and are not in the count.</p>" : ""}]
     set w [Get $run waiting]
     dict set p waiting [expr {$w eq "" ? "" : "<p><b>[many [dict get $w checks] {newer check is} {newer checks are}] not on these pages yet, and [num [dict get $w fail]] of them [expr {[dict get $w fail] == 1 ? "fails" : "fail"}].</b></p>"}]
     dict set p run "Run of [day [dict get $run date]] with tile57 commit <a href=\"https://github.com/beetlebugorg/tile57/commit/$sha\"><code>[string range $sha 0 9]</code></a> and the test suite at commit <code>[string range [dict get $run suite commit] 0 9]</code>."
@@ -662,10 +678,12 @@ proc page::pages {dir} {
         set word [expr {$k ? "[many $k check]" : "Found by hand, with no check yet"}]
         lappend list "<li><a href=\"$href\"><b>[h [dict get $c title]]</b></a> <span>[h [dict get $c risk]]</span> <small>[mark fail] $word</small></li>"
     }
-    dict set p safety [join $list \n]
+    dict set p safety [expr {[llength $list] ? "<ul class=\"safety\">\n[join $list \n]\n</ul>" : ""}]
     dict set p safetycount [llength $list]
     set text "Of the [many $failed {check that failed} {checks that failed}], [num [dict get $t fail]] show a fault of tile57, and [num [dict get $t open]] are not decided yet."
     if {$nocause} {append text " For [num $nocause], the cause is not written yet."}
+    append text " <a href=\"checks.html?result=fail\">Show each fault</a> \u00b7 <a href=\"checks.html?result=open\">Show what is not decided</a>"
+    if {!$failed} {set text "[expr {$differ ? "Each check that ran passed, except [expr {$differ == 1 ? "one that is" : "[num $differ] that are"}] <a href=\"#purpose\">different on purpose</a>." : "No check of this run failed."}] That does not prove that tile57 has no fault, because a check finds only what it asks for."}
     dict set p causes $text
     set list {}
     foreach {id name about} $subjects {
@@ -755,13 +773,13 @@ proc page::pages {dir} {
     dict set p done $donelist
     dict set p donecount [llength $donenav]
     dict set p good [join $goodlist \n]
-    dict set p fail $faillist
-    dict set p bare $bare
-    dict set p other $other
+    # A part with nothing in it does not show.
+    set rev [dict get $fails before]
+    dict set p fail [expr {$faillist eq "" ? "<p>No picture on this page shows a fault of this run.</p>" : "<p>Each pair shows one place with the same settings. The left picture is what tile57 draws now (commit <a href=\"https://github.com/beetlebugorg/tile57/commit/$rev\"><code>$rev</code></a>). The right picture is what it must draw: a picture of the program with the fix, and not a drawing by hand. [h [dict get $fails fixed]]</p>\n$faillist"}]
+    dict set p bare [expr {$bare eq "" ? "" : "<h3 class=\"group\">Faults with no picture</h3>\n<p>These causes are faults of tile57 too. A real chart cannot show them, or the picture does not change.</p>\n<ul class=\"bare\">\n$bare</ul>\n"}]
+    dict set p other [expr {$other eq "" ? "" : "<h3 class=\"group\">Failures that are not faults of the chart</h3>\n<p>These checks fail because of the test program, or the cause is not decided.</p>\n<ul class=\"bare\">\n$other</ul>\n"}]
     dict set p goodcount [llength $goodnav]
     dict set p failcount [llength $failnav]
-    dict set p before [dict get $fails before]
-    dict set p fixed [h [dict get $fails fixed]]
     set pick {}
     foreach id {wreck contour sectors no-sounding across bridge} {if {[dict exists $cards $id]} {append pick [dict get $cards $id] \n}}
     dict set p cards $pick

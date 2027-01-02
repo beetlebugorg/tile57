@@ -25,14 +25,12 @@
 {{waiting}}
 {{apart}}
 <p>{{run}}</p>
-<p class="warn"><b>Not for navigation.</b> tile57 is in development, and the list below shows faults that can put a ship in danger. The checks are our own tests. They are not a certification by the IHO, the organization that writes the standards of electronic charts.</p>
+<p class="warn"><b>Not for navigation.</b> tile57 is in development, and a fault of it can put a ship in danger. The checks are our own tests. They are not a certification by the IHO, the organization that writes the standards of electronic charts.</p>
 
 <section aria-labelledby="safety">
 <h2 id="safety">What fails and matters for safety</h2>
-<ul class="safety">
 {{safety}}
-</ul>
-<p>{{causes}} <a href="checks.html?result=fail">Show each fault</a> · <a href="checks.html?result=open">Show what is not decided</a></p>
+<p>{{causes}}</p>
 </section>
 
 <section aria-labelledby="subjects">
@@ -53,7 +51,7 @@
 
 <section aria-labelledby="purpose">
 <h2 id="purpose">Different on purpose</h2>
-<p>These are decisions of the project. A check of such a rule is not a pass and not a fault.</p>
+<p>These are decisions of the project. A check of such a rule does not pass. The test suite counts it as failed, and we show it here with the reason.</p>
 <ul class="purpose">
 {{purpose}}
 </ul>

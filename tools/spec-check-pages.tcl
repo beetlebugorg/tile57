@@ -279,7 +279,7 @@ proc page::says {c looks} {
 proc page::clauseOf {r} {return [string trim "[dict get $r spec] [dict get $r part], [dict get $r clause]"]}
 
 # Why a check has no picture.
-proc page::NoPicture {c look} {
+proc page::NoPicture {c look spec} {
     if {[dict get $c result] eq "untested"} {
         return [list "This check did not run" [dict get {
             data      "The test data of this check was not on the computer of the run."
@@ -289,7 +289,7 @@ proc page::NoPicture {c look} {
         } [dict get $c why]]]
     }
     if {[dict get $c result] eq "apart"} {
-        return {"No chart engine can run this check" "It asks for a part of the display system of a ship, such as a route, the radar, or a button of the screen."}
+        return {"This suite does not run this check" "Most checks of this group ask for a part of the display system of a ship, such as a route, the radar, or a button of the screen."}
     }
     if {[dict exists $look none]} {return [list "This check has no picture" [t [dict get $look none]]]}
     if {[dict exists $look order]} {
@@ -297,6 +297,9 @@ proc page::NoPicture {c look} {
     }
     if {[Get $c level] eq "data"} {
         return {"This check has no picture" "It looks at the data that tile57 keeps from the chart, before tile57 draws it."}
+    }
+    if {$spec in {S-58 S-64 S-164}} {
+        return {"This check has no picture" "It uses an official test chart of the IHO, and we do not show these charts."}
     }
     return {"This check has no picture yet" "It looks at the symbols, lines, colors, and texts that tile57 selects for one place of a chart."}
 }
@@ -373,7 +376,7 @@ proc page::checkPage {sv index} {
         }
         set left "<figure>[Large shots/$id.webp {960 720} $chart [Get $look rings] $state]<figcaption><p>[t $chart]</p><small>Test chart of tile57, drawn by tile57.$tell</small></figcaption></figure>"
     } else {
-        lassign [NoPicture $c $look] head text
+        lassign [NoPicture $c $look [dict get $r spec]] head text
         set left "<div class=\"none\"><h2>$head</h2><p>$text</p>"
         if {[Get $look chart] ne ""} {append left "<p><b>The chart of this check.</b> [t [dict get $look chart]]</p>"}
         if {[dict exists $look order]} {append left "<dl>[Rows [dict get $look order]]</dl>"}

@@ -26,7 +26,9 @@
 # checks that are there. With -base, it also compares it with the list of
 # the commit REV. When the list is another one, a check that lost its
 # picture must have its name in the list, and check gets the archive. So a
-# land fails when the archive is not at the release yet.
+# land fails when the archive is not at the release yet. A run with no
+# pictures has no list: remove pictures.txt in the commit of its results. With
+# the results of the same run as the list of REV, a missing list is an error.
 #
 # fetch gets the archive, checks its hash, and writes shots/ID.webp of the
 # site for each check. The docs workflow runs it before it makes the pages
@@ -305,7 +307,7 @@ proc pictures::check {args} {
         catch {set old [exec git -C $root show [dict get $args -base]:docs/static/conformance/pictures.txt]}
     }
     if {![file exists [file join $dir pictures.txt]]} {
-        if {$old ne ""} {error "pictures.txt is on [dict get $args -base] and not here"}
+        if {$old ne "" && [dict get [parse $old] tile57] eq [lindex [results $dir] 0]} {error "pictures.txt is on [dict get $args -base] and not here, and the last run is the same"}
         return "check-pictures: no pictures"
     }
     lassign [results $dir] commit checks

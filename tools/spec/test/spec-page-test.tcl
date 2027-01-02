@@ -93,7 +93,7 @@ is "find" [string match "*SECRETROW1*" [page::find $id [file join $tmp report.js
 
 # ---- the pages -----------------------------------------------------------
 set text [page::read [file join $dir index.html]]
-foreach s {"<b>4 of 9</b> checks passed. 1 failed. 1 are different on purpose, and 3 did not run." "checks.html?result=apart" "checks.html?subject=dangers&amp;result=fail" "pictures.html#rock" "1 check looks at the finished picture"} {
+foreach s {"<b>4 of 9</b> checks passed, and 2 did not pass. 1 of them failed. In the other 1, tile57 is <a href=\"#purpose\">different from the rule on purpose</a>: <b>A title.</b> A reason. 3 did not run." "checks.html?result=apart" "checks.html?subject=dangers&amp;result=fail" "pictures.html#rock" "1 check looks at the finished picture"} {
     is "the summary has $s" [expr {[string first $s $text] >= 0}] 1
 }
 foreach f {index.html pictures.html checks.html tests.html} {
@@ -107,6 +107,7 @@ is "check finds a number that a person typed" [catch {page::check $dir}] 1
 # ---- a second run: the same IDs, and the history -------------------------
 report [entry "A table (depth=SECRETROW1, level=2)" pass] [entry "A weak pass" pass] [entry "New" pass]
 is "the second run" [make -date 2026-01-03] [list 0 "spec-page: 3 checks, pass 3 fail 0 purpose 0 untested 0 apart 0 partly 0\nnotes of notes.json that are for no check of the report: 2"]
+is "a run where all pass says so" [string match "*<b>3 of 3</b> checks passed. None failed.</p>*" [page::read [file join $dir index.html]]] 1
 proc waits {} {string match "*<b>5 newer checks are not on these pages yet, and 2 of them fail.</b>*" [page::read [file join $::dir index.html]]}
 is "nothing waits" [waits] 0
 make -date 2026-01-03 -waiting {5 2}

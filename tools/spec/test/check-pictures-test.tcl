@@ -123,7 +123,12 @@ set keep [pictures::slurp $list 0]
 pictures::spit $list [string map {" 00000003" ""} $keep] 0
 like "a land that loses a picture" [land] {1 {*1 checks lost their picture, and pictures.txt does not say so: 00000003}}
 file delete $list
-like "a land with no list" [land] {1 {*pictures.txt is on base and not here}}
+like "a land with no list" [land] {1 {*pictures.txt is on base and not here, and the last run is the same}}
+set results $tmp/repo/docs/static/conformance/results.json
+set keep [pictures::slurp $results 0]
+pictures::spit $results [string map [list $commit [string repeat 9 40]] $keep] 0
+is "a new run with no pictures" [land] {0 {check-pictures: no pictures}}
+pictures::spit $results $keep 0
 
 # ---- What stops fetch ----------------------------------------------------
 pictures::spit $tmp/other.tar [string replace $first 600 600 X]

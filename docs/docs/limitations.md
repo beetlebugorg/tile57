@@ -16,7 +16,7 @@ A comparison with the reference plots of IHO S-64 on 2026-12-22 found two faults
 
 In each output, ground with no depth area has the color for no data (`NODTA`). In the MapLibre style, that color is the background layer. This is fixed in 1.0.0-beta1. A style from release 0.4.0 or earlier has the color of deep water there: do not read that color as a depth, and make the style again with 1.0.0-beta1, or with a build from source.
 
-[The conformance results](https://beetlebug.org/tile57/conformance/) list the other faults that the tests found. The page names the day of its run, so it can still list a fault that is fixed since.
+[The conformance results](https://beetlebug.org/tile57/conformance/) show each check and its result, with the day and the commit of the run. A check finds only what it asks for, so the results do not prove that tile57 has no other fault.
 
 ## Where tile57 differs from the rules on purpose
 
