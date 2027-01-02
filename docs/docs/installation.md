@@ -61,7 +61,7 @@ tile57 version
 
 On macOS, write `shasum -a 256 -c` in place of `sha256sum -c`.
 
-From 1.0.0-beta1, a release also has `SHA256SUMS.sig`, the Ed25519 signature of `SHA256SUMS` by the owner of tile57. The public key is in [`tools/release/key.txt`](https://github.com/beetlebugorg/tile57/blob/main/tools/release/key.txt). To check the signature, download all files of the release into one folder, and run this command in a checkout of tile57:
+1.0.0-beta1 has checksums and no signature, as we build its files on our own computers. From the first release that GitHub builds, a release also has `SHA256SUMS.sig`, the Ed25519 signature of `SHA256SUMS` by the owner of tile57. The public key is in [`tools/release/key.txt`](https://github.com/beetlebugorg/tile57/blob/main/tools/release/key.txt). To check the signature, download all files of the release into one folder, and run this command in a checkout of tile57:
 
 ```sh
 zig run tools/release/verify.zig -- FOLDER
